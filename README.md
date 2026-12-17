@@ -22,7 +22,8 @@ providers. The shell itself, and the launcher that runs everything, are the Stud
 `@openrig/studio-apps` on npm is what OpenRig's own Studio installs: **Files, Writing and Terminal**, and the providers the Studio
 runs its built-in parts with: `studio-host` (files, versions and who saved), `studio-signin` (signing this machine's coding agents and
 tools in), `studio-secrets` (project credentials from your own 1Password) and `studio-collab/lib/box-chat.mjs` (agent conversations,
-loaded by the Studio itself). Hello stays in this repository as the example to copy; it isn't in the package.
+loaded by the Studio itself). Listing `accounts` in a Studio's apps starts `studio-signin` and `studio-secrets` for the
+Studio's Sign-ins place; its own page only points there. Hello stays in this repository as the example to copy; it isn't in the package.
 Sign-ins runs a small Python helper, so it needs `python3`; Terminal needs `ttyd`.
 
 `studio-host` also writes the live state of your OpenRig rig (its seats and open work) for the Studio's own pages. With
