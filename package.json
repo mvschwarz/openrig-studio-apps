@@ -1,6 +1,6 @@
 {
   "name": "@openrig/studio-apps",
-  "version": "0.3.0-pre.2",
+  "version": "0.3.0-pre.3",
   "private": false,
   "description": "OpenRig Studio's public apps (Files, Writing, Terminal) and the providers the Studio runs them and its connections with.",
   "type": "module",

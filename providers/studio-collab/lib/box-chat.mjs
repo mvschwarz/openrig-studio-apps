@@ -1318,11 +1318,13 @@ export function createBoxChat({
       // WINDOW_MESSAGES messages, or reaches the record's start. The offset that sufficed is kept per seat and generation, so the next poll
       // reads once from there instead of widening again.
       // A record with no person input at all (an agent nobody has written to yet) would otherwise read 8 MiB on every poll: once a read
-      // has widened all the way and found none, the next polls stay on the plain tail until a new input shows up in it.
+      // has widened all the way and found none, the next polls stay on the plain tail until a new input shows up in it. Only while all that
+      // was added since fits in that tail: a record that grew past it (a message, then large rows that aren't messages, such as file
+      // snapshots, while nobody was reading) may hold an input the tail no longer reaches, so the read widens again.
       const total = meta.body.totalBytes,
         winKey = `${agent.seat}\n${meta.body.generationId}`,
         kept = windowFrom.get(winKey),
-        quiet = kept?.input === false;
+        quiet = kept?.input === false && total - (kept.total ?? 0) <= WINDOW_STEPS[0];
       let limit = focus
         ? MAX_WINDOW
         : kept?.input && total - kept.start <= MAX_WINDOW
@@ -1368,7 +1370,7 @@ export function createBoxChat({
       }
       if (!focus) {
         windowFrom.delete(winKey);
-        windowFrom.set(winKey, { start, input: inputs > 0 });
+        windowFrom.set(winKey, { start, input: inputs > 0, total });
         if (windowFrom.size > 200) windowFrom.delete(windowFrom.keys().next().value);
       }
       if (legacy) {
