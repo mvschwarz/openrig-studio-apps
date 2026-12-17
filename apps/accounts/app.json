@@ -1,0 +1,26 @@
+{
+  "manifest_version": 1,
+  "id": "accounts",
+  "name": "Sign-ins",
+  "summary": "The providers behind the Studio's Sign-ins place: agents' sign-ins for Claude, Codex, GitHub, Vercel and Tailscale, and 1Password references. Its own page only points to that place.",
+  "category": "studio",
+  "maker": {
+    "name": "OpenRig",
+    "url": "https://openrig.dev"
+  },
+  "surface": {
+    "entry": "app/accounts.html",
+    "path": "/surfaces/accounts.html",
+    "glyph": "⚿",
+    "icon": "account",
+    "hint": "sign in this machine's agents, and keep 1Password references"
+  },
+  "calls": {
+    "/api/signin": {
+      "required": true
+    },
+    "/api/hosts/project-secrets": {
+      "required": true
+    }
+  }
+}

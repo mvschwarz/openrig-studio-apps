@@ -30,7 +30,13 @@ const verbMatches = (declared, wanted) =>
   declared === wanted || (declared.endsWith("/") && wanted.startsWith(declared));
 
 test("the public set is exactly these apps and providers", () => {
-  assert.deepEqual(APPS.map((a) => a.id).sort(), ["content", "files", "hello", "terminal"]);
+  assert.deepEqual(APPS.map((a) => a.id).sort(), [
+    "accounts",
+    "content",
+    "files",
+    "hello",
+    "terminal",
+  ]);
   assert.deepEqual(PROVIDERS.map((p) => p.name).sort(), [
     "studio-hello",
     "studio-host",
@@ -48,8 +54,18 @@ test("every app's identity and page: id is its folder, its page exists and is se
       m.name && m.summary && m.surface?.glyph && m.surface?.hint,
       `${id}: name, summary, glyph and hint`,
     );
-    assert.ok(fs.existsSync(path.join(dir, m.surface.entry)), `${id}: ${m.surface.entry}`);
-    assert.equal(m.surface.path, `/surfaces/${path.basename(m.surface.entry)}`, id);
+    if (m.surface.url !== undefined) {
+      // The SDK's contract (app-manifest.schema.json surface.url): an absolute http(s) URL with a host, for an app that serves itself.
+      assert.match(
+        m.surface.url,
+        /^https?:\/\/[^/?#\s]+/,
+        `${id}: surface.url is an absolute http(s) URL`,
+      );
+      assert.equal(m.surface.path, undefined, `${id}: a url surface has no path`);
+    } else {
+      assert.ok(fs.existsSync(path.join(dir, m.surface.entry)), `${id}: ${m.surface.entry}`);
+      assert.equal(m.surface.path, `/surfaces/${path.basename(m.surface.entry)}`, id);
+    }
     assert.ok(
       Object.hasOwn(ICONS, m.surface.icon ?? ""),
       `${id}: icon "${m.surface.icon}" is a kit registry name`,
@@ -105,6 +121,7 @@ test("every vendor folder an app declares resolves (its own vendor/, then the sh
         fs.existsSync(path.join(dir, "vendor", v)) || fs.existsSync(path.join(ROOT, "vendor", v)),
         `${id}: vendor ${v}`,
       );
+    if (!m.surface.entry) continue; // a url surface has no page here
     const page = fs.readFileSync(path.join(dir, m.surface.entry), "utf8");
     for (const [, folder] of page.matchAll(/\/vendor\/([\w.-]+)\//g))
       assert.ok(
