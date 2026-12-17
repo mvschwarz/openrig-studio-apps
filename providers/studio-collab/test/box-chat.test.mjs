@@ -1179,6 +1179,97 @@ test("a record with no person input widens once, then later polls stay on the pl
   const [, out3] = await f.read(agent);
   assert.ok(out3.messages.some((m) => m.text === "Hello, are you there?"));
 });
+test("a quiet record that grows past the tail widens again: a message followed by more than 256 KiB of other rows is still shown", async () => {
+  const f = fixture(),
+    n = f.nodes[1],
+    session = n.resumeToken,
+    rows = [];
+  let parent = null,
+    k = 0;
+  const push = (row) => {
+    const uuid = "r-" + ++k;
+    rows.push({
+      uuid,
+      parentUuid: parent,
+      sessionId: session,
+      isSidechain: false,
+      timestamp: "2026-11-24T21:15:00.000Z",
+      ...row,
+    });
+    parent = uuid;
+  };
+  push({
+    type: "assistant",
+    message: {
+      id: "api-a",
+      role: "assistant",
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: "Started." }],
+    },
+  });
+  for (let i = 0; i < 9; i++) {
+    push({
+      type: "assistant",
+      message: {
+        id: "api-t" + i,
+        role: "assistant",
+        content: [{ type: "tool_use", id: "t" + i, name: "Bash", input: { command: "ls" } }],
+      },
+    });
+    push({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t" + i, content: "x".repeat(1024 * 1024) }],
+      },
+    });
+  }
+  const line = (r) => JSON.stringify(r) + "\n";
+  f.records[n.canonicalSessionName] = rows.map(line).join("");
+  const agent = (await f.api.handle(f.req, "roster"))[1].groups[0].agents.find(
+    (a) => a.seat === n.canonicalSessionName,
+  );
+  assert.equal((await f.read(agent))[0], 200); // the first read widens to the 8 MiB cap and finds no input: quiet
+  // While nobody reads: a message arrives, the agent answers, and the record grows by large rows that aren't messages (the agent's
+  // file snapshots), so the message is no longer in the 256 KiB tail when the page is next opened.
+  f.records[n.canonicalSessionName] += line({
+    type: "user",
+    uuid: "r-in",
+    parentUuid: parent,
+    sessionId: session,
+    isSidechain: false,
+    timestamp: "2026-11-24T21:20:00.000Z",
+    message: { role: "user", content: "From another agent: the build is ready for review." },
+  });
+  f.records[n.canonicalSessionName] += line({
+    type: "assistant",
+    uuid: "r-out",
+    parentUuid: "r-in",
+    sessionId: session,
+    isSidechain: false,
+    timestamp: "2026-11-24T21:20:05.000Z",
+    message: {
+      id: "api-out",
+      role: "assistant",
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: "Reviewing it now." }],
+    },
+  });
+  for (let i = 0; i < 4; i++)
+    f.records[n.canonicalSessionName] += line({
+      type: "file-history-snapshot",
+      messageId: "s-" + i,
+      snapshot: { trackedFileBackups: { ["f" + i]: "y".repeat(100 * 1024) } },
+    });
+  const [code, out] = await f.read(agent);
+  assert.equal(code, 200);
+  const texts = out.messages.map((m) => m.text);
+  assert.ok(
+    texts.includes("From another agent: the build is ready for review."),
+    "the message is shown, not only the agent's own reply",
+  );
+  assert.ok(texts.includes("Reviewing it now."));
+});
 
 // Observed with Claude Code 2.1.314: a message that reaches Claude while a turn runs is
 // recorded ONLY as a queued_command attachment, with no user text entry, though Claude answers it. The rows below follow
