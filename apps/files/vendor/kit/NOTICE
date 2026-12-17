@@ -1,0 +1,5 @@
+OpenRig UI kit
+
+The icons in icons/ and their drawings in icons.mjs are from Lucide (https://lucide.dev), under the ISC License; the Lucide icons derived
+from the Feather project are under the MIT License. Both licences, with their copyright notices, are in icons/LICENSE, which travels with
+every copy of the kit.

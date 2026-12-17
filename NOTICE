@@ -2,3 +2,9 @@ OpenRig Studio Apps
 Copyright 2026 mvschwarz
 
 This product includes software developed by mvschwarz.
+
+Third-party software included in this package, each with its licence beside it:
+- CodeMirror 6 (MIT): apps/content/vendor/codemirror-6.44.3/ (LICENSE; PROVENANCE.md lists the bundled packages and versions).
+- marked 12.0.2 (MIT; the original Markdown's BSD licence): apps/files/vendor/marked/ (LICENSE.md, PROVENANCE.md).
+- Lucide icons (ISC; the icons derived from Feather, MIT): apps/files/vendor/kit/icons/ (LICENSE) and the drawings in
+  apps/files/vendor/kit/icons.mjs.

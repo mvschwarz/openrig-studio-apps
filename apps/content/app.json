@@ -1,0 +1,23 @@
+{
+  "manifest_version": 1,
+  "id": "content",
+  "name": "Writing",
+  "summary": "Posts, threads and scripts on their way out: the exact text and media, what changed, where each stands, and a calendar of what goes out when. Approvals happen in Needs you, naming each post's exact version.",
+  "readme": "README.md",
+  "category": "studio",
+  "maker": {
+    "name": "OpenRig",
+    "url": "https://openrig.dev"
+  },
+  "surface": {
+    "entry": "app/content.html",
+    "path": "/surfaces/content.html",
+    "glyph": "✎",
+    "icon": "edit",
+    "hint": "posts and their calendar"
+  },
+  "_source_note": "The posts are files in the Files folder named drafts (or ?root=<a Files folder>). A folder takes part when it holds a STATUS.json whose items name their text files (main post first, then self-replies), media, platform, destination, agent, status (draft, held, needs_approval, approved, rejected), include_in_active_queue, proposed_at (a suggestion), scheduled_at, posted_at and permalink. Every other field is kept. Folders without a STATUS.json are left alone.",
+  "_revision_note": "An item's exact version is the sha256 of one line per part, in order: kind (file or media), NUL, its path in the folder, NUL, the sha256 of its exact bytes; the lines joined with a newline. A Needs-you ask names it; the post's writer records the decision in STATUS.json (status, approval with that revision and a snapshot of the exact text and media hashes, decisions) only when it still matches. A later change to a file or media shows as changed since approval. Approval never sets scheduled_at or posted_at.",
+  "vendor": ["content"],
+  "_calls_note": "No provider: the page reads the posts through the Studio's own Files bridge (/api/studio/files: roots, tree, read, raw, and versions and a one-folder search where served), from the Files folder named drafts (or ?root=<its name>); it edits in place only where the bridge says it saves edits (roots answers writes: true). Where that bridge isn't served it uses the Files provider's /api/files (read, root-scoped search, versions and the guarded write). Decisions go through Needs you."
+}

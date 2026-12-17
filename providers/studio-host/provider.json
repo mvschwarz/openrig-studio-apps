@@ -24,6 +24,8 @@
     "/api/files/tree",
     "/api/files/read",
     "/api/files/write",
+    "/api/files/history",
+    "/api/files/versions",
     "/api/files/raw",
     "/api/files/search",
     "/api/files/tags",

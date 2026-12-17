@@ -1,0 +1,11 @@
+{
+  "name": "@openrig/studio-secrets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Project credentials: the 1Password references a Studio's agents run with (never a value), and connect, disconnect and references for them.",
+  "bin": {
+    "openrig-credentials": "bin/openrig-credentials.mjs"
+  }
+}

@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+# INVENTED stand-in for `claude auth login|status` (a test fixture; not the real CLI's wording). It prints an authorize link shaped like
+# the real CLI's (exact host/path, one state), reads ONE line from stdin and accepts only "<FIXTURE_AUTH_CODE>#<state>".
+# It never logs the code: claude-stdin.log gets one line per submission with its LENGTH only, so a test can count submissions.
+# Like the real CLI (2.1.316, read from its code), the sign-in lives in CLAUDE_CONFIG_DIR: .credentials.json (invented tokens) and the
+# account as .claude.json's oauthAccount (other settings kept). The account is FIXTURE_HOME/claude-account.txt "<uuid> <email>", else
+# FIXTURE_ACCOUNT. `auth status` reads those two files.
+import json, os, secrets, sys
+from pathlib import Path
+home = Path(os.environ["FIXTURE_HOME"]); home.mkdir(parents=True, exist_ok=True)
+# Without CLAUDE_CONFIG_DIR (a lead launched without it), the real CLI keeps its sign-in in <HOME>/.claude and its account in
+# <HOME>/.claude.json (getGlobalClaudeFile); with it, both in that dir.
+_cd = os.environ.get("CLAUDE_CONFIG_DIR")
+cfgdir = Path(_cd) if _cd else Path(os.environ["HOME"]) / ".claude"
+creds, cfg = cfgdir / ".credentials.json", (cfgdir / ".claude.json" if _cd else Path(os.environ["HOME"]) / ".claude.json")
+def who():
+    f = home / "claude-account.txt"
+    if f.exists(): u, e = f.read_text().split(); return u, e
+    e = os.environ.get("FIXTURE_ACCOUNT", "owner@example.invalid"); return "uuid-" + e, e
+a = sys.argv[1:]
+def seen(what, argv=None):   # which homes (and a login's arguments) this run saw, so a test can check them (no credential is involved)
+    with open(home / "seen.jsonl", "a") as f: f.write(json.dumps({"what": what, **({"argv": argv} if argv is not None else {}), **{k: os.environ.get(k) for k in ("HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")}}) + "\n")
+if a[:2] == ["auth", "status"]:
+    seen("claude status")
+    try: o = json.loads(cfg.read_text()).get("oauthAccount") if creds.exists() else None
+    except (OSError, ValueError): o = None
+    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": o.get("emailAddress"), "subscriptionType": "max"}
+                     if o else {"loggedIn": False})); sys.exit(0)
+if a[:2] == ["auth", "login"]:
+    seen("claude login", a)
+    print("Opening browser to sign in…")
+    if os.environ.get("FIXTURE_LINK") == "opaque":
+        state = os.environ.get("FIXTURE_STATE") or secrets.token_urlsafe(32)
+        print(f"If the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?z-{state}", flush=True)
+    else:
+        state = os.environ.get("FIXTURE_STATE") or secrets.token_urlsafe(16)
+        print("If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=invented&response_type=code"
+              "&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference"
+              f"&code_challenge=invented&code_challenge_method=S256&state={state}", flush=True)
+    line = input("Paste code here if prompted > ").strip()
+    with open(home / "claude-stdin.log", "a") as f: f.write(f"{len(line)}\n")
+    if line != f"{os.environ.get('FIXTURE_AUTH_CODE', 'AUTHCODE')}#{state}":
+        print("OAuth error: Invalid code"); sys.exit(1)
+    u, e = who(); cfgdir.mkdir(parents=True, exist_ok=True)
+    try: conf = json.loads(cfg.read_text())
+    except (OSError, ValueError): conf = {}
+    conf["oauthAccount"] = {"accountUuid": u, "organizationUuid": "org-invented", "emailAddress": e}
+    cfg.write_text(json.dumps(conf))
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "invented-" + secrets.token_hex(4), "refreshToken": "invented-rt-" + u + "-" + secrets.token_hex(3), "expiresAt": 4102444800000, "scopes": ["user:inference"]}})); os.chmod(creds, 0o600)
+    print("Login successful."); sys.exit(0)
+def rt_of():
+    try: return (json.loads(creds.read_text()).get("claudeAiOauth") or {}).get("refreshToken")
+    except (OSError, ValueError): return None
+def revoked(): return set((home / "claude-revoked.txt").read_text().split()) if (home / "claude-revoked.txt").exists() else set()
+if a[:2] == ["auth", "logout"]:
+    # The fixture models logout: the session is revoked at Anthropic and the local sign-in removed. FIXTURE_LOGOUT=noop:
+    # the revoke silently fails (it still says it logged out).
+    seen("claude logout"); rt = rt_of()
+    if rt and os.environ.get("FIXTURE_LOGOUT") != "noop":
+        with open(home / "claude-revoked.txt", "a") as f: f.write(rt + "\n")
+    creds.unlink(missing_ok=True); print("Successfully logged out from your Anthropic account."); sys.exit(0)
+if a[:1] == ["-p"]:
+    # A one-shot prompt, as the real CLI: its own words for an ended login, or the answer. FIXTURE_CLAUDE_PROBE=unknown: an API error.
+    seen("claude -p", a); rt = rt_of()
+    with open(home / "claude-probes.log", "a") as f: f.write(json.dumps({"argv": a[2:], "cwd": os.getcwd()}) + "\n")
+    if not rt: print("Not logged in · Please run /login"); sys.exit(1)
+    if os.environ.get("FIXTURE_CLAUDE_PROBE") == "unknown": print("API Error: 529 Overloaded"); sys.exit(1)
+    if rt in revoked(): print("Failed to authenticate: OAuth session expired and could not be refreshed"); sys.exit(1)
+    print(a[1].split("the word ")[1].split()[0] if "the word " in a[1] else "ok"); sys.exit(0)
+print("usage: claude auth login|status|logout|-p", file=sys.stderr); sys.exit(2)

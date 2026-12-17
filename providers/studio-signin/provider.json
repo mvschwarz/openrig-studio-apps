@@ -1,0 +1,27 @@
+{
+  "package": "@openrig/studio-signin",
+  "run": {
+    "entry": "signin-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": [
+    "/api/signin",
+    "/api/signin/start",
+    "/api/signin/code",
+    "/api/signin/check",
+    "/api/signin/cancel",
+    "/api/signin/use",
+    "/api/signin/remove",
+    "/api/signin/signout",
+    "/api/signin/tailscale",
+    "/api/signin/tailscale/join",
+    "/api/signin/tailscale/leave",
+    "/api/signin/dev/github",
+    "/api/signin/dev/github/start",
+    "/api/signin/dev/github/signout",
+    "/api/signin/dev/vercel",
+    "/api/signin/dev/vercel/start",
+    "/api/signin/dev/vercel/signout"
+  ],
+  "_note": "Local provider sign-ins for Claude, Codex, GitHub, Vercel and Tailscale. Requires STUDIO_LOCAL_OWNER=1 and a loopback Host. POSTs require an exact configured SIGNIN_ORIGINS or STUDIO_LOCAL_SERVE_ORIGINS entry, JSON, a 4 KiB body cap and exact keys; queries are refused. Programs and credential homes are explicit absolute SIGNIN_* paths, with no PATH lookup or guessed home. Credentials never appear in answers or logs. Tailscale is machine-wide and requires SIGNIN_TAILSCALE_SINGLE_TENANT=1; joining uses the owner's own account or a temporary key file that is deleted after use."
+}

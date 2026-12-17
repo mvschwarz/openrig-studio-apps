@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Writing</title>
+<!-- Copyright 2026 OpenRig contributors. Licensed under the Apache License, Version 2.0. -->
+<style>
+  /* Self-contained: the Studio's theme tokens where the page finds them, these values where it doesn't. */
+  :root { --c-base:var(--or-base, #121212); --c-text:var(--or-text, #ece9e2); --c-muted:var(--or-muted, #a19d94); --c-line:var(--or-line, #2c2b28);
+    --c-panel:var(--or-panel, #1c1b19); --c-warn:var(--or-warn, #d89a2b); --c-ok:var(--or-ok, #2f9e5b); --c-bad:var(--or-danger, #c9443a);
+    --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif); --c-mono:var(--or-mono, ui-monospace, Menlo, monospace); color-scheme:dark; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--c-base); color:var(--c-text); font-family:var(--c-sans); font-size:14px; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 16px; box-shadow:inset 0 -1px 0 var(--c-line); flex-wrap:wrap; }
+  header h1 { margin:0; font-size:18px; }
+  header .meta, .meta { color:var(--c-muted); }
+  .btn { font:inherit; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:6px; padding:5px 12px; cursor:pointer; }
+  .btn:hover { border-color:var(--c-muted); } .btn:disabled { opacity:.4; cursor:not-allowed; } .btn.primary { background:var(--c-ok); border-color:var(--c-ok); color:#fff; } .btn.danger { background:var(--c-bad); border-color:var(--c-bad); color:#fff; }
+  a { color:inherit; }
+  .tabs { display:flex; gap:4px; }
+  .tabs button[aria-pressed="true"] { background:var(--c-panel); }
+  main { display:grid; grid-template-columns:minmax(200px, 260px) minmax(0, 1fr); min-height:calc(100vh - 56px); }
+  /* The list is the Studio's explorer (its kit's .or-tree: the same names, rows, chevrons, counts and dots), a folder per kind. */
+  .or-tree { display:flex; flex-direction:column; min-width:0; font-size:13px; line-height:18px; padding:4px 6px; }
+  .or-tree-row { position:relative; display:flex; align-items:center; height:26px; min-width:0; padding:0 6px 0 calc(6px + var(--lvl, 0) * 14px); border-radius:5px; }
+  .or-tree-row[data-level="1"] { --lvl:1; }
+  .or-tree-row:hover { background:var(--or-side-selected, #24231f); }
+  .or-tree-row.selected { background:var(--or-side-selected, #2a2925); }
+  .or-tree-row.selected::before { content:""; position:absolute; left:0; top:5px; bottom:5px; width:2px; border-radius:1px; background:var(--c-warn); }
+  .or-tree-toggle, .or-tree-spacer { flex:none; width:12px; height:12px; margin:0 4px 0 0; }
+  .or-tree-toggle { display:grid; place-items:center; padding:0; border:0; background:none; color:var(--c-muted); cursor:pointer; }
+  .or-tree-toggle::before { content:""; box-sizing:border-box; width:6px; height:6px; border-top:1.5px solid currentColor; border-right:1.5px solid currentColor; transform:translateY(-1px) rotate(135deg); }
+  .or-tree-toggle[aria-expanded="false"]::before { transform:translateX(-1px) rotate(45deg); }
+  .or-tree-item { display:flex; align-items:center; flex:1; min-width:0; height:100%; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+  .or-tree-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .or-tree-folder .or-tree-label { color:var(--c-text); font-weight:600; }
+  .or-tree-count { flex:none; margin-left:6px; color:var(--c-muted); font-size:11px; font-variant-numeric:tabular-nums; }
+  .or-dot { flex:none; width:7px; height:7px; border-radius:50%; margin-left:8px; background:var(--c-muted); opacity:.6; }
+  .or-dot.ask, .or-dot.warn { background:var(--c-warn); opacity:1; } .or-dot.ok { background:var(--c-ok); opacity:1; } .or-dot.bad { background:var(--c-bad); opacity:1; }
+  .or-tree-note { padding:8px 10px; color:var(--c-muted); font-size:12px; }
+  main.cal { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
+  #side { box-shadow:inset -1px 0 0 var(--c-line); overflow-y:auto; padding:8px 0; }
+  #side h2 { margin:14px 16px 4px; font:600 11px/1.4 var(--c-mono); letter-spacing:.08em; text-transform:uppercase; color:var(--c-muted); }
+  .row { display:block; width:100%; text-align:left; border:0; background:none; color:inherit; font:inherit; padding:8px 16px; cursor:pointer; border-left:3px solid transparent; }
+  .row:hover, .row[aria-current="true"] { background:var(--c-panel); }
+  .row.ask { border-left-color:var(--c-warn); }
+  .row b { display:block; }
+  .st { display:inline-block; padding:1px 6px; border-radius:4px; font-size:12px; background:var(--c-panel); }
+  .st.ask { background:var(--c-warn); color:#000; } .st.ok { background:var(--c-ok); color:#fff; }
+  .st.warn { background:var(--c-warn); color:#000; } .st.bad { background:var(--c-bad); color:#fff; } .st.muted { opacity:.7; }
+  #detail { padding:16px 20px; overflow-y:auto; }
+  #detail h2 { margin:0 0 4px; }
+  .part { margin:16px 0; }
+  .part h3 { margin:0 0 6px; font-size:14px; }
+  textarea { width:100%; min-height:3.5em; overflow:hidden; resize:vertical; font:15px/1.6 var(--c-sans); background:var(--c-panel); color:var(--c-text); border:1px solid var(--c-line); border-radius:6px; padding:10px 12px; }   /* sized to its text (grow below): the page scrolls, never the box */
+  .diff { font-family:var(--c-mono); font-size:12px; white-space:pre-wrap; border:1px solid var(--c-line); border-radius:6px; padding:6px 8px; margin:6px 0; }
+  .diff .add { background:rgba(40,160,80,.18); } .diff .del { background:rgba(200,50,50,.18); text-decoration:line-through; }
+  .acts { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; align-items:center; }
+  .notice { padding:8px 10px; border-radius:6px; background:var(--c-panel); margin:8px 0; }
+  .notice.bad { box-shadow:inset 3px 0 0 var(--c-bad); }
+  .media img, .media video { max-width:100%; max-height:360px; border-radius:6px; display:block; margin:6px 0; }
+  .day { margin:12px 16px; } .day h3 { margin:0 0 6px; font-size:14px; }
+  .confirm { padding:10px; border:1px solid var(--c-bad); border-radius:6px; margin:8px 0; }
+  .filters { display:flex; gap:4px; flex-wrap:wrap; padding:8px 16px 4px; }
+  .filters button { font:inherit; font-size:12px; color:var(--c-text); background:none; border:1px solid var(--c-line); border-radius:999px; padding:2px 10px; cursor:pointer; }
+  .filters button[aria-pressed="true"] { background:var(--c-panel); border-color:var(--c-muted); }
+  .filters .n { color:var(--c-muted); margin-left:4px; font-variant-numeric:tabular-nums; }
+  /* Above the tree: a search box and the kind and status filters, so hundreds of pieces stay findable. */
+  .wbar { position:sticky; top:-8px; z-index:1; background:var(--c-bg, #1a1917); padding:6px 0 4px; box-shadow:inset -1px -1px 0 var(--c-line); }
+  .wbar input[type="search"] { box-sizing:border-box; width:calc(100% - 20px); margin:2px 10px 4px; font:inherit; font-size:13px; padding:5px 8px; background:var(--c-panel); color:var(--c-text); border:1px solid var(--c-line); border-radius:6px; }
+  .wbar .filters { padding:2px 10px; }
+  .or-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+  .kind { font-size:11px; color:var(--c-muted); margin-left:4px; }
+  .text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; }
+  .md { line-height:1.55; overflow-wrap:anywhere; } .md p { margin:6px 0; white-space:pre-line; } .md h4 { margin:12px 0 4px; font-size:13px; }
+  .md ul { margin:6px 0; padding-left:20px; } .md pre { white-space:pre-wrap; font:12px var(--c-mono); background:var(--c-panel); padding:6px 8px; border-radius:6px; }
+  details.ctx { margin:16px 0; border-top:1px solid var(--c-line); padding-top:8px; } details.ctx summary { cursor:pointer; color:var(--c-muted); }
+  .fb { margin:16px 0; border-top:1px solid var(--c-line); padding-top:8px; } .fb ul { margin:6px 0; padding-left:18px; } .fb li .ans { color:var(--c-muted); }
+  .fb textarea { min-height:3.5em; }
+  .acts a.btn { text-decoration:none; }
+  /* Waiting: the Studio kit's own mark (the kit's .or-wait: same names, timings and reduced motion), where the eye is. */
+  .or-wait { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:20px 16px; color:var(--c-muted); font-size:14px; }
+  .or-wait-mark { display:inline-flex; gap:5px; }
+  .or-wait-mark i { width:8px; height:8px; border-radius:50%; background:currentColor; opacity:.25; animation:or-wait-pulse 1.4s ease-in-out infinite; }
+  .or-wait-mark i:nth-child(2) { animation-delay:.2s; } .or-wait-mark i:nth-child(3) { animation-delay:.4s; }
+  @keyframes or-wait-pulse { 0%, 80%, 100% { opacity:.25; } 40% { opacity:.85; } }
+  .or-wait-what, .or-wait-long { opacity:0; animation:or-wait-show .4s ease forwards; }
+  .or-wait-what { animation-delay:2.5s; } .or-wait-long { flex-basis:100%; visibility:hidden; animation-delay:15s; }
+  @keyframes or-wait-show { to { opacity:1; visibility:visible; } }
+  @media (prefers-reduced-motion: reduce) { .or-wait-mark i { animation:none; opacity:.5; } .or-wait-what, .or-wait-long { animation-duration:0s; } }
+  details.vers { margin:12px 0; border:1px solid var(--c-line); border-radius:6px; padding:6px 10px; } details.vers summary { cursor:pointer; }
+  details.vers select { font:inherit; font-size:12px; background:var(--c-panel); color:var(--c-text); border:1px solid var(--c-line); border-radius:4px; }
+  .wd { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; border:1px solid var(--c-line); border-radius:6px; padding:6px 8px; margin:6px 0; }
+  .wd del { background:rgba(200,50,50,.22); text-decoration:line-through; } .wd ins { background:rgba(40,160,80,.25); text-decoration:none; }
+  .wd .gap { color:var(--c-muted); font-style:italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Writing</h1>
+  <div class="tabs" role="group" aria-label="View">
+    <button type="button" class="or-btn btn" data-view="list" aria-pressed="true">Posts</button>
+    <button type="button" class="or-btn btn" data-view="cal" aria-pressed="false">Calendar</button>
+    <button type="button" class="or-btn btn" data-view="replies" aria-pressed="false" hidden>Replies</button>
+  </div>
+  <span class="meta" id="tzline"></span>
+  <span class="meta" id="readline" role="status"></span>
+</header>
+<main id="main">
+  <nav id="side" aria-label="Posts"></nav>
+  <section id="detail" aria-live="polite"><p class="meta">Pick a piece to see its writing, what changed and where it stands.</p></section>
+</main>
+<script type="module">
+import * as C from "/vendor/content/content.js?v=ab0d1c9026b0a0918e043be844b2445a4bdeec68039b4bbe38f60ab9e33da653";
+import * as P from "/vendor/content/piece.js?v=4bfcc4c49c387f3bb8727198053b55fce33dc4723d4d4d134283a6fcfa3e0984";
+import * as W from "/vendor/content/wordiff.js?v=0acf2e9dd672317f5654b66b177d778c619e06d42740cbf2cedf156d6410b803";
+// The editor (with CodeMirror, about half a megabyte) loads alongside, never before: the list and a piece's details draw at once, and a piece's
+// writing waits only for the editor, never the other way round. Should it not load, each part is a plain text box that saves the same way.
+const editorReady = import("/vendor/content/mdedit.js?v=11aa2c0990c30e5ca18336206738f1c22a3f21b71b36b3bcb8aca29f2126039f").catch(() => null);
+const plainEditor = (el, text, { readOnly, label }) => { const t = document.createElement("textarea"); t.value = text; t.readOnly = !!readOnly; t.setAttribute("aria-label", label); el.append(t); grow(t);
+  return { get value() { return t.value; }, destroy() { t.remove(); } }; };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, error: "this machine didn't answer" }; } };
+const TZ = new URLSearchParams(location.search).get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const say = (t) => { $("readline").textContent = t; };
+const dirOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+const join = (a, b) => (a ? `${a}/${b}` : b);
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const sha = async (bytes) => hex(await crypto.subtle.digest("SHA-256", bytes));
+const enc = new TextEncoder();
+$("tzline").textContent = `Times in ${TZ}`;
+
+// Where the posts are read from, with every path relative to the posts folder (the Files folder named "drafts", or ?root=<its name>).
+// The Studio's own Files bridge (/api/studio/files: read only) when it answers; else the Files provider (/api/files: read, search,
+// versions and the guarded write). Writing a decision or an edit happens only where the source can write.
+async function openSource(want, fallback = "drafts") {
+  const params = new URLSearchParams(location.search), host = params.get("host");
+  let local = null;
+  const roots = (u) => api(u).then((b) => (b.status === 200 && Array.isArray(b.roots) ? b : null));
+  // This machine's posts folder, else another machine's this Studio reads (?host=, else the first paired machine sharing one).
+  const at = await C.findPostsFolder({ want, fallback, host, localRoots: async () => (local = await roots("/api/studio/files/roots")),
+    machines: async () => (await api("/api/places/machines/")).machines, rootsOn: (id) => roots(`/api/studio/files/roots?host=${encodeURIComponent(id)}`) });
+  if (at) {
+    const r = at.root;
+    const q = (rel) => `root=${encodeURIComponent(r.id)}&path=${encodeURIComponent(rel)}`;
+    return { name: r.name || r.id, canWrite: at.writes, machine: at.machine?.name ?? null,
+      write: (rel, content, baseMtime) => api("/api/studio/files/write", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ root: r.id, path: rel, content, baseMtime }) }),
+      find: async () => { const s = await api(`/api/studio/files/search?root=${encodeURIComponent(r.id)}&q=STATUS.json`); return Array.isArray(s.hits) ? { paths: s.hits.filter((h) => h.name === "STATUS.json").map((h) => h.path), more: s.more === true } : null; },
+      versions: async (rel) => { const v = await api(`/api/studio/files/versions?${q(rel)}`); return Array.isArray(v.versions) ? v.versions : []; },
+      list: async (rel) => { const t = await api(`/api/studio/files/tree?${q(rel)}`); return Array.isArray(t.entries) ? t.entries : null; },
+      read: async (rel) => { const t = await api(`/api/studio/files/read?${q(rel)}`); return typeof t.text === "string" && !t.truncated ? { text: t.text, mtime: t.mtime } : { why: t.truncated ? "it's too long to check here" : t.why || `answered ${t.status}` }; },
+      readRev: async (rel, rev) => { const t = await api(`/api/studio/files/read?${q(rel)}&rev=${encodeURIComponent(rev)}`); return typeof t.text === "string" && !t.truncated ? t.text : null; },
+      raw: (rel) => `/api/studio/files/raw?${q(rel)}` };
+  }
+  if (local) return { none: true };   // this Studio's folders answered, and none is the posts folder (nor on a paired machine)
+  const f = await api("/api/files/roots");
+  if (f.status !== 200 || !Array.isArray(f.roots)) return { why: f.error || `answered ${f.status}` };
+  const base = f.roots.find((p) => want && p.replace(/\/+$/, "").endsWith(`/${want}`)) || (fallback ? f.roots.find((p) => p.replace(/\/+$/, "").endsWith(`/${fallback}`)) : null);
+  if (!base) return { none: true };
+  const abs = (rel) => join(base.replace(/\/+$/, ""), rel);
+  return { name: base.split("/").pop(), canWrite: true,
+    find: async () => { const s = await api(`/api/files/search?q=STATUS.json&root=${encodeURIComponent(base)}`); return Array.isArray(s.hits) ? { paths: s.hits.filter((h) => h.name === "STATUS.json").map((h) => h.path.slice(base.replace(/\/+$/, "").length + 1)), more: s.more === true || s.hits.length >= 60 } : null; },
+    read: async (rel) => { const t = await api(`/api/files/read?path=${encodeURIComponent(abs(rel))}`); return typeof t.content === "string" ? { text: t.content, mtime: t.mtime } : { why: t.error || `answered ${t.status}` }; },
+    readRev: async (rel, rev) => { const t = await api(`/api/files/read?path=${encodeURIComponent(abs(rel))}&rev=${encodeURIComponent(rev)}`); return typeof t.content === "string" ? t.content : null; },
+    raw: (rel) => `/api/files/raw?path=${encodeURIComponent(abs(rel))}`,
+    write: (rel, content, baseMtime) => api("/api/files/write", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: abs(rel), content, baseMtime }) }),
+    versions: async (rel) => { const v = await api(`/api/files/versions?path=${encodeURIComponent(abs(rel))}`); return Array.isArray(v.versions) ? v.versions.map((x) => ({ at: x.at, path: x.path.slice(base.replace(/\/+$/, "").length + 1) })) : []; } };
+}
+// Every STATUS.json in the posts folder: the Files search when it answered whole, else (it stopped early) the tree walked too, three
+// folders deep at most (a batch folder, or one inside a channel's folder), keeping what either found (C.findStatusFiles). Many folders at
+// once (each read can cross to another machine, so one at a time would add up to many seconds).
+const findStatus = (src) => C.findStatusFiles(src.find, () => walkStatus(src));
+async function walkStatus(src) {
+  const found = [], queue = [["", 0]];
+  let seen = 0, missed = false;
+  while (queue.length && seen < 400) {
+    const batch = queue.splice(0, 48); seen += batch.length;
+    const lists = await Promise.all(batch.map(([rel]) => src.list(rel)));
+    lists.forEach((entries, k) => {
+      const [rel, depth] = batch[k];
+      if (!entries) { missed = true; return; }   // a folder that couldn't be listed (refused, or out of reach) is said, never read as empty
+      for (const e of entries) {
+        if (e.name.startsWith(".")) continue;
+        if (!e.dir && e.name === "STATUS.json") found.push(join(rel, e.name));
+        else if (e.dir && depth < 3) queue.push([join(rel, e.name), depth + 1]);
+      }
+    });
+  }
+  return { paths: found, more: queue.length > 0 || missed };
+}
+
+// Two sources, one list: pieces (one Markdown file each) in the Files folder named "writing" (?writing=<name>), and the earlier
+// STATUS.json posts in the folder named "drafts" (?root=<name>), until each moves to a piece.
+let src = null, psrc = null, folders = [], pieces = [], view = "list", current = null, filter = "all";
+// The Studio's waiting mark (its kit's waiting(), the same markup): at once the dots, then what it's waiting on, then that it's still waiting.
+const waitingHtml = (what) => `<div class="or-wait" role="status" aria-live="polite"><span class="or-wait-mark" aria-hidden="true"><i></i><i></i><i></i></span>`
+  + `<span class="or-wait-what">${esc(what)}</span><span class="or-wait-long">Still waiting. It may be slow, or out of reach right now.</span></div>`;
+let loadedOnce = false, shownKey = null;
+async function load() {
+  if (!loadedOnce) { side(waitingHtml("Reading the writing…")); $("detail").innerHTML = waitingHtml("Reading the writing…"); }
+  const params = new URLSearchParams(location.search);
+  [src, psrc] = await Promise.all([openSource(params.get("root"), "drafts"), openSource(params.get("writing") || "writing", null)]);
+  const usable = (x) => x && !x.why && !x.none;
+  if (!usable(src) && !usable(psrc)) {
+    const why = src?.why || psrc?.why;
+    side(why ? `<p class="notice bad">The Files folders couldn't be read (${esc(why)}), so this is unknown, not empty.</p>`
+      : `<p class="notice">No Files folder named "writing" is set up here or on a connected machine yet, so there's nothing to show. See this app's About page.</p>`);
+    loadedOnce = true; $("detail").innerHTML = ""; say(""); return;
+  }
+  const from = [usable(psrc) && psrc.machine, usable(src) && src.machine].find(Boolean);
+  const reads = [usable(psrc) && psrc, usable(src) && src].find(Boolean);
+  if (from) $("tzline").textContent = `Times in ${TZ} · from ${from}${reads && !reads.canWrite ? ", read only here" : ""}`;
+  // The pieces and the earlier posts are read at the same time; the pieces show as soon as they're read, and the earlier posts join the
+  // list when their folders have been found (the list redraws; an open piece and anything typed in it stay).
+  const legacy = usable(src) ? findStatus(src).then(async (f) => ({ folders: f ? await Promise.all(f.paths.map((p) => readFolder(p))) : [], more: !!f?.more }))
+    : Promise.resolve({ folders: [], more: false });
+  legacy.catch(() => {});   // its failure is answered below, where it's awaited
+  let more = false;
+  if (usable(psrc)) { const [r] = await Promise.all([readPieces(psrc), readDoors(psrc)]); pieces = r.entries; more ||= r.more; } else pieces = [];
+  const firstRead = !loadedOnce;
+  loadedOnce = true;
+  if (!current && view === "list") $("detail").innerHTML = `<p class="meta">Pick a piece to see its writing, what changed and where it stands.</p>`;
+  if (firstRead && usable(src)) render();   // the pieces now; a later read keeps what's shown until everything is read
+  const l = await legacy.catch(() => ({ folders: [], more: true })); folders = l.folders; more ||= l.more;
+  firstRead && usable(src) ? render({ listOnly: true }) : render();
+  say(`Read ${new Date().toLocaleTimeString([], { timeZone: TZ, hour: "numeric", minute: "2-digit" })}${more ? " · some folders weren't reached, so some may be missing" : ""}`);
+}
+
+// Pieces: each Markdown file directly in a kind's folder (x/, blog/, video/, website/, messages/, replies/, other/), at most 500.
+const KIND_DIRS = ["x", "blog", "video", "website", "messages", "replies", "other"];
+async function readPieces(ps) {
+  const lists = await Promise.all(KIND_DIRS.map((d) => ps.list(d)));
+  const files = lists.flatMap((entries, n) => (entries || []).filter((e) => !e.dir && !e.name.startsWith(".") && /\.(md|markdown)$/i.test(e.name)).map((e) => join(KIND_DIRS[n], e.name)));
+  return { entries: await Promise.all(files.slice(0, 500).map((p) => readPiece(ps, p))), more: files.length > 500 };
+}
+// One piece: its entry (P.pieceEntry), its approval identity (P.approvalInput over the publishable writing, where it goes and its
+// media's bytes) and where it stands against its recorded approval.
+async function readPiece(ps, path) {
+  const f = await ps.read(path);
+  if (typeof f.text !== "string") return { key: `piece:${path}`, source: "piece", path, title: path.split("/").pop(), bad: `it couldn't be read (${f.why})`, kind: null, standing: { label: "Can't be read", tone: "bad" } };
+  const e = P.pieceEntry({ path, text: f.text, mtime: f.mtime ?? null });
+  e.text = f.text; e.src = ps; e.revision = null;
+  if (!e.bad) {
+    const media = [];
+    for (const m of e.media) { let h = null; try { const r = await fetch(ps.raw(m)); if (r.ok) h = await sha(await r.arrayBuffer()); } catch {} media.push({ path: m, sha256: h }); }
+    const input = media.every((m) => m.sha256) ? await P.approvalInput(e.piece, media, async (t) => sha(enc.encode(t))) : null;
+    e.revision = input == null ? null : await sha(enc.encode(input));
+  }
+  e.standing = e.bad ? { label: "Can't be read", why: e.bad, tone: "bad" } : C.standing(e, e.revision);
+  return e;
+}
+
+// One opted-in folder: its STATUS.json, and each item's parts and exact revision.
+async function readFolder(statusPath) {
+  const dir = dirOf(statusPath), f = await src.read(statusPath);
+  if (typeof f.text !== "string") return { dir, statusPath, bad: `STATUS.json couldn't be read (${f.why})`, items: [] };
+  const parsed = C.parseStatus(f.text);
+  if (!parsed.ok) return { dir, statusPath, bad: parsed.why, items: [] };
+  const items = await Promise.all(parsed.items.map((it) => readItem(dir, it)));
+  return { dir, statusPath, mtime: f.mtime, status: parsed.status, items };
+}
+async function readItem(dir, it) {
+  if (it.bad) return { ...it, dir };
+  // Every part read at once (each read can cross to another machine), kept in the post's own order.
+  const parts = [...await Promise.all(it.files.map(async (name) => {
+    const r = await src.read(join(dir, name));
+    return { kind: "file", path: name, text: r.text ?? null, mtime: r.mtime ?? null, sha256: typeof r.text === "string" ? await sha(enc.encode(r.text)) : null, why: r.why || null };
+  })), ...await Promise.all(it.media.map(async (name) => {
+    const url = src.raw(join(dir, name));
+    let h = null; try { const r = await fetch(url); if (r.ok) h = await sha(await r.arrayBuffer()); } catch {}
+    return { kind: "media", path: name, url, sha256: h, why: h ? null : "couldn't be read" };
+  }))];
+  const revision = parts.every((p) => p.sha256) ? await sha(enc.encode(C.revisionInput(parts))) : null;
+  return { ...it, dir, parts, revision, standing: C.standing(it, revision) };
+}
+
+// The earlier posts are X posts when their platform is X; everything else they hold is "other".
+const legacyKind = (i) => (i.platform === "X" ? "x-post" : "other");
+// Where a piece stands, in the list's order: waiting on you (or changed since approved), drafting, approved, posted, rejected or set
+// aside, can't be read. The status filters group these.
+const rank = (i) => (i.bad || !i.state ? 5 : i.state === "needs_approval" || i.standing?.stale ? 0 : ["draft", "held"].includes(i.state) ? 1
+  : i.posted_at ? 3 : i.state === "rejected" || i.active === false ? 4 : 2);
+const STATUS = { you: new Set([0]), drafting: new Set([1]), approved: new Set([2]), posted: new Set([3]), rejected: new Set([4]), unreadable: new Set([5]) };
+const STATUS_NAME = { you: "Needs you", drafting: "Drafting", approved: "Approved", posted: "Posted", rejected: "Rejected", unreadable: "Can't be read" };
+let sfilter = "all";
+const allItems = () => [...folders.flatMap((f) => f.items.map((it) => ({ ...it, folder: f, kind: legacyKind(it) }))), ...pieces];
+function side(html) { $("side").innerHTML = html; }
+// listOnly: the search, the filters and the folders redraw the list only; the open piece (and anything typed in it, unsaved) stays.
+function render({ listOnly = false } = {}) {
+  const rb = document.querySelector('[data-view="replies"]'); if (rb) rb.hidden = !pieces.some((i) => i.kind === "reply");
+  if (view === "replies") return repliesView();
+  $("main").className = view === "cal" ? "cal" : "";
+  // Only the posting plan: an item its folder set aside (include_in_active_queue false, a rejected post among them) isn't listed.
+  const every = allItems(), shown = every.filter((i) => i.bad || (i.source === "piece" ? i.active !== false || i.state === "rejected" : i.raw?.include_in_active_queue !== false));
+  const aside = every.length - shown.length, bad = folders.filter((f) => f.bad);
+  // The search box and the filters stay put while the list under them redraws, so typing never loses its place.
+  if (!$("wq")) {
+    side(`<div class="wbar"><input id="wq" type="search" placeholder="Search" aria-label="Search the writing" autocomplete="off"><div id="wchips"></div></div><div id="wlist"></div>`);
+    $("wq").oninput = () => render({ listOnly: true });
+  }
+  // Filters: the search (title, where it goes, who wrote or asked, its file), a kind and a status. Each filter's counts are what the
+  // other two leave, so a count is what clicking it shows.
+  const q = $("wq").value.trim().toLowerCase();
+  const kindOf = (i) => (i.kind && P.KINDS[i.kind] ? i.kind : "other");
+  const hit = (i) => !q || [i.title, i.destination, i.owner, i.agent, i.path, i.piece?.header?.["source-author"]].some((x) => typeof x === "string" && x.toLowerCase().includes(q));
+  const byKind = (i) => filter === "all" || kindOf(i) === filter, byStatus = (i) => sfilter === "all" || STATUS[sfilter].has(rank(i));
+  const items = shown.filter((i) => hit(i) && byKind(i) && byStatus(i));
+  const kindsAll = Object.keys(P.KINDS).filter((k) => shown.some((i) => kindOf(i) === k));
+  if (filter !== "all" && !kindsAll.includes(filter)) filter = "all";
+  const forKinds = shown.filter((i) => hit(i) && byStatus(i)), forStatus = shown.filter((i) => hit(i) && byKind(i));
+  const chip = (attr, k, name, n, on) => `<button type="button" ${attr}="${esc(k)}" aria-pressed="${on}">${esc(name)}<span class="n">${n}</span></button>`;
+  const statuses = Object.keys(STATUS).filter((s) => s === sfilter || forStatus.some((i) => STATUS[s].has(rank(i))));
+  $("wchips").innerHTML = (kindsAll.length > 1 ? `<div class="filters" role="group" aria-label="Kind">${chip("data-filter", "all", "All", forKinds.length, filter === "all")}${
+    kindsAll.map((k) => chip("data-filter", k, P.KINDS[k].name, forKinds.filter((i) => kindOf(i) === k).length, filter === k)).join("")}</div>` : "")
+    + `<div class="filters" role="group" aria-label="Status">${chip("data-status", "all", "Any status", forStatus.length, sfilter === "all")}${
+      statuses.map((s) => chip("data-status", s, STATUS_NAME[s], forStatus.filter((i) => STATUS[s].has(rank(i))).length, sfilter === s)).join("")}</div>`;
+  for (const b of document.querySelectorAll("#wchips [data-filter]")) b.onclick = () => { filter = b.dataset.filter; render({ listOnly: true }); };
+  for (const b of document.querySelectorAll("#wchips [data-status]")) b.onclick = () => { sfilter = b.dataset.status; render({ listOnly: true }); };
+  // A folder per kind (the kinds' own order; anything without a readable kind under Other), what needs you first inside each. While
+  // something is searched or filtered, every folder with a match is open, so what matched is in view.
+  const narrowed = !!q || filter !== "all" || sfilter !== "all";
+  const kinds = Object.keys(P.KINDS).filter((k) => items.some((i) => kindOf(i) === k));
+  const shut = narrowed ? new Set() : closedKinds();
+  const tree = kinds.map((k) => {
+    const rows = items.filter((i) => kindOf(i) === k).sort((a, b) => rank(a) - rank(b) || String(a.title).localeCompare(String(b.title)));
+    const open = !shut.has(k), asks = rows.filter((i) => rank(i) === 0).length;
+    return `<div class="or-tree-row or-tree-folder"><button type="button" class="or-tree-toggle" data-kind="${esc(k)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(P.KINDS[k].name)}"></button>`
+      + `<button type="button" class="or-tree-item" data-kind="${esc(k)}"><span class="or-tree-label">${esc(P.KINDS[k].name)}</span>${asks ? `<span class="or-dot ask" title="${asks} waiting on you"></span>` : ""}<span class="or-tree-count">${rows.length}</span></button></div>`
+      + (open ? rows.map(rowHtml).join("") : "");
+  }).join("");
+  const notes = bad.map((f) => `<p class="notice bad">${esc(f.dir || src?.name || "")}: ${esc(f.bad)}</p>`).join("")
+    + (aside ? `<p class="or-tree-note">${aside === 1 ? "1 set aside isn't" : `${aside} set aside aren't`} shown.</p>` : "");
+  $("wlist").innerHTML = tree ? `<nav class="or-tree" aria-label="Writing">${tree}</nav>${notes}`
+    : narrowed && shown.length ? `${notes}<p class="or-tree-note">Nothing matches. <button type="button" class="or-btn btn" id="wclear">Show everything</button></p>`
+    : `${notes}<p class="notice">Nothing yet. A piece in the writing folder shows here (see this app's About page).</p>`;
+  const clear = $("wclear"); if (clear) clear.onclick = () => { $("wq").value = ""; filter = "all"; sfilter = "all"; render({ listOnly: true }); };
+  for (const b of document.querySelectorAll("#side [data-key]")) b.onclick = () => open(b.dataset.key);
+  for (const b of document.querySelectorAll("#side [data-kind]")) b.onclick = () => { toggleKind(b.dataset.kind); render({ listOnly: true }); };
+  if (view === "cal") calHtml(items); else if (current && !listOnly) open(current);
+}
+const keyOf = (i) => i.key ?? `${i.folder.dir}#${i.id ?? i.index}`;
+const short = (r) => (r ? r.slice(0, 12) : "");
+function rowHtml(i) {
+  const s = i.standing || { label: "Can't be read", tone: "bad" }, k = keyOf(i);
+  const tip = [s.label, [P.platformName(i.platform), i.destination].filter(Boolean).join(" · "), whenWords(i)].filter(Boolean).join(" · ");
+  return `<div class="or-tree-row${current === k ? " selected" : ""}" data-level="1"><span class="or-tree-spacer"></span><button type="button" class="or-tree-item" data-key="${esc(k)}" aria-current="${current === k}" title="${esc(tip)}">`
+    + `<span class="or-tree-label">${esc(i.title)}</span><span class="or-sr">, ${esc(s.label)}</span><span class="or-dot ${esc(s.stale ? "ask" : s.tone || "")}" aria-hidden="true"></span></button></div>`;
+}
+// Which kinds' folders are closed (this browser remembers; all open at first).
+const closedKinds = () => { try { return new Set(JSON.parse(localStorage.getItem("writing.closed") || "[]")); } catch { return new Set(); } };
+const toggleKind = (k) => { const c = closedKinds(); c.has(k) ? c.delete(k) : c.add(k); try { localStorage.setItem("writing.closed", JSON.stringify([...c])); } catch { /* no storage */ } };
+const fmt = (iso) => new Date(iso).toLocaleString([], { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const whenWords = (i) => i.posted_at ? `posted ${fmt(i.posted_at)}` : i.scheduled_at ? `scheduled ${fmt(i.scheduled_at)}` : i.proposed_at ? `suggested ${fmt(i.proposed_at)}` : "";
+
+function calHtml(items) {
+  const c = C.calendar(items, { tz: TZ });
+  const entry = (it, head, sub) => `<button type="button" class="row${it.standing?.tone === "ask" || it.standing?.stale ? " ask" : ""}" data-key="${esc(keyOf(it))}"><b>${esc(head)}</b><span class="st ${esc(it.standing?.tone || "")}">${esc(it.standing?.label || "")}</span>${sub ? ` <span class="meta">${esc(sub)}</span>` : ""}</button>`;
+  shownKey = null;   // the calendar has the writing area now, so reopening a piece shows its waiting mark again
+  $("detail").innerHTML = `<h2>Calendar</h2><p class="meta">Scheduled and posted times are real; a suggested time is only a suggestion. Rejected posts aren't shown.</p>`
+    + (c.days.length ? c.days.map((d) => `<div class="day"><h3>${esc(new Date(d.day + "T12:00:00Z").toLocaleDateString([], { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }))}</h3>`
+      + d.entries.map((e) => entry(e.item, `${e.time} · ${e.item.title}`, [e.kind === "proposed" ? "suggested time" : e.kind, e.item.destination].filter(Boolean).join(" · "))).join("") + `</div>`).join("")
+      : `<p class="notice">Nothing has a time yet.</p>`)
+    + (c.unplaced.length ? `<div class="day"><h3>No time yet</h3>${c.unplaced.map((i) => entry(i, i.title, i.destination)).join("")}</div>` : "");
+  for (const b of document.querySelectorAll("#detail .row")) b.onclick = () => { setView("list"); open(b.dataset.key); };
+}
+
+async function open(key) {
+  // Opening another piece: the waiting mark in the writing area until it's ready (a re-read of the same one keeps what's shown).
+  if (key !== shownKey) $("detail").innerHTML = waitingHtml("Opening it…");
+  shownKey = key;
+  current = key;
+  for (const b of document.querySelectorAll("#side [data-key]")) { b.setAttribute("aria-current", String(b.dataset.key === key)); b.parentElement?.classList.toggle("selected", b.dataset.key === key); }
+  const i = allItems().find((x) => keyOf(x) === key);
+  if (!i) { $("detail").innerHTML = `<p class="meta">That piece isn't here any more. Pick another to see its writing.</p>`; shownKey = null; return; }
+  if (i.source === "piece") return openPiece(i);
+  if (i.bad) { $("detail").innerHTML = `<h2>${esc(i.title)}</h2><p class="notice bad">This post can't be read: ${esc(i.bad)}.</p>`; return; }
+  const s = i.standing, snap = i.approval?.snapshot?.files || null;
+  const parts = await Promise.all(i.parts.map(async (p, n) => {
+    if (p.kind === "media") return `<div class="part media"><h3>${esc(p.path)}</h3>${/\.(mp4|webm|mov)$/i.test(p.path) ? `<video controls src="${esc(p.url)}"></video>` : `<img alt="${esc(p.path)}" src="${esc(p.url)}">`}${p.why ? `<p class="notice bad">${esc(p.why)}</p>` : ""}</div>`;
+    if (p.text == null) return `<div class="part"><h3>${esc(p.path)}</h3><p class="notice bad">This file couldn't be read: ${esc(p.why)}.</p></div>`;
+    let prev = null;
+    // Its earlier version, when one can be read; a read that fails just leaves that part out (never the whole post).
+    try { if (src.versions) { const v = await src.versions(join(i.dir, p.path)); if (v[0]) { const r = await src.read(v[0].path); if (typeof r.text === "string") prev = { text: r.text, at: v[0].at }; } } } catch { prev = null; }
+    const was = Array.isArray(snap) ? snap.find((x) => x.path === p.path) : null;
+    return `<div class="part"><h3>${n === 0 ? "Post" : "Self-reply"} <span class="meta">${esc(p.path)}</span></h3>
+      ${src.canWrite ? `<textarea data-path="${esc(p.path)}" aria-label="${esc(p.path)}">${esc(p.text)}</textarea>` : `<div class="diff">${esc(p.text)}</div>`}
+      ${was && typeof was.text === "string" && was.text !== p.text ? `<p class="meta">Changed since it was approved:</p>${diffHtml(was.text, p.text)}` : ""}
+      ${prev ? `<details><summary class="meta">What changed since the version kept ${esc(fmt(prev.at))}</summary>${diffHtml(prev.text, p.text)}</details>` : ""}</div>`;
+  }));
+  if (current !== key) return;   // another piece was chosen while this one read: never draw over it
+  // Decisions happen in Needs you, by exact version; here a post is read, and edited where this Studio saves edits.
+  const decide = (src.canWrite ? `<button type="button" class="btn" data-act="save">Save edits</button>` : "")
+    + (!i.revision ? `<span class="meta">Part of this post couldn't be read, so its exact version isn't known.</span>`
+      : i.state === "needs_approval" || s.stale ? `<span>Decide it in Needs you: its question names this exact version, ${esc(short(i.revision))}.</span>` : "");
+  $("detail").innerHTML = `<h2>${esc(i.title)}</h2>
+    <p><span class="st ${esc(s.tone)}">${esc(s.label)}</span> ${s.why ? `<span class="meta">${esc(s.why)}</span>` : ""}</p>
+    <p class="meta">${esc([P.platformName(i.platform), i.destination].filter(Boolean).join(" · ") || "No destination named")}${whenWords(i) ? ` · ${esc(whenWords(i))}` : ""}${i.permalink ? ` · <a href="${esc(i.permalink)}" target="_blank" rel="noopener noreferrer">the post</a>` : ""}${i.agent ? ` · written by ${esc(P.shortName(i.agent))}` : ""}</p>
+    ${i.sources.length ? `<p class="meta">Sources: ${i.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`).join(" · ")}</p>` : ""}
+    ${parts.join("")}
+    <div class="acts">${decide}${i.agent && window.__contentChat ? `<button type="button" class="or-btn btn" data-act="talk">Talk to ${esc(P.shortName(i.agent))}</button>` : ""}</div><div id="said" role="status"></div>
+    <p class="meta">Version <code title="${esc(i.revision || "")}">${esc(short(i.revision) || "unknown")}</code>. Its approval happens in Needs you and names this exact version; approving doesn't schedule or post anything.</p>`;
+  for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => act(i, b.dataset.act);
+}
+// Where a piece's Needs-you card is answered. A card filed on a network (needs-you-door: that network's site, an https address, and
+// needs-you-network: its id) opens that network's Needs you. Otherwise this Studio's own Needs you opens the card itself. The door must be OpenRig's own network
+// site or one the writing folder's own settings name (writing.json: { "networkDoors": ["https://..."] }, e.g. a test network):
+// a piece's header is written by whoever writes the piece, and a person's "Open the batch" never goes to a look-alike sign-in page because of it.
+const NETWORK_ID = /^net[a-z2-7]{26}$/, OUR_SITE = /(^|\.)openrig\.ai$/;
+let extraDoors = new Set();
+const originOf = (s) => { try { const u = new URL(String(s ?? "")); return u.protocol === "https:" && !u.username && !u.password && !u.port && (u.pathname === "/" || u.pathname === "") ? u.origin : null; } catch { return null; } };
+async function readDoors(ps) {
+  const f = ps?.read ? await ps.read("writing.json").catch(() => null) : null;
+  let j = null; try { j = typeof f?.text === "string" ? JSON.parse(f.text) : null; } catch { j = null; }
+  extraDoors = new Set((Array.isArray(j?.networkDoors) ? j.networkDoors : []).map(originOf).filter(Boolean));
+}
+function needsLink(piece, card) {
+  const h = piece?.header ?? {}, net = typeof h["needs-you-network"] === "string" ? h["needs-you-network"].trim() : "";
+  const o = originOf(h["needs-you-door"]), door = o && (OUR_SITE.test(new URL(o).hostname) || extraDoors.has(o)) ? o : null;
+  if (door && NETWORK_ID.test(net)) return { href: `${door}/account?view=needs&n=${net}`, target: "_blank", where: new URL(door).host, card };
+  return { href: `/needs?open=${encodeURIComponent(card)}`, target: "_top", where: null, card };
+}
+const needsA = (l, cls, words) => `<a class="${cls}" href="${esc(l.href)}" target="${l.target}"${l.target === "_blank" ? ' rel="noopener noreferrer"' : ""} data-act-needs>${esc(words)}</a>`
+  + (l.where ? `<span class="meta"> on ${esc(l.where)}: the card ${esc(l.card)}</span>` : "");
+// A piece: Summary, the writing (editable where this Studio saves edits), what changed since its approval, Context below (folded when
+// long), the Feedback log with a note box, and Open in Needs you / Talk to its owner. Approving happens in Needs you.
+const linkify = (t) => esc(t).replace(/https?:\/\/[^\s<>"')]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+// Context as Markdown's plain blocks (P.blocksOf): headings, lists, code and paragraphs, every text escaped and only web addresses linked.
+function blocksHtml(text) {
+  let html = "", list = false;
+  for (const b of P.blocksOf(text)) {
+    if (b.type !== "li" && list) { html += "</ul>"; list = false; }
+    if (b.type === "li") { if (!list) { html += "<ul>"; list = true; } html += `<li>${linkify(b.text)}</li>`; }
+    else if (b.type === "h") html += `<h4>${linkify(b.text)}</h4>`;
+    else if (b.type === "code") html += `<pre>${esc(b.text)}</pre>`;
+    else html += `<p>${linkify(b.text)}</p>`;
+  }
+  return list ? `${html}</ul>` : html;
+}
+async function openPiece(e) {
+  if (e.bad) { $("detail").innerHTML = `<h2>${esc(e.title)}</h2><p class="notice bad">This piece can't be shown: ${esc(e.bad)}.</p><p class="meta">${esc(e.path)}</p>`; return; }
+  const ps = e.src, r = P.rolesOf(e.piece), s = e.standing, canWrite = ps.canWrite;
+  let was = null;
+  if (s.stale && e.approval?.snapshot && ps.readRev) { try { const t = await ps.readRev(e.path, e.approval.snapshot); if (typeof t === "string") was = P.parsePiece(t); } catch { was = null; } }
+  if (current !== e.key) return;   // another piece was chosen while this one read: never draw over it
+  const part = (x) => {
+    const before = was ? P.section(was, x.slug) : null;
+    return `<div class="part"><h3>${esc(x.title)}</h3><div class="mded" data-slug="${esc(x.slug)}"></div>${
+      before && before.text !== x.text ? `<p class="meta">Changed since it was approved:</p>${wordsHtml(before.text, x.text)}` : ""}</div>`;
+  };
+  const fb = r.feedback ? P.feedbackOf(r.feedback.text) : [];
+  const on = [r.summary, ...r.writing].filter(Boolean).map((x) => `<option value="${esc(x.title)}">${esc(x.title)}</option>`).join("");
+  const kindName = P.KINDS[e.kind]?.name ?? e.kind;
+  $("detail").innerHTML = `<h2>${esc(e.title)}</h2>
+    <p><span class="st ${esc(s.tone)}">${esc(s.label)}</span> ${s.why ? `<span class="meta">${esc(s.why)}</span>` : ""}</p>
+    <p class="meta">${esc([kindName, P.platformName(e.platform), e.destination].filter(Boolean).join(" · "))}${whenWords(e) ? ` · ${esc(whenWords(e))}` : ""}${e.permalink ? ` · <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">the post</a>` : ""}${e.owner ? ` · owned by <span title="${esc(e.owner)}">${esc(P.shortName(e.owner))}</span>` : ""}</p>
+    <div class="acts">${e.needsYou ? needsA(needsLink(e.piece, e.needsYou), "btn primary", "Open in Needs you") : ""}${
+      e.owner ? `<button type="button" class="or-btn btn" data-act="talk">Talk to ${esc(P.shortName(e.owner))}</button>` : ""}${canWrite ? `<button type="button" class="btn" data-act="save">Save edits</button>` : ""}</div>
+    <div id="said" role="status"></div>
+    <div id="vers"></div>
+    ${r.summary ? part(r.summary) : ""}
+    ${r.writing.map(part).join("")}
+    ${r.context ? `<details class="ctx"${r.context.text.length <= 600 ? " open" : ""}><summary>Context</summary><div class="md">${blocksHtml(r.context.text)}</div></details>` : ""}
+    <div class="fb"><h3>Feedback</h3>${fb.length ? `<ul>${fb.map((x) => `<li>${esc(x.note)}${x.answers.map((a) => `<div class="ans">${esc(a)}</div>`).join("")}</li>`).join("")}</ul>` : `<p class="meta">No notes yet.</p>`}${
+      canWrite ? `<label class="meta" for="fbnote">A note${e.owner ? ` for ${esc(P.shortName(e.owner))}` : ""}</label><textarea id="fbnote"></textarea><div class="acts"><select id="fbon" aria-label="On"><option value="">On the whole piece</option>${on}</select><button type="button" class="btn" data-act="note">Add note</button></div>`
+      : `<p class="meta">Notes are added where this piece is saved.</p>`}</div>
+    <p class="meta">Exact version for approval <code title="${esc(e.revision || "")}">${esc(short(e.revision) || "unknown")}</code>${e.needsYou ? "" : " · no Needs-you card yet"}. Approving happens in Needs you and names this exact version; it doesn't schedule or post anything. <span class="meta">${esc(e.path)}</span></p>`;
+  for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => actPiece(e, b.dataset.act);
+  // Each writing part in the editor that reads like the page (E.createEditor); read only where this Studio can't save, looking the same.
+  editors.forEach((x) => x.destroy()); editors.clear();
+  versionsInto(e);
+  const mine = ++mounts, E = await editorReady;
+  if (mine !== mounts || current !== e.key) return;   // a later draw (another piece, or this one again) mounts its own
+  for (const el of document.querySelectorAll("#detail .mded[data-slug]")) {
+    const x = [r.summary, ...r.writing].find((s) => s && s.slug === el.dataset.slug);
+    if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, x.text, { readOnly: !canWrite, label: x.title }));
+  }
+}
+async function actPiece(e, what) {
+  if (what === "talk") return talkTo(e.owner);
+  if (what === "save" && e.src.canWrite) return savePiece(e);
+  if (what === "note" && e.src.canWrite) return addNote(e);
+}
+// Saves the edited sections into the one file (P.setSection keeps every other byte), at the change it was read at.
+async function savePiece(e) {
+  let text = e.text;
+  for (const [slug, ed] of editors) {
+    const cur = P.section(P.parsePiece(text), slug), v = ed.value;
+    if (cur && cur.text !== v.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "")) text = P.setSection(text, slug, v);
+  }
+  if (text === e.text) { said("Nothing had changed."); return; }
+  await afterWrite(e, await e.src.write(e.path, text, e.mtime), text, "Saved.");
+}
+// What a save did. A conflict shows what's there now against your text, and the next save is a deliberate save over what was shown.
+async function afterWrite(e, r, mine, words) {
+  if (r.status === 200) { await reloadKeep(words); return true; }
+  const theirs = typeof r.text === "string" ? r.text : typeof r.content === "string" ? r.content : null;
+  // A retried save whose first answer was lost (a slow link between machines) finds its own text already there: that's saved, not a conflict.
+  if (r.status === 409 && theirs != null && r.truncated !== true && theirs.replace(/\r\n/g, "\n") === String(mine).replace(/\r\n/g, "\n")) { await reloadKeep(words); return true; }
+  if (r.status === 409) {
+    said("It changed while you edited it, so it wasn't saved. Your text is still in the boxes; what's there now (−) against yours (+) is below.", true);
+    if (theirs != null) { $("said").insertAdjacentHTML("beforeend", diffHtml(theirs, mine)); if (r.truncated !== true && Number.isFinite(r.mtime)) { e.text = theirs; e.mtime = r.mtime; } }
+    return false;
+  }
+  if (r.code === "maybe_saved" || r.code === "not_saved") { said(`${r.why} Your text is still in the boxes.`, true); return false; }
+  said(`It couldn't be saved (${r.why || r.error || `answered ${r.status}`}). Your text is still in the boxes.`, true); return false;
+}
+// A note: added to the piece's Feedback log (saved like an edit, so it's a version), then the owner is told in its chat, where this
+// Studio can reach it. Said either way, never assumed.
+async function addNote(e) {
+  const note = $("fbnote").value.trim(); if (!note) return;
+  const on = $("fbon")?.value || null;
+  const me = (await api("/api/studio/info")).person?.name || "Someone";
+  const at = `${new Date().toISOString().slice(0, 16)}Z`;   // UTC, as every time in a piece is: the owner reads it wherever it runs
+  const text = P.addFeedback(e.text, { at, who: me, on, note });
+  const r = await e.src.write(e.path, text, e.mtime);
+  if (r.status !== 200) return afterWrite(e, r, text, "");
+  const told = e.owner ? await tellOwner(e, `${me} left a note on "${e.title}"${on ? ` (on ${on})` : ""}: ${note}\nIt's in the piece's Feedback section (${e.path}); answer with an indented "- done: ..." under it.`) : "";
+  await reloadKeep(`Note added.${told}`);
+}
+// A roster that lists agents but shows none of their addresses (this viewer isn't the signed-in owner): say that, not "isn't listed".
+const hidden = (roster) => { const all = (roster?.groups || []).flatMap((g) => g.agents || []); return all.length > 0 && all.every((x) => !x.seat && !x.session); };
+async function tellOwner(e, text, kept = "the note is in the piece") {
+  const roster = await api("/api/collab/chat/roster");
+  const a = (roster.groups || []).flatMap((g) => g.agents || []).find((x) => x.seat === e.owner || x.session === e.owner);
+  const who = P.shortName(e.owner);
+  if (!a) return hidden(roster) ? ` ${who} wasn't told: this Studio shows agents' addresses only to its signed-in owner; ${kept}.`
+    : ` ${who} isn't in this Studio's agent list, so it wasn't told; ${kept}.`;
+  const r = await api(`/api/collab/chat/${encodeURIComponent(a.key)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, request_id: crypto.randomUUID() }) });
+  return r.status >= 200 && r.status < 300 ? ` ${who} was told.` : ` ${who} couldn't be told just now; ${kept}.`;
+}
+// The changed words between two texts (W.wordDiff: paragraphs, then words; long unchanged runs folded unless full).
+function wordsHtml(a, b, full = false) {
+  const ops = W.wordDiff(a, b);
+  if (!W.changed(ops)) return `<p class="meta">No change.</p>`;
+  return `<div class="wd">${W.folded(ops, { full }).map(([t, s]) => t === "fold" ? `<span class="gap">… ${s} unchanged words …</span>`
+    : t === "del" ? (s.trim() ? `<del>${esc(s)}</del>` : "") : t === "ins" ? (s.trim() ? `<ins>${esc(s)}</ins>` : esc(s)) : esc(s)).join("")}</div>`;
+}
+// Who saved a version: the person's name from this Studio's people (a version names their id), else the id; a change made outside
+// Studio has no author ("outside Studio"), and what its file says made it is shown as that, by short name, never as its author.
+// One read of the people list per page (shared by every version's lookup); a failed read isn't kept, so the next piece asks again. When
+// the list can't be read the id is shown; when it was read and doesn't hold that id, the person is no longer in this Studio.
+let peopleRead = null;
+const people = () => (peopleRead ??= api("/api/studio/people").then((r) => {
+  if (r.status !== 200 || !Array.isArray(r.people) || r.why) { peopleRead = null; return null; }
+  return new Map(r.people.map((x) => [x.id, x.name]));
+}));
+async function nameOf(id) {
+  if (!id) return "outside Studio";
+  const names = await people();
+  return !names ? id : names.get(id) || "someone no longer in this Studio";
+}
+// Versions, where the piece's folder keeps them as Git commits: v1…vN with who and when, any two compared section by section in changed
+// words, opening on what changed since this browser last looked at the piece (else the last change). Header fields that changed read
+// "status: draft → needs_approval".
+// Header fields a person reads in a comparison, in their words; ids and fingerprints (approval revision, snapshot, decision) and the
+// file's own "by" aren't shown.
+const HEADER_WORDS = { title: "title", status: "status", owner: "owner", platform: "platform", account: "account", "needs-you": "Needs you card",
+  suggested: "suggested time", scheduled: "scheduled", posted: "posted", permalink: "link", media: "media", plan: "plan", "set-aside": "set aside",
+  "approval-by": "approved by", "approval-at": "approved" };
+const seenKey = (e) => `writing.seen:${e.src.name}:${e.path}`;
+// A version's note as a sentence: a Studio save needs none; a change made outside says what its file says made it (short name).
+const noteWords = (v) => { const n = String(v.note ?? ""), m = n.match(/^changed outside Studio(?: \(file says: (.*)\))?$/);
+  return n === "saved in Studio" || !n ? "" : m ? (m[1] ? `Changed outside Studio; the file says ${P.shortName(m[1])}.` : "Changed outside Studio.") : n; };
+const texts = new Map();
+async function textAt(e, rev) {   // a version's text never changes, so a read one is kept; a failed read is asked again next time
+  const k = `${e.path}@${rev}`; if (texts.has(k)) return texts.get(k);
+  const t = await e.src.readRev(e.path, rev); if (typeof t === "string") texts.set(k, t); return t;
+}
+let vstate = null;
+const editors = new Map();   // the open piece's writing parts: slug -> editor
+let mounts = 0;   // which draw of the piece mounts its editors (only the latest)
+async function versionsInto(e) {
+  const el = $("vers"); if (!el || !e.src.versions || !e.src.readRev) return;
+  if (!el.innerHTML) el.innerHTML = waitingHtml("Reading its versions…");
+  let list = null; try { list = await e.src.versions(e.path); } catch { /* answered below as no versions */ }
+  if (current !== e.key) return;   // another piece is open now: its own call fills its panel
+  // A folder that doesn't keep versions in Git, or none yet, or a failed read: the panel is empty, never a wait that can't end.
+  if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v.rev === "string")) { if ($("vers") === el) el.innerHTML = ""; return; }
+  const vs = await Promise.all(list.map(async (v, i) => ({ ...v, n: list.length - i, who: await nameOf(v.by) })));   // newest first
+  if (vstate?.key !== e.key || vstate.head !== vs[0].rev) {
+    let seen = null; try { seen = localStorage.getItem(seenKey(e)); } catch { /* no storage */ }
+    const s = vs.findIndex((v) => v.rev === seen);
+    vstate = { key: e.key, head: vs[0].rev, to: 0, from: s > 0 ? s : vs.length > 1 ? 1 : 0, since: s > 0, full: false };
+    try { localStorage.setItem(seenKey(e), vs[0].rev); } catch { /* no storage */ }
+  }
+  drawVersions(e, el, vs);
+}
+async function drawVersions(e, el, vs) {
+  const st = vstate, opt = (i, sel) => vs.map((v, k) => `<option value="${k}"${k === sel ? " selected" : ""}>v${v.n} · ${esc(v.who)} · ${esc(fmt(v.at))}</option>`).join("");
+  const head = `<summary>Versions <span class="meta">${vs.length === 1 ? "1 version" : `${vs.length} versions`}, newest v${vs[0].n} ${vs[0].by ? `by ${esc(vs[0].who)}` : "changed outside Studio"}, ${esc(fmt(vs[0].at))}</span></summary>`;
+  if (vs.length < 2) { el.innerHTML = `<details class="vers">${head}<p class="meta">This is its first saved version.</p></details>`; return; }
+  const [a, b] = [vs[st.from], vs[st.to]];
+  const [ta, tb] = await Promise.all([textAt(e, a.rev), textAt(e, b.rev)]);
+  if (current !== e.key || vstate !== st) return;
+  let body;
+  if (typeof ta !== "string" || typeof tb !== "string") body = `<p class="notice bad">That version couldn't be read just now.</p>`;
+  else {
+    const pa = P.parsePiece(ta), pb = P.parsePiece(tb);
+    const keys = [...new Set([...Object.keys(pa.header), ...Object.keys(pb.header)])].filter((k) => Object.hasOwn(HEADER_WORDS, k) && JSON.stringify(pa.header[k] ?? null) !== JSON.stringify(pb.header[k] ?? null));
+    const show = (k, v) => (v == null || v === "" ? "nothing" : Array.isArray(v) ? v.join(", ") : k === "status" ? String(v).replace(/_/g, " ")
+      : ["suggested", "scheduled", "posted", "approval-at"].includes(k) && !Number.isNaN(Date.parse(String(v))) ? fmt(String(v)) : k === "platform" ? P.platformName(v) : String(v));
+    const slugs = [...pb.sections.map((x) => x.slug), ...pa.sections.map((x) => x.slug).filter((x) => !P.section(pb, x))];
+    const same = [], parts = [];
+    for (const slug of slugs) {
+      const x = P.section(pa, slug), y = P.section(pb, slug), title = (y ?? x).title;
+      if (x && y && x.text === y.text) { same.push(title); continue; }
+      parts.push(`<div class="part"><h3>${esc(title)}${!x ? ` <span class="meta">(new)</span>` : !y ? ` <span class="meta">(removed)</span>` : ""}</h3>${wordsHtml(x?.text ?? "", y?.text ?? "", st.full)}</div>`);
+    }
+    body = (keys.length ? `<p class="meta">${keys.map((k) => `${esc(HEADER_WORDS[k])}: ${esc(show(k, pa.header[k]))} → ${esc(show(k, pb.header[k]))}`).join(" · ")}</p>` : "")
+      + (parts.join("") || `<p class="meta">The writing is the same in both.</p>`) + (same.length && parts.length ? `<p class="meta">Unchanged: ${esc(same.join(", "))}.</p>` : "");
+  }
+  el.innerHTML = `<details class="vers" open>${head}
+    <p class="meta">${[st.since ? `What changed since you last looked (v${a.n}).` : "", noteWords(b)].filter(Boolean).map(esc).join(" ")}</p>
+    <div class="acts"><button type="button" class="btn" data-v="older" ${st.from >= vs.length - 1 ? "disabled" : ""} aria-label="One version older">‹</button>
+      <label class="meta">From <select data-v="from">${opt(0, st.from)}</select></label><label class="meta">to <select data-v="to">${opt(0, st.to)}</select></label>
+      <button type="button" class="btn" data-v="newer" ${st.to <= 0 ? "disabled" : ""} aria-label="One version newer">›</button>
+      <label class="meta"><input type="checkbox" data-v="full"${st.full ? " checked" : ""}> every word</label></div>
+    ${body}</details>`;
+  const redraw = () => drawVersions(e, el, vs);
+  el.querySelector('[data-v="older"]').onclick = () => { st.since = false; st.to = Math.min(st.to + 1, vs.length - 1); st.from = Math.min(st.to + 1, vs.length - 1); redraw(); };
+  el.querySelector('[data-v="newer"]').onclick = () => { st.since = false; st.to = Math.max(st.to - 1, 0); st.from = Math.min(st.to + 1, vs.length - 1); redraw(); };
+  // From is always the older of the two (a higher index: newest first), so a change never reads backwards.
+  const pick = (which, k) => { st.since = false; st[which] = k; if (st.from < st.to) [st.from, st.to] = [st.to, st.from]; redraw(); };
+  el.querySelector('[data-v="from"]').onchange = (ev) => pick("from", Number(ev.target.value));
+  el.querySelector('[data-v="to"]').onchange = (ev) => pick("to", Number(ev.target.value));
+  el.querySelector('[data-v="full"]').onchange = (ev) => { st.full = ev.target.checked; redraw(); };
+}
+function diffHtml(a, b) { return `<div class="diff">${C.lineDiff(a, b).map((d) => `<div class="${d.op}">${d.op === "add" ? "+ " : d.op === "del" ? "− " : "  "}${esc(d.text)}</div>`).join("")}</div>`; }
+const said = (t, bad) => { const el = $("said"); if (el) el.innerHTML = `<p class="notice${bad ? " bad" : ""}">${esc(t)}</p>`; };
+
+async function act(i, what) {
+  if (what === "talk") return talkTo(i.agent);
+  if (what === "save" && src.canWrite) return saveEdits(i);
+}
+// Saves file by file (C.saveParts): each saved file keeps its new change time, and the line says what happened to each. On a conflict,
+// what's in the file now is shown against the text in the box, so neither is lost.
+async function saveEdits(i) {
+  const edits = Object.fromEntries([...document.querySelectorAll("textarea[data-path]")].map((t) => [t.dataset.path, t.value]));
+  const out = await C.saveParts(i.parts, edits, (path, text, mtime) => src.write(join(i.dir, path), text, mtime));
+  if (!out.failed) return reloadKeep(C.saveWords(out));
+  said(C.saveWords(out), true);
+  const f = out.failed, el = $("said");
+  if (f.conflict && f.theirs != null && el) el.insertAdjacentHTML("beforeend", `<p class="meta">${esc(f.path)}: what's there now (−) against your text (+)</p>${diffHtml(f.theirs, edits[f.path])}`);
+}
+async function reloadKeep(words) { await load(); if (current) await open(current); if (words) said(words); }
+async function talkTo(seat) {
+  const r = await api("/api/collab/chat/roster");
+  const a = (r.groups || []).flatMap((g) => g.agents || []).find((x) => x.seat === seat || x.session === seat);
+  if (!a) { said(hidden(r) ? `${P.shortName(seat)}'s chat opens here once you're signed in as this Studio's owner (agents' addresses aren't shown otherwise).`
+    : `${P.shortName(seat)} isn't in this Studio's agent list, so its chat can't open here.`, true); return; }
+  window.dispatchEvent(new CustomEvent("chat:open", { detail: { key: a.key } }));
+}
+// ---- The replies queue: one reply at a time, decided with a key (y approve, e fix and approve, r rewrite with a note, s skip for this
+// batch, u undo the last). Each decision is one save of the piece (P.decideReply): a version authored by the Studio's person, which is
+// an accident guard only. What lets replies go out is the person's answer to the batch's Needs-you card (on the network page), listing
+// the decision ids and revisions it approves. One batch at a time; a reply with no target or no reply text is held, never approvable;
+// once a send has started, Undo is off.
+const sitting = { batch: null, skipped: new Set(), last: null, editing: null, noting: false };
+const nowUtc = () => `${new Date().toISOString().slice(0, 16)}Z`;
+const newId = () => `d-${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+const batchOf = (r) => (typeof r.piece.header.batch === "string" ? r.piece.header.batch : "");
+// Oldest first: by when its source was read, then by file.
+const readAt = (r) => (typeof r.piece.header["source-read-at"] === "string" ? r.piece.header["source-read-at"] : "");
+const waitingReplies = () => pieces.filter((r) => r.kind === "reply" && !r.bad && r.piece.header.status === "needs_approval")
+  .sort((a, b) => (readAt(a) || "~").localeCompare(readAt(b) || "~") || a.path.localeCompare(b.path));
+const holdOf = (r) => !r.piece.header["target-url"] ? "No link to what it answers (target-url), so it can't be approved." : !P.section(r.piece, "reply")?.text ? "The reply is empty." : null;
+function repliesView() {
+  $("main").className = "replies";
+  const all = pieces.filter((r) => r.kind === "reply" && !r.bad), waiting = waitingReplies();
+  const batches = [...new Set(waiting.map(batchOf))];
+  if (sitting.batch === null || !batches.includes(sitting.batch)) sitting.batch = batches[0] ?? "";
+  const inBatch = waiting.filter((r) => batchOf(r) === sitting.batch && r.piece.header["deferred-in"] !== sitting.batch);
+  const queue = inBatch.filter((r) => !sitting.skipped.has(r.key));
+  const today = new Date().toISOString().slice(0, 10), week = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+  const pct = (x) => (x.asWritten == null ? "none yet" : `${Math.round(x.asWritten * 100)}% of ${x.decided}`);
+  const rt = P.replyRate(all, { since: today }), rw = P.replyRate(all, { since: week });
+  const holder = inBatch.find((r) => r.needsYou), card = holder?.needsYou;
+  side(`<h2>Replies</h2><div style="padding:0 16px">
+    ${batches.length > 1 ? `<label class="meta">Batch <select id="rqbatch">${batches.map((b) => `<option value="${esc(b)}"${b === sitting.batch ? " selected" : ""}>${esc(b || "Not in a batch")}</option>`).join("")}</select></label>` : `<p class="meta">${esc(sitting.batch || "Not in a batch")}</p>`}
+    <p><b>${queue.length}</b> to review${sitting.skipped.size ? ` · ${sitting.skipped.size} skipped for now` : ""}</p>
+    <p class="meta">Approved as written: today ${esc(pct(rt))} · 7 days ${esc(pct(rw))}</p>
+    ${card ? `<p>${needsA(needsLink(holder.piece, card), "btn", "Open the batch in Needs you")}</p><p class="meta">Nothing goes out until you answer the batch's card there; it lists exactly what you approved here.</p>` : ""}
+    <p class="meta">Keys: <b>y</b> approve · <b>e</b> fix and approve · <b>r</b> rewrite with a note · <b>s</b> skip · <b>u</b> undo the last</p></div>`);
+  const sel = $("rqbatch"); if (sel) sel.onchange = () => { sitting.batch = sel.value; sitting.skipped.clear(); repliesView(); };
+  const r = queue[0];
+  $("detail").innerHTML = (r ? replyCard(r) : `<h2>Nothing to review in this batch</h2><p class="meta">${sitting.skipped.size ? "The ones you skipped stay waiting for a later batch." : "New replies show here when the writers ask."}</p>`)
+    + `<div id="rqsaid" role="status"></div>` + digestHtml(all, today);
+  wireCard(r);
+}
+function replyCard(r) {
+  const h = r.piece.header, sec = (slug) => P.section(r.piece, slug)?.text ?? "", hold = holdOf(r), send = h.send ? String(h.send) : "";
+  const read = h["source-read-at"] && !Number.isNaN(Date.parse(h["source-read-at"])) ? `read ${fmt(h["source-read-at"])}` : "";
+  const link = (u, t) => (typeof u === "string" && /^https:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : "");
+  return `<h2>${esc(h["source-author"] ? `${h["source-author"]} asked` : r.title)}</h2>
+    <p class="meta">${[esc([P.platformName(h.platform), h.account ? `as ${h.account}` : ""].filter(Boolean).join(" ")), read ? esc(read) : "", link(h["target-url"], "their comment"), link(h["container-url"], "where")].filter(Boolean).join(" · ")}</p>
+    <div class="part"><h3>Their message</h3><div class="text">${esc(sec("their-message"))}</div></div>
+    ${sec("where") ? `<p class="meta">${esc(sec("where"))}</p>` : ""}
+    ${sec("thread") ? `<details class="ctx"><summary>Thread</summary><div class="text">${esc(sec("thread"))}</div></details>` : ""}
+    <div class="part"><h3>Suggested reply</h3>${sitting.editing === r.key ? `<textarea id="rqedit" aria-label="Your reply">${esc(sec("reply"))}</textarea><p class="meta">⌘/Ctrl+Enter approves it · Esc cancels</p>`
+      : `<div class="text rqreply">${esc(sec("reply"))}</div>`}</div>
+    ${sitting.noting ? `<label class="meta" for="rqnote">What to change (goes to ${esc(P.shortName(r.owner || "the writer"))})</label><textarea id="rqnote"></textarea><p class="meta">Enter sends it back · Esc cancels</p>` : ""}
+    ${hold ? `<p class="notice bad">Held: ${esc(hold)}</p>` : ""}${send ? `<p class="notice">${esc(send === "sending" ? "Sending now." : send === "sent" ? "Sent." : `Send: ${send}.`)}</p>` : ""}
+    <div class="acts"><button type="button" class="btn primary" data-rq="y"${hold ? " disabled" : ""}>Approve (y)</button><button type="button" class="btn" data-rq="e"${hold ? " disabled" : ""}>Fix and approve (e)</button>
+      <button type="button" class="btn" data-rq="r">Rewrite (r)</button><button type="button" class="btn" data-rq="s">Skip (s)</button>${sitting.last ? `<button type="button" class="btn" data-rq="u">Undo (u)</button>` : ""}</div>`;
+}
+function digestHtml(all, today) {
+  const rows = [];
+  for (const r of all) {
+    const log = P.section(r.piece, "decisions")?.text ?? "";
+    if (!new RegExp(`^- ${today}\\S* \\S+ edited`, "m").test(log)) continue;
+    const prop = P.section(r.piece, "proposed"), rep = P.section(r.piece, "reply");
+    if (prop && rep) rows.push(`<div class="part"><h3>${esc(r.title)}</h3>${wordsHtml(prop.text, rep.text)}</div>`);
+  }
+  for (const r of all) for (const x of P.feedbackOf(P.section(r.piece, "feedback")?.text ?? "")) if (x.note.startsWith(today) && /\(on Reply\)/.test(x.note)) rows.push(`<p class="meta">${esc(r.title)}: ${esc(x.note)}</p>`);
+  return rows.length ? `<details class="vers" open><summary>Your changes today <span class="meta">(for the writers' guidance)</span></summary>${rows.join("")}</details>` : "";
+}
+function wireCard(r) {
+  for (const b of document.querySelectorAll("[data-rq]")) b.onclick = () => rqKey(b.dataset.rq, r);
+  const ed = $("rqedit"), nt = $("rqnote");
+  if (ed) { ed.focus(); ed.onkeydown = (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); decide(r, "edited", { reply: ed.value }); } else if (ev.key === "Escape") { sitting.editing = null; repliesView(); } }; }
+  if (nt) { nt.focus(); nt.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); if (nt.value.trim()) decide(r, "rewrite", { note: nt.value.trim() }); } else if (ev.key === "Escape") { sitting.noting = false; repliesView(); } }; }
+}
+document.addEventListener("keydown", (ev) => {
+  if (view !== "replies" || ev.metaKey || ev.ctrlKey || ev.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName ?? "") || document.activeElement?.isContentEditable) return;   // keys off while typing (an editor included)
+  if (!["y", "e", "r", "s", "u"].includes(ev.key)) return;
+  ev.preventDefault();
+  const r = waitingReplies().filter((x) => batchOf(x) === sitting.batch && x.piece.header["deferred-in"] !== sitting.batch && !sitting.skipped.has(x.key))[0];
+  rqKey(ev.key, r);
+});
+function rqKey(k, r) {
+  if (k === "u") return undoLast();
+  if (!r) return;
+  if (k === "y") { if (!holdOf(r)) decide(r, "approved"); return; }
+  if (k === "e") { if (!holdOf(r)) { sitting.editing = r.key; sitting.noting = false; repliesView(); } return; }
+  if (k === "r") { sitting.noting = true; sitting.editing = null; repliesView(); return; }
+  if (k === "s") { sitting.skipped.add(r.key); if (sitting.batch) decide(r, "deferred"); else repliesView(); }
+}
+const rqSaid = (t, bad) => { const el = $("rqsaid"); if (el) el.innerHTML = `<p class="notice${bad ? " bad" : ""}">${esc(t)}</p>`; };
+async function decide(r, decision, extra = {}) {
+  const me = (await api("/api/studio/info")).person?.name || "Someone";
+  const id = newId(), at = nowUtc();
+  let revision = null;
+  if (decision === "approved") revision = r.revision;
+  if (decision === "edited") revision = await sha(enc.encode(await P.approvalInput(P.parsePiece(P.setSection(r.text, "reply", extra.reply)), [], async (t) => sha(enc.encode(t)))));
+  if ((decision === "approved" || decision === "edited") && !revision) { rqSaid("Its exact version couldn't be worked out, so it wasn't approved.", true); return; }
+  let text;
+  try { text = P.decideReply(r.text, { decision, id, at, who: me, revision, reply: extra.reply ?? null, note: extra.note ?? null, batch: sitting.batch || null }); }
+  catch (e) { rqSaid(`It couldn't be decided: ${e.message}.`, true); return; }
+  const w = await r.src.write(r.path, text, r.mtime);
+  sitting.editing = null; sitting.noting = false;
+  if (w.status !== 200) {
+    await load(); setView("replies");
+    rqSaid(w.status === 409 ? "It changed while you were deciding (the writer, or a send starting), so nothing was saved. Here it is as it is now." : `It couldn't be saved (${w.why || w.error || `answered ${w.status}`}).`, true);
+    return;
+  }
+  sitting.last = decision === "deferred" ? null : { key: r.key, id };
+  const told = decision === "rewrite" && r.owner ? await tellOwner(r, `${me} sent a reply back for a rewrite ("${r.title}"): ${extra.note}\nIt's in the piece's Feedback (${r.path}).`) : "";
+  await load(); setView("replies");
+  // The batch done (every reply in it decided or deferred): its owner is told, so it can freeze the batch's card for the person to answer.
+  const batch = sitting.batch, left = batch ? waitingReplies().filter((x) => batchOf(x) === batch && x.piece.header["deferred-in"] !== batch) : [1];
+  const owner = batch && !left.length ? pieces.find((x) => x.kind === "reply" && batchOf(x) === batch && x.owner) : null;
+  const done = owner ? await tellOwner(owner, `${me} has decided every reply in ${batch} (or skipped it for later). Ready for its card in Needs you.`, "tell it the batch is ready for its card") : "";
+  rqSaid(`${decision === "approved" ? "Approved." : decision === "edited" ? "Your fix is approved." : decision === "rewrite" ? `Sent back.${told}` : "Skipped for this batch."}${owner ? ` That was the last one in this batch.${done}` : ""}`);
+}
+async function undoLast() {
+  const last = sitting.last; if (!last) return;
+  const r = pieces.find((x) => x.key === last.key);
+  if (!r) return;
+  if (r.piece.header.send) { rqSaid("Its send has started, so it can't be undone here.", true); return; }
+  if (r.piece.header["decision-id"] && r.piece.header["decision-id"] !== last.id && r.piece.header.decision !== "rewrite") { rqSaid("It was decided again since, so there's nothing of yours to undo.", true); return; }
+  let text; try { text = P.decideReply(r.text, { decision: "undone", id: newId(), at: nowUtc(), undoes: last.id }); } catch (e) { rqSaid(`It couldn't be undone: ${e.message}.`, true); return; }
+  const w = await r.src.write(r.path, text, r.mtime);
+  sitting.last = null;
+  await load(); setView("replies");
+  rqSaid(w.status === 200 ? "Undone: it's waiting again." : w.status === 409 ? "It changed meanwhile (a send may have started), so it wasn't undone." : `It couldn't be undone (${w.why || w.error || w.status}).`, w.status !== 200);
+}
+function setView(v) { view = v; for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v)); render(); }
+for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => setView(b.dataset.view);
+import("/collab-assets/chat-panel/panel.js").then((m) => { m.mount({ app: "content" }); window.__contentChat = true; }).catch(() => {});
+// Every writing box fits its text, as it opens and as you type: no box scrolls inside itself, the page does. Measuring collapses the box
+// for a moment (height auto), which would shorten the page and lose the reader's place, so the scroll positions are put back after.
+const grow = (t) => {
+  const x = window.scrollX, y = window.scrollY, d = $("detail"), dy = d ? d.scrollTop : 0;
+  t.style.height = "auto"; t.style.height = `${t.scrollHeight + 2}px`;
+  window.scrollTo(x, y); if (d) d.scrollTop = dy;
+};
+let growQueued = false;
+const growAll = () => { if (growQueued) return; growQueued = true; requestAnimationFrame(() => { growQueued = false; for (const t of document.querySelectorAll("#detail textarea")) grow(t); }); };
+document.addEventListener("input", (ev) => { if (ev.target instanceof HTMLTextAreaElement) grow(ev.target); });
+new MutationObserver(growAll).observe($("detail"), { childList: true, subtree: true });   // the piece area only (the chat panel streams elsewhere)
+window.addEventListener("resize", growAll);
+load();
+</script>
+</body>
+</html>

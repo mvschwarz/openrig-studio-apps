@@ -2,7 +2,7 @@
    its .or-page-head, tabs its .or-tabs, breadcrumbs its .or-crumbs), then the few page rules the kit leaves to each app: the page
    ground and type, ink links, a text button that reads as a link. Dark only. A page links this file first and keeps only its own
    layout after it; icons come from <or-icon> (vendor/kit/or-icon.mjs). */
-@import url("/vendor/kit/tokens.css?v=98052471569365b4a8b78ee792e63dc70d03cdd4143d49d2ba9469d9d326a12f");
+@import url("/vendor/kit/tokens.css?v=1a01b7843de6d571b29c37bb912f0bfb59f7380448cbcd7c4ad70864a0bdd171");
 @import url("/vendor/kit/components.css?v=9354d77363b0dc1fc3f99d68ae02850018c531723845895c2d0df8bd8e123af5");
 * {
   box-sizing: border-box;

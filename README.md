@@ -13,16 +13,20 @@ providers. The shell itself, and the launcher that runs everything, are the Stud
 | App | What it does | Provider |
 |---|---|---|
 | **Hello** | The smallest working app: a page that asks its provider for a greeting. Copy it to start your own. | `studio-hello` |
-| **Canvas** | Documents and canvases you and an agent build together. Paste screenshots, arrange them, and mark them up with the Studio's MARKUP tool; every mark stays attached to a named element, so an agent can read exactly what you pointed at. A document is shown as written but never runs its own script, so nothing stored in Canvas can act as your Studio. | `studio-artifacts` |
 | **Files** | Browse, search, tag and edit the folders you give the Studio. Markdown previews safely, PDFs and media open in the browser, and an agent can open a file here for you. | `studio-host` |
-| **Machine** | How full this machine is (storage, memory, CPU), what's slowing it down, and a few safe cleanups: package caches that download again, and container images nothing uses. Works on macOS and Linux. | `studio-system` |
-| **Projects** | One screen over what this Studio has: the agents of your OpenRig rig, the apps installed here, and your files. It needs no provider of its own, which makes it the app to read to learn the SDK. | none |
-| **Rig designer** | Design an OpenRig rig by talking to the agent in your sidebar and watching the pods and seats appear. When it's ready, copy the commands that write the rig's files and start it with `rig up`. | none |
 | **Terminal** | A terminal on your machine, as your own user, inside the Studio. | none |
+| **Writing** | Posts, scripts and other writing on their way out, as Markdown pieces in a Files folder named `writing`: search and filters, each piece's versions and what changed in words, feedback and decisions in the piece, and an editor that shows Markdown as it will read while the file stays exactly as typed. | `studio-host` |
 
-`studio-host` also writes the live state of your OpenRig rig (its seats and open work) for the Studio's own FLOOR
-page and for Projects. With no rig running, or no `rig` command installed, they say so instead of showing an empty
-team.
+### What the npm package carries
+
+`@openrig/studio-apps` on npm is what OpenRig's own Studio installs: **Files, Writing and Terminal**, and the providers the Studio
+runs its built-in parts with: `studio-host` (files, versions and who saved), `studio-signin` (signing this machine's coding agents and
+tools in), `studio-secrets` (project credentials from your own 1Password) and `studio-collab/lib/box-chat.mjs` (agent conversations,
+loaded by the Studio itself). Hello stays in this repository as the example to copy; it isn't in the package.
+Sign-ins runs a small Python helper, so it needs `python3`; Terminal needs `ttyd`.
+
+`studio-host` also writes the live state of your OpenRig rig (its seats and open work) for the Studio's own pages. With
+no rig running, or no `rig` command installed, they say so instead of showing an empty team.
 
 ## Run them
 
@@ -31,12 +35,12 @@ You need Node 22 or later and a checkout of the Studio SDK. From an empty folder
 
 ```json
 {
-  "apps": ["hello", "canvas", "files", "system", "workspace", "rig-designer", "terminal"],
+  "apps": ["hello", "files", "content", "terminal"],
   "appsRoot": "/path/to/openrig-studio-apps",
   "port": 8890,
   "roots": {
     "project": "/path/to/the/folder/you/work/in",
-    "artifacts": "./artifacts"
+    "writing": "/path/to/your/writing"
   }
 }
 ```
@@ -50,9 +54,9 @@ OPENRIG_STUDIO_DIR="$PWD" node /path/to/openrig-studio/tools/studio.mjs
 Open http://127.0.0.1:8890/ and the apps are on the rail. The launcher starts each provider an enabled app needs; you
 never start one yourself.
 
-- `project` is the folder Files opens and Machine never cleans. `artifacts` is where Canvas keeps its documents.
+- `project` is the folder Files opens. `writing` is the folder Writing reads its pieces from.
   Relative paths resolve against the Studio's folder.
-- **Your agents.** Projects and FLOOR read your rig through the `rig` command, and the sidebar shows your agents'
+- **Your agents.** The Studio reads your rig through the `rig` command, and the sidebar shows your agents'
   terminals when OpenRig is running and [`ttyd`](https://github.com/tsl0922/ttyd) is installed. The SDK's own
   `docs/getting-started.md` walks through connecting your rig.
 - **Terminal** needs [`ttyd`](https://github.com/tsl0922/ttyd) installed: a local Studio then starts its own shell, and
@@ -129,7 +133,7 @@ path from one machine.
 
 Add your app's id to `studio.json`'s `apps`, restart the Studio, and it's on the rail. The SDK's `contract/` folder is
 the full reference: `contract/app-manifest.md` for manifests, `contract/shell-protocol.md` for what the shell gives a
-page, and `contract/drive.md` for letting an agent operate your app (Rig designer uses it).
+page, and `contract/drive.md` for letting an agent operate your app.
 
 ## Shared files
 

@@ -6,7 +6,7 @@
 // JSON. Every path a request names goes through the one resolver in host-backend.mjs, so nothing outside the bound folders is
 // read or written.
 //
-// Usage: node host-server.mjs (--port <n> | --socket <path>) [--root <dir> ...]
+// Usage: node host-server.mjs (--port <n> | --socket <path> [--by-from-parent]) [--root <dir> ...]
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -15,6 +15,8 @@ import {
   filesTree,
   filesRead,
   filesWrite,
+  filesVersions,
+  parentActor,
   filesRaw,
   filesSearch,
   filesTags,
@@ -23,6 +25,14 @@ import {
   rootsMutate,
   fileRoots,
   rawGuard,
+  createWriteJournal,
+  resolveInsideRoots,
+  versionedAt,
+  commitFile,
+  pendingSave,
+  gitVersions,
+  gitReadAt,
+  watchVersioned,
 } from "./host-backend.mjs";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
@@ -35,21 +45,56 @@ const arg = (n, d) => {
 };
 const PORT = Number(arg("--port", 8797));
 const SOCKET = arg("--socket", "");
+// --by-from-parent: the Studio that starts this provider on its own private socket says who made each write (x-openrig-by on
+// /api/files/write), and the write journal records that. Only on that socket: on a TCP port any client could claim any author, so the
+// flag there stops the start.
+const BY_FROM_PARENT = argv.includes("--by-from-parent");
+if (BY_FROM_PARENT && !SOCKET) {
+  console.error(
+    "studio-host: --by-from-parent needs --socket (the Studio's own private socket); not starting on a TCP port with it.",
+  );
+  process.exit(2);
+}
 const ROOTS = argv.reduce(
   (a, v, i) => (v === "--root" && argv[i + 1] ? [...a, argv[i + 1]] : a),
   [],
 );
 const roots = () => fileRoots({ filesRoots: ROOTS });
+// --versioned <folder>: a root whose files keep their versions as Git commits (it must be one of the roots, or inside one, and a Git
+// work tree). Only folders named here: a person's own repository elsewhere is never committed to.
+const VERSIONED = argv
+  .reduce((a, v, i) => (v === "--versioned" && argv[i + 1] ? [...a, argv[i + 1]] : a), [])
+  .filter((v) => resolveInsideRoots(v, ROOTS));
+// One journal file per instance, named by its port or socket (never its pid), so it stays the same across restarts. Its folder: the
+// Studio's (OPENRIG_STUDIO_DIR), else, on a private socket, the socket's own folder (0700, kept across restarts: a Studio restarts this
+// provider on every change of Files folders, and a journal in memory forgot who saved what each time). Never inside a Files folder,
+// where it would show in Files and travel with the person's repository.
+const journal = createWriteJournal({
+  studioDir: process.env.OPENRIG_STUDIO_DIR || (SOCKET ? path.dirname(path.resolve(SOCKET)) : ""),
+  instance: SOCKET ? `socket-${path.basename(SOCKET)}` : `port-${PORT}`,
+});
 
 const json = (res, code, obj) => {
   res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(obj));
 };
+// A request's body as text: the bytes are gathered first and decoded once, so a character split across two chunks arrives whole (each
+// chunk decoded alone turned it into U+FFFD, written to disk). Bounded by bytes: past BODY_MAX it is refused.
+const BODY_MAX = 16 * 1024 * 1024;
 const body = (req) =>
-  new Promise((r) => {
-    let b = "";
-    req.on("data", (c) => (b += c));
-    req.on("end", () => r(b));
+  new Promise((ok, no) => {
+    const parts = [];
+    let n = 0;
+    req.on("data", (c) => {
+      n += c.length;
+      if (n > BODY_MAX) {
+        req.destroy();
+        return no(Object.assign(new Error("too large"), { tooLarge: true }));
+      }
+      parts.push(c);
+    });
+    req.on("end", () => ok(Buffer.concat(parts).toString("utf8")));
+    req.on("error", no);
   });
 
 const server = http.createServer(async (req, res) => {
@@ -68,8 +113,14 @@ const server = http.createServer(async (req, res) => {
     if (!owner.ok) return refuse(res, owner.why);
     if (p === "/") return json(res, 200, { ok: true, provider: "@openrig/studio-host", roots: R });
 
+    // versioned: the folders whose saves are Git commits here, so another machine's Core can send their saves and version reads to this
+    // provider (and keep the versioning rules in one place).
     if (p === "/api/files/roots" && req.method === "GET")
-      return json(res, 200, { ok: true, roots: R });
+      return json(res, 200, {
+        ok: true,
+        roots: R,
+        versioned: VERSIONED.map((v) => path.resolve(v)),
+      });
     if (p === "/api/files/roots" && req.method === "POST") {
       const r = rootsMutate(JSON.parse((await body(req)) || "{}"));
       return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, roots: roots() } : r);
@@ -84,6 +135,19 @@ const server = http.createServer(async (req, res) => {
             error: "That folder wasn't found, or this machine can't open it. Check the path.",
           });
     }
+    // A versioned file's earlier version: ?rev=<full commit id> that its versions list. Text only.
+    if (p === "/api/files/read" && url.searchParams.get("rev")) {
+      const at = versionedAt(url.searchParams.get("path") || "", VERSIONED);
+      if (!at)
+        return json(res, 400, {
+          ok: false,
+          error: "That file doesn't keep its versions in Git here.",
+        });
+      const content = gitReadAt(at, url.searchParams.get("rev"));
+      return content == null
+        ? json(res, 404, { ok: false, error: "That version of the file wasn't found." })
+        : json(res, 200, { ok: true, kind: "text", content, rev: url.searchParams.get("rev") });
+    }
     if (p === "/api/files/read") {
       const f = filesRead(url.searchParams.get("path") || "", R);
       return f
@@ -95,13 +159,47 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/files/write" && req.method === "POST") {
       const { path: fp, content, baseMtime } = JSON.parse((await body(req)) || "{}");
+      let mtime;
+      const at = versionedAt(fp, VERSIONED);
       try {
-        return json(res, 200, { ok: true, mtime: filesWrite(fp, content ?? "", baseMtime, R) });
+        mtime = filesWrite(fp, content ?? "", baseMtime, R, { backup: !at });
       } catch (e) {
-        return e.conflict
-          ? json(res, 409, { ok: false, conflict: true, ...e.current })
-          : json(res, e.notText ? 415 : 400, { ok: false, error: String(e.message) });
+        if (e.conflict) return json(res, 409, { ok: false, conflict: true, ...e.current });
+        if (e.notFound) return json(res, 404, { ok: false, gone: true, error: String(e.message) });
+        return json(res, e.notText ? 415 : 400, { ok: false, error: String(e.message) });
       }
+      // Who made it: with --by-from-parent, the actor the parent Studio sent (unknown when none or unusable); otherwise the check's own.
+      const actor = BY_FROM_PARENT ? parentActor(req.headers["x-openrig-by"]) : owner.by;
+      journal.record(fp, mtime, R, actor);
+      // In a versioned folder the save is a commit of this one file, authored by who the Studio says made it (else unknown). A locked
+      // index (someone's own git running) leaves it to the watcher, which commits it once the lock is gone, still as this save.
+      const c = at ? commitFile(at, { actor, message: "saved in Studio" }) : null;
+      if (c?.busy) pendingSave(at, actor);
+      return json(res, 200, { ok: true, mtime, ...(c?.rev ? { rev: c.rev } : {}) });
+    }
+    // Who saved this file through the route above, newest first (at most 50); the same path rules as a read.
+    if (p === "/api/files/history" && req.method === "GET") {
+      const writes = journal.history(url.searchParams.get("path") || "", R);
+      return writes
+        ? json(res, 200, { ok: true, writes })
+        : json(res, 400, {
+            ok: false,
+            error: "That file wasn't found, or this machine can't open it. Check the path.",
+          });
+    }
+    // The earlier versions Files kept of this file (newest first, at most 20), each read through /api/files/read.
+    if (p === "/api/files/versions" && req.method === "GET") {
+      // A versioned file's versions are its commits ({ rev, at, by, note }; read with ?rev=); elsewhere the .files-backups copies.
+      const at = versionedAt(url.searchParams.get("path") || "", VERSIONED);
+      if (at && filesRead(url.searchParams.get("path") || "", R))
+        return json(res, 200, { ok: true, store: "git", versions: gitVersions(at) });
+      const versions = filesVersions(url.searchParams.get("path") || "", R);
+      return versions
+        ? json(res, 200, { ok: true, versions })
+        : json(res, 400, {
+            ok: false,
+            error: "That file wasn't found, or this machine can't open it. Check the path.",
+          });
     }
     // Range matters: without 206 an mp4 will not play in a browser at all.
     if (p === "/api/files/raw") {
@@ -122,7 +220,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/files/search") {
       const q = (url.searchParams.get("q") || "").trim();
-      return json(res, 200, { ok: true, hits: q.length < 2 ? [] : filesSearch(q, R) });
+      // root: search only that one of the roots (an unknown root is refused, never widened to all).
+      const within = url.searchParams.get("root") || null,
+        hits = q.length < 2 ? [] : filesSearch(q, R, within);
+      return hits
+        ? json(res, 200, { ok: true, hits, ...(hits.more ? { more: true } : {}) })
+        : json(res, 400, {
+            ok: false,
+            error: "That folder isn't one of this machine's Files folders.",
+          });
     }
     if (p === "/api/files/tags") {
       const t = filesTags(url.searchParams.get("root") || "", R);
@@ -143,6 +249,11 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     // Headers already sent means the answer is under way; a second writeHead would end this provider.
     if (res.headersSent) return res.destroy();
+    if (e?.tooLarge)
+      return json(res, 413, {
+        ok: false,
+        error: "That's too large to save here. Nothing was changed.",
+      });
     json(res, 500, { ok: false, error: String(e.message || e) });
   }
 });
@@ -193,3 +304,15 @@ if (SOCKET) {
   server.listen(PORT, "127.0.0.1", () =>
     console.log(`studio-host: http://127.0.0.1:${PORT}/ roots=${roots().length}`),
   );
+
+// Versioned folders: commit changes made outside Studio (an agent's own tools), a burst of saves as one version.
+if (VERSIONED.length)
+  watchVersioned(VERSIONED, {
+    quietMs: Number(process.env.OPENRIG_FILES_QUIET_MS) || 20000,
+    maxMs: Number(process.env.OPENRIG_FILES_MAX_MS) || 60000,
+    ...(Number(process.env.OPENRIG_FILES_SWEEP_MS) > 0
+      ? { sweepMs: Number(process.env.OPENRIG_FILES_SWEEP_MS) }
+      : {}),
+    watch: process.env.OPENRIG_FILES_WATCH !== "0",
+    log: (m) => console.error(`studio-host: versions: ${m}`),
+  });

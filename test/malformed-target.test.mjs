@@ -28,10 +28,7 @@ const raw = (port, line) =>
     s.on("error", () => resolve(out));
   });
 
-for (const [name, file] of [
-  ["studio-system", "providers/studio-system/system-server.mjs"],
-  ["studio-hello", "providers/studio-hello/hello-server.mjs"],
-]) {
+for (const [name, file] of [["studio-hello", "providers/studio-hello/hello-server.mjs"]]) {
   test(`${name}: a target the URL parser rejects gets 400, and the provider keeps serving`, async (t) => {
     const port = await freePort();
     const child = spawn(process.execPath, [path.join(ROOT, file), "--port", String(port)], {

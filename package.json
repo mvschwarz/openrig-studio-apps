@@ -1,8 +1,8 @@
 {
   "name": "@openrig/studio-apps",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Apps and providers for OpenRig Studio: pages that run in the Studio shell, and the small local servers they talk to.",
+  "version": "0.3.0-pre.1",
+  "private": false,
+  "description": "OpenRig Studio's public apps (Files, Writing, Terminal) and the providers the Studio runs them and its connections with.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -23,9 +23,14 @@
   },
   "openrig": {
     "requires": {
-      "studioSdk": ">=0.9.0-pre.1",
-      "studioContract": "v0.1"
-    }
+      "studioSdk": ">=0.9.0-pre.5 <0.10.0",
+      "studioContract": "v1.0"
+    },
+    "apps": [
+      "files",
+      "content",
+      "terminal"
+    ]
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -33,5 +38,22 @@
     "eslint-config-prettier": "10.1.8",
     "globals": "17.13.0",
     "prettier": "3.9.10"
-  }
+  },
+  "files": [
+    "apps/files/",
+    "apps/content/",
+    "apps/terminal/",
+    "providers/lib/",
+    "providers/studio-host/",
+    "providers/studio-collab/lib/",
+    "providers/studio-collab/README.md",
+    "providers/studio-signin/",
+    "providers/studio-secrets/",
+    "!**/test/",
+    "!**/*.test.mjs",
+    "!**/fixtures/",
+    "!**/__pycache__/",
+    "vendor/",
+    "NOTICE"
+  ]
 }

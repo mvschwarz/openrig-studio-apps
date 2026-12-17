@@ -10,3 +10,7 @@ vendor/kit/icons/
 *.html
 # The UI kit is a pinned copy of a released kit (vendor/kit/release.json lists each file's sha256): it is never reformatted here.
 vendor/kit/
+apps/content/vendor/codemirror-6.44.3/
+# The Files app's pinned copy of the UI kit and its theme keep the kit's own layout.
+apps/files/vendor/kit/
+apps/files/vendor/theme16/

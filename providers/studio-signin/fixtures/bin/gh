@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+# INVENTED stand-in for `gh auth login --web … | auth status --json hosts | auth logout | auth setup-git` (a test fixture; not gh's wording
+# or every field). The login lives in $GH_CONFIG_DIR/hosts.yml. Files a test can write in $FIXTURE_HOME:
+#   dev-approved  the person approved the waiting device sign-in      dev-declined  they declined it      dev-no-link  no link ever shows
+#   gh-broken     the saved login can't be confirmed (status says error)   gh-setup-git-fails  setup-git exits 1
+# Every login appends its argv to gh-logins; setup-git touches gh-setup-git.
+import json, os, sys, time
+from pathlib import Path
+home = Path(os.environ["FIXTURE_HOME"]); home.mkdir(parents=True, exist_ok=True)
+cfg = Path(os.environ.get("GH_CONFIG_DIR", "/nonexistent")); hosts = cfg / "hosts.yml"
+a = sys.argv[1:]
+if a[:2] == ["auth", "login"]:
+    with open(home / "gh-logins", "a") as f: f.write(json.dumps(a) + "\n")
+    for n in ("dev-approved", "dev-declined"): (home / n).unlink(missing_ok=True)
+    if not (home / "dev-no-link").exists():
+        print("! First copy your one-time code: FX12-AB34\nOpen this URL to continue in your web browser: https://github.com/login/device", file=sys.stderr, flush=True)
+    end = time.time() + float(os.environ.get("FIXTURE_DEV_WAIT") or "20")
+    while time.time() < end:
+        if (home / "dev-approved").exists():
+            cfg.mkdir(parents=True, exist_ok=True); hosts.write_text("github.com:\n    user: fixture-dev\n    oauth_token: gho_fixture\n"); sys.exit(0)
+        if (home / "dev-declined").exists(): print("error: access_denied: the user has denied your application access", file=sys.stderr); sys.exit(1)
+        time.sleep(0.05)
+    print("failed to authenticate via web browser: context deadline exceeded", file=sys.stderr); sys.exit(1)
+if a[:2] == ["auth", "status"]:
+    if not hosts.exists(): print("You are not logged into any GitHub hosts.", file=sys.stderr); print(json.dumps({"hosts": {}})); sys.exit(0)
+    ok = not (home / "gh-broken").exists()
+    print(json.dumps({"hosts": {"github.com": [{"active": True, "host": "github.com", "login": "fixture-dev", "state": "success" if ok else "error", "tokenSource": str(hosts), "gitProtocol": "https"}]}})); sys.exit(0)
+if a[:2] == ["auth", "logout"]:
+    hosts.unlink(missing_ok=True); sys.exit(0)
+if a[:2] == ["auth", "setup-git"]:
+    if (home / "gh-setup-git-fails").exists(): print("error: failed to set up git", file=sys.stderr); sys.exit(1)
+    (home / "gh-setup-git").write_text(json.dumps({"home": os.environ.get("HOME"), "cfg": str(cfg)})); sys.exit(0)
+print(f"fixture gh: unknown {a}", file=sys.stderr); sys.exit(2)

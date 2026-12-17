@@ -16,7 +16,7 @@
      pinned or typed in, or for a few seconds while it has the keyboard; a failed read of the list keeps the tiles and says so; a typing
      tile whose connection closes goes back to Watch. #agents&view=qitem:<id> shows one task's agents: a verified terminal is watched
      by default, and a member without a view yet offers Add view (the person's click). -->
-<link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=0f29a66a3506f8dc6e55f2f1aae304054224369a7d0f7454927f02dff8e91355">
+<link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
 <script type="module" src="/vendor/kit/or-icon.mjs?v=f4161695e69b4d3148b50b248541513b51efc9ec997f131b758bd47a003e69ff"></script>
 <style>
   html, body { height: 100%; }
@@ -74,7 +74,7 @@
 <div id="status"><p class="cover">Checking your terminal…</p></div>
 <div id="screen"></div>
 <script type="module">
-import * as T from "/vendor/terminal/terminal.js?v=d33dc7c807d13d9aa188f522c6a8e71ff51c1ef799dcb177f0b94ea77c3923b0";
+import * as T from "/vendor/terminal/terminal.js?v=830b714cac1b3ce48577821f58d65afc3ba4e8156f55fce87a3fa6acfeab46dd";
 
 const status = document.getElementById("status"), screen = document.getElementById("screen");
 let team = false, teamUrl = null, account = null, state = null, gen = 0, timer = null, reads = 0, lists = 0;

@@ -6,8 +6,10 @@
 //
 // - The request's Host is a loopback name (127.0.0.1, localhost or [::1], any port). A web page that points its own domain at
 //   127.0.0.1 (DNS rebinding) sends its own name as the Host, so it is refused here.
-// - A write that comes from a browser (it names an Origin) is from the same loopback origin the Host names. A sandboxed page
-//   (Origin "null"), such as a file Files serves raw, is refused. A browser POST must also be JSON, which a page elsewhere can't
+// - A write that comes from a browser (it names an Origin) is from this Studio's own page: the origin the Host names, or one the
+//   Studio passes its providers (studioOrigins below). The Studio's page has its own port in front of the apps runtime, so a write
+//   it forwards names the page's origin with the runtime's Host. A sandboxed page (Origin "null"), such as a file Files serves raw,
+//   is refused. A browser POST must also be JSON, which a page elsewhere can't
 //   send without a preflight. A write that names no Origin is a script or an agent on this machine, not a browser page.
 //
 // A Studio reached from another machine (behind the SDK's server hooks) has a different owner, and needs its own version of this
@@ -36,12 +38,41 @@ export function loopbackHost(req) {
   return !!u && LOOPBACK.has(u.hostname);
 }
 
-/** No Origin (not a browser page), or exactly the origin the Host names. */
-export function sameOrigin(req) {
+const entries = (v) =>
+  String(v || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+const exactOrigin = (v, loopbackOnly) => {
+  try {
+    const u = new URL(v);
+    if (u.origin !== v) return false;
+    return loopbackOnly
+      ? u.protocol === "http:" && LOOPBACK.has(u.hostname)
+      : u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The Studio's own page origins, as the Studio passes them to its providers: SIGNIN_ORIGINS (exact http loopback origins of the
+ * page) and, for a Studio on its owner's own computer (STUDIO_LOCAL_OWNER=1), STUDIO_LOCAL_SERVE_ORIGINS (the owner's private
+ * tailnet names for it). An entry that isn't exactly an origin grants nothing.
+ */
+export function studioOrigins(env = process.env) {
+  const out = new Set(entries(env.SIGNIN_ORIGINS).filter((o) => exactOrigin(o, true)));
+  if (env.STUDIO_LOCAL_OWNER === "1")
+    for (const o of entries(env.STUDIO_LOCAL_SERVE_ORIGINS)) if (exactOrigin(o, false)) out.add(o);
+  return out;
+}
+
+/** No Origin (not a browser page), the origin the Host names, or one of the Studio's own page origins. */
+export function sameOrigin(req, env = process.env) {
   const origin = req?.headers?.origin;
   if (origin === undefined) return true;
   const u = hostOf(req);
-  return !!u && origin === u.origin;
+  return (!!u && origin === u.origin) || studioOrigins(env).has(origin);
 }
 
 const isJson = (req) => /^application\/json\b/i.test(req?.headers?.["content-type"] || "");

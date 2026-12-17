@@ -38,8 +38,6 @@ export function refuse(res, why) {
 // Each provider, a request it answers once admitted, and that answer's status.
 const PROVIDERS = [
   ["studio-host", "host-server.mjs", (root) => ["--root", root], "/api/files/roots", 200],
-  ["studio-artifacts", "artifacts-server.mjs", (root) => ["--root", root], "/api/artifacts", 200],
-  ["studio-system", "system-server.mjs", () => [], "/api/system/nope", 404],
   ["studio-hello", "hello-server.mjs", () => [], "/api/hello?name=x", 200],
 ];
 
@@ -116,4 +114,84 @@ for (const [pkg, file, args, route, admitted] of PROVIDERS)
     await hung.arrayBuffer();
     assert.ok(Date.now() - started < 5000, "within the bound");
     assert.equal(child.exitCode, null, `the provider still runs\n${log}`);
+  });
+
+// A replacement that answers reads and refuses every write: the providers whose writes have rules of their own (Sign-ins, project
+// credentials) still pass each write to the check as it really is, so the replacement's no stands.
+const READ_ONLY = `
+export function ownerCheck(req) {
+  return req.method === "GET" || req.method === "HEAD" ? { ok: true } : { ok: false, why: "writes are closed here" };
+}
+export function refuse(res, why) {
+  res.writeHead(403, { "content-type": "application/json" });
+  res.end(JSON.stringify({ ok: false, error: why }));
+}
+`;
+const WRITERS = [
+  [
+    "studio-signin",
+    "signin-server.mjs",
+    "/api/signin",
+    "/api/signin/start",
+    { provider: "claude" },
+  ],
+  [
+    "studio-secrets",
+    "secrets-server.mjs",
+    "/api/hosts/project-secrets",
+    "/api/hosts/project-secrets/disconnect",
+    {},
+  ],
+];
+for (const [pkg, file, read, write, body] of WRITERS)
+  test(`${pkg}: a replaced owner check sees each write as it is, and its no refuses the write`, async (t) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "owner-swap-w-")));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.cpSync(path.join(REPO, "providers", "lib"), path.join(dir, "providers", "lib"), {
+      recursive: true,
+    });
+    fs.cpSync(path.join(REPO, "providers", pkg), path.join(dir, "providers", pkg), {
+      recursive: true,
+    });
+    fs.writeFileSync(path.join(dir, "providers", "lib", "owner-check.mjs"), READ_ONLY);
+    fs.writeFileSync(path.join(dir, "studio.json"), "{}\n");
+    const port = await freePort(),
+      origin = "http://127.0.0.1:7480";
+    let log = "";
+    const child = spawn(
+      process.execPath,
+      [path.join(dir, "providers", pkg, file), "--port", String(port)],
+      {
+        env: {
+          PATH: path.dirname(process.execPath),
+          HOME: dir,
+          OPENRIG_STUDIO_DIR: dir,
+          STUDIO_LOCAL_OWNER: "1",
+          SIGNIN_ORIGINS: origin,
+          SIGNIN_HOME: path.join(dir, "signin"),
+        },
+        cwd: dir,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    child.stdout.on("data", (d) => (log += d));
+    child.stderr.on("data", (d) => (log += d));
+    t.after(() => child.kill());
+    const call = (p, init = {}) =>
+      fetch(`http://127.0.0.1:${port}${p}`, { ...init, headers: { origin, ...init.headers } });
+    let first = null;
+    for (let i = 0; i < 100 && !first; i++) {
+      first = await call(read).catch(() => null);
+      if (!first) await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(first, `the provider answers\n${log}`);
+    assert.notEqual(first.status, 403, `a read is admitted\n${log}`);
+    await first.arrayBuffer();
+    const w = await call(write, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(w.status, 403, `${pkg}: the replacement's no refuses the write\n${log}`);
+    await w.arrayBuffer();
   });

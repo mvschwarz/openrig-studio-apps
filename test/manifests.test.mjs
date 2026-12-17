@@ -29,21 +29,13 @@ const PROVIDERS = dirs("providers")
 const verbMatches = (declared, wanted) =>
   declared === wanted || (declared.endsWith("/") && wanted.startsWith(declared));
 
-test("the first public set is exactly these apps and providers", () => {
-  assert.deepEqual(APPS.map((a) => a.id).sort(), [
-    "canvas",
-    "files",
-    "hello",
-    "rig-designer",
-    "system",
-    "terminal",
-    "workspace",
-  ]);
+test("the public set is exactly these apps and providers", () => {
+  assert.deepEqual(APPS.map((a) => a.id).sort(), ["content", "files", "hello", "terminal"]);
   assert.deepEqual(PROVIDERS.map((p) => p.name).sort(), [
-    "studio-artifacts",
     "studio-hello",
     "studio-host",
-    "studio-system",
+    "studio-secrets",
+    "studio-signin",
   ]);
 });
 
