@@ -1356,6 +1356,8 @@ const member = (seat, o = {}) => ({
   key: { hostId: "host-1", nodeId: `node-${seat.split("@")[0]}` },
   availability: "available",
   viewerStatus: "not-provisioned",
+  // The SDK's task view always says whether a verified terminal is writable (readOnly: false), never leaves it out.
+  readOnly: false,
   ...o,
 });
 const taskBody = (members, o = {}) => ({
@@ -1398,6 +1400,34 @@ test("task view: the address names the task; only a qitem view of an id's shape 
     "/agents/watch/?arg=term_ab&disableReconnect=true&disableLeaveAlert=true",
     "the box's view: as before",
   );
+});
+
+// A watch-only viewer never offers input: a tile is writable only when OpenRig says readOnly is exactly false. A missing field (an
+// older daemon), null, or anything that isn't a boolean is watch only, as true is.
+test("task view: a verified tile is writable only when readOnly is exactly false; absent, null, non-boolean and true are watch only", () => {
+  const cases = [
+    ["absent", undefined, true],
+    ["null", null, true],
+    ["a string", "false", true],
+    ["a number", 0, true],
+    ["true", true, true],
+    ["false", false, false],
+  ];
+  const r = T.terminalsOf(
+    taskRead(
+      cases.map(([, v], i) => {
+        const m = member(`m${i}@acme`, {
+          viewerStatus: "verified",
+          terminal_id: `term_e${i}`,
+          readOnly: v,
+        });
+        if (v === undefined) delete m.readOnly;
+        return m;
+      }),
+    ),
+  );
+  const by = Object.fromEntries(r.terminals.map((t) => [t.seat, t]));
+  cases.forEach(([name, , want], i) => assert.equal(by[`m${i}@acme`].readOnly, want, name));
 });
 
 test("task view: a member's terminal is a tile only when Core VERIFIED it; every other member is shown, saying why; Add view only where Core can add one", () => {
@@ -2247,5 +2277,43 @@ test("page: a files-only guest is told Terminal isn't part of their access, neve
     o.status.innerHTML,
     /Terminal isn(&#39;|')t set up yet\./,
     "a full workspace without a terminal still says it isn't set up",
+  );
+});
+
+// A Studio on the person's own computer: the agents view says plainly it isn't available here and where each agent's terminal is; a
+// missing ttyd says what to install, never a hand-run listener.
+test("local Studio: the agents view says it isn't available here, and a missing ttyd says to install it", async () => {
+  const T = await import("../apps/terminal/vendor/terminal/terminal.js");
+  const html = (s) => s.replace(/'/g, "&#39;"); // the page escapes what it shows
+  const agents = T.stateHtml("notset", { mode: "agents", local: true });
+  assert.ok(agents.includes(html(T.AGENTS_LOCAL)) && agents.includes(html(T.AGENTS_LOCAL_HOW)));
+  assert.ok(
+    !agents.includes(html("isn't set up yet")),
+    "not 'set up yet': it never will be on this Studio",
+  );
+  const why =
+    "ttyd isn't installed on this computer. Install it (https://github.com/tsl0922/ttyd), then start the Studio again: a local Studio starts its own shell.";
+  const shell = T.stateHtml("notset", { local: true, reason: why });
+  assert.ok(
+    shell.includes("Terminal needs ttyd on this computer.") && shell.includes("Install it"),
+  );
+  assert.ok(
+    shell.includes(html(T.TTYD_RECHECK)),
+    "Check again says it finds ttyd only after the Studio starts again",
+  );
+  assert.ok(
+    !shell.includes("STUDIO_TERMINAL_SOCKET"),
+    "no hand-run listener steps when ttyd is missing",
+  );
+  assert.ok(
+    T.stateHtml("notset", {
+      local: true,
+      reason: "Set STUDIO_TERMINAL_SOCKET to the private Unix socket of your ttyd listener.",
+    }).includes("STUDIO_TERMINAL_SOCKET"),
+    "a configured-socket problem still shows how to run the listener",
+  );
+  assert.ok(
+    T.stateHtml("notset", { mode: "agents" }).includes(html("The agents view isn't set up yet.")),
+    "elsewhere, as before",
   );
 });

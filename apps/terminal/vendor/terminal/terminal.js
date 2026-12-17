@@ -43,6 +43,15 @@ export const TASK_LINE =
 export const AGENTS_ENDS = "Closing this page closes only your view. The agents keep running.";
 export const AGENTS_SIZE = "Opening a tile can change the size of an agent's terminal.";
 export const HELP = "Contact the person who set up this machine using the channel you already use.";
+// A Studio on your own computer: the agents' terminals are each agent's own, in Agents, never a view here (the same words on the
+// page whichever tab asked for it).
+export const AGENTS_LOCAL = "The agents view isn't available on a Studio on your own computer.";
+export const AGENTS_LOCAL_HOW =
+  "Each agent's terminal is in Agents: open the agent, then its Terminal.";
+// The SDK's reason when a local Studio would start its own shell but ttyd isn't installed (its tools/terminal.mjs).
+export const TTYD_MISSING = /^ttyd isn't installed/;
+// The Studio looks for ttyd when it starts, so checking again finds a new install only after a restart.
+export const TTYD_RECHECK = "Checking again finds ttyd only after the Studio has started again.";
 export const FILES_ONLY = "Your access here is to files only, so Terminal isn't open to you.";
 export const FILES_ONLY_HELP =
   "If you need a terminal, ask the person who set up this machine, using the channel you already use.";
@@ -186,6 +195,8 @@ export function stateHtml(
           `<p class="meta">${esc(FILES_ONLY_HELP)}</p>` +
             button("retry", "Check again", "or-btn btn"),
         );
+      // A Studio on the person's own computer never serves the agents' view here: each agent's own terminal is in Agents.
+      if (A && local) return box("", AGENTS_LOCAL, `<p class="meta">${esc(AGENTS_LOCAL_HOW)}</p>`);
       if (A)
         return box(
           "",
@@ -200,6 +211,15 @@ export function stateHtml(
           "",
           "Terminal isn't set up yet.",
           `<p class="meta">When it is, a terminal on your machine opens here. ${esc(HELP)}</p>` +
+            button("retry", "Check again", "or-btn btn"),
+        );
+      // ttyd missing: the Studio starts its own shell once ttyd is installed, so the next step is installing it, never a listener by hand.
+      if (reason && TTYD_MISSING.test(reason))
+        return box(
+          "",
+          "Terminal needs ttyd on this computer.",
+          `<p class="meta">${esc(reason)}</p>` +
+            `<p class="meta">${esc(TTYD_RECHECK)}</p>` +
             button("retry", "Check again", "or-btn btn"),
         );
       return box(
@@ -361,7 +381,8 @@ function taskOf(b) {
         seat: m.seat,
         name,
         state: m.state ?? null,
-        readOnly: m.readOnly === true,
+        // Watch only unless OpenRig says it's writable: a missing or unexpected readOnly never offers Type or Take over.
+        readOnly: m.readOnly !== false,
         member: key,
       });
       continue;

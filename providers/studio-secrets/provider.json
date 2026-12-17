@@ -1,0 +1,8 @@
+{
+  "package": "@openrig/studio-secrets",
+  "run": {
+    "entry": "secrets-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": ["/api/hosts/project-secrets", "/api/hosts/project-secrets/"]
+}

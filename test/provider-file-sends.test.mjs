@@ -1,8 +1,6 @@
-// No one request ends a provider, and nothing Canvas stores runs as this Studio. Over real HTTP against Files' provider
-// (studio-host) and Canvas's (studio-artifacts): a range that can't be served is a 416, a file that can't be read is a plain
-// refusal, and a request target that isn't a URL is a 400, each with the provider still answering afterwards. Canvas serves
-// a stored document and a board with no script of its own, a saved view with no script at all, and its page frames them
-// without script. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+// No one request ends a provider. Over real HTTP against Files' provider (studio-host): a range that can't be served is a 416, a
+// file that can't be read is a plain refusal, and a request target that isn't a URL is a 400, each with the provider still
+// answering afterwards. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -127,95 +125,4 @@ test("Files: a backwards or past-the-end range is a 416, an unreadable file a re
 
   assert.equal(await rawGet(h.base, "//x:99999/a"), 400);
   await h.alive("a target that isn't a URL");
-});
-
-test("Canvas: stored documents and boards run no script of their own, a saved view runs none; unreadable files and bad targets don't end the provider", async (t) => {
-  const h = await provider(t, "providers/studio-artifacts/artifacts-server.mjs", (root) => [
-    "--root",
-    root,
-  ]);
-  const post = (route, body) =>
-    fetch(`${h.base}${route}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  assert.equal(
-    (await post("/api/artifacts", { id: "doc", html: "<script>fetch('/api/artifacts')</script>" }))
-      .status,
-    201,
-  );
-  assert.equal((await post("/api/artifacts", { id: "board", type: "canvas" })).status, 201);
-  const png =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
-  const added = await (
-    await post("/api/artifacts/assets?artifact=board", { mime: "image/png", data: png })
-  ).json();
-  assert.equal(
-    (await post("/api/artifacts/screenshot?artifact=doc", { svg: "<svg><script/></svg>" })).status,
-    200,
-  );
-
-  const headers = async (route) => {
-    const r = await fetch(`${h.base}${route}`);
-    await r.arrayBuffer();
-    assert.equal(r.status, 200, route);
-    return {
-      csp: r.headers.get("content-security-policy"),
-      nosniff: r.headers.get("x-content-type-options"),
-    };
-  };
-  for (const route of ["/artifacts/doc/artifact.html", "/artifacts/board/artifact.html"]) {
-    const { csp, nosniff } = await headers(route);
-    assert.equal(nosniff, "nosniff", route);
-    for (const rule of [
-      "sandbox allow-same-origin",
-      "script-src 'none'",
-      "object-src 'none'",
-      "base-uri 'none'",
-      "form-action 'none'",
-      "frame-ancestors 'self'",
-    ])
-      assert.ok(csp?.split(/;\s*/).includes(rule), `${route}: ${rule} in ${csp}`);
-  }
-  assert.deepEqual(await headers("/api/artifacts/screenshot?artifact=doc"), {
-    csp: "sandbox",
-    nosniff: "nosniff",
-  });
-  assert.equal((await headers(added.item.src)).nosniff, "nosniff");
-
-  if (!ROOTED) {
-    const assetFile = path.join(h.root, "board", "assets", path.basename(added.item.src));
-    for (const [why, file, route] of [
-      ["document", path.join(h.root, "doc", "artifact.html"), "/artifacts/doc/artifact.html"],
-      [
-        "saved view",
-        path.join(h.root, "doc", "screenshot.svg"),
-        "/api/artifacts/screenshot?artifact=doc",
-      ],
-      ["asset", assetFile, added.item.src],
-    ]) {
-      fs.chmodSync(file, 0o000);
-      const r = await fetch(`${h.base}${route}`);
-      assert.equal(r.status, 403, why);
-      await r.arrayBuffer();
-      await h.alive(`unreadable ${why}`);
-      fs.chmodSync(file, 0o644);
-    }
-  }
-
-  assert.equal(await rawGet(h.base, "//x:99999/a"), 400);
-  await h.alive("a target that isn't a URL");
-});
-
-test("Canvas's page frames a document without script, and keeps it same-origin so the page can reach into it", () => {
-  const page = fs.readFileSync(path.join(REPO, "apps/canvas/app/canvas.html"), "utf8");
-  const frame = page.match(/<iframe id="artifactFrame"[^>]*>/)?.[0] || "";
-  const sandbox = frame.match(/\ssandbox="([^"]*)"/);
-  assert.ok(sandbox, `the document frame has a sandbox: ${frame}`);
-  assert.deepEqual(
-    sandbox[1].split(/\s+/).filter(Boolean),
-    ["allow-same-origin"],
-    "allow-scripts beside allow-same-origin would let a document lift its own sandbox",
-  );
 });

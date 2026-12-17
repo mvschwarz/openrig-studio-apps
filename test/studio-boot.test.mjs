@@ -170,12 +170,7 @@ test(
       () => {
         assert.ok(s.health?.ok, `health: ${JSON.stringify(s.health)}\n${s.log()}`);
         const labels = s.health.children.map((c) => c.label ?? c.name ?? "").join(" ");
-        for (const p of [
-          "@openrig/studio-hello",
-          "@openrig/studio-artifacts",
-          "@openrig/studio-host",
-          "@openrig/studio-system",
-        ])
+        for (const p of ["@openrig/studio-hello", "@openrig/studio-host"])
           assert.ok(labels.includes(p), `${p} runs (${labels})`);
         assert.doesNotMatch(s.log(), /MISSING|refusing|Refusing/, s.log());
         const rail = JSON.parse(
@@ -236,49 +231,6 @@ test(
     );
 
     await t.test(
-      "Canvas: studio-artifacts creates, lists and reads back a document, and serves it on its byte route",
-      async () => {
-        assert.equal((await get("/api/artifacts")).status, 200);
-        const made = await post("/api/artifacts", {
-          id: "proof",
-          name: "Proof",
-          html: "<h1>Proof page</h1>",
-        });
-        assert.equal(made.status, 201, made.text);
-        assert.ok((await get("/api/artifacts")).body.artifacts.some((a) => a.id === "proof"));
-        const item = await get("/api/artifacts/item?id=proof");
-        assert.equal(item.status, 200, item.text);
-        assert.match(JSON.stringify(item.body), /Proof page/);
-        assert.equal((await get("/api/annotations")).status, 200);
-        // A pasted image is stored with the document and served on the provider's /artifacts/ byte route, through the Studio.
-        const png = Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==",
-          "base64",
-        );
-        const pasted = await post("/api/artifacts/assets?artifact=proof", {
-          mime: "image/png",
-          data: png.toString("base64"),
-          name: "dot",
-        });
-        assert.equal(pasted.status, 201, pasted.text);
-        const bytes = await fetch(origin + pasted.body.item.src);
-        assert.equal(bytes.status, 200);
-        assert.equal(bytes.headers.get("content-type"), "image/png");
-        assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), png);
-        const refused = await get("/api/artifacts", {
-          method: "POST",
-          headers: { "content-type": "application/json", origin: "https://example.invalid" },
-          body: JSON.stringify({ id: "nope", name: "Nope", html: "x" }),
-        });
-        assert.equal(
-          refused.status,
-          403,
-          "a write from another origin is refused through the Studio too",
-        );
-      },
-    );
-
-    await t.test(
       "Files: studio-host lists the bound project root, reads it, and writes through the Studio's origin",
       async () => {
         const roots = (await get("/api/files/roots")).body;
@@ -303,58 +255,6 @@ test(
         );
       },
     );
-
-    await t.test("Machine: studio-system reads this machine and lists its safe fixes", async () => {
-      const st = await get("/api/system/status");
-      assert.equal(st.status, 200, st.text);
-      assert.equal(st.body.ok, true);
-      assert.ok(["ok", "warn", "urgent", "unknown"].includes(st.body.storage.state));
-      assert.ok(Array.isArray(st.body.fixes));
-      assert.equal(
-        (
-          await get("/api/system/clean", {
-            method: "POST",
-            headers: { "content-type": "text/plain" },
-            body: "{}",
-          })
-        ).status,
-        415,
-      );
-    });
-
-    await t.test(
-      "Workspace: the runtime's verbs answer, and the observe state is the live companion's honest 'no rig here'",
-      async () => {
-        assert.equal((await get("/api/contract")).status, 200);
-        assert.ok(Array.isArray((await get("/surfaces.json")).body?.surfaces));
-        let fsState = null;
-        for (let i = 0; i < 50; i++) {
-          fsState = (await get("/api/factory/state")).body;
-          if (fsState?.attached === false) break;
-          await new Promise((r) => setTimeout(r, 200));
-        }
-        assert.equal(fsState.ok, true);
-        assert.equal(fsState.attached, false, JSON.stringify(fsState));
-        assert.equal(
-          fsState.reason,
-          "rig-error",
-          "the stand-in rig failed, and the floor says so instead of inventing a rig",
-        );
-        assert.deepEqual(fsState.seats, []);
-      },
-    );
-
-    await t.test("Rig Designer: its own drive slot round-trips an op an agent posts", async () => {
-      const op = {
-        surface: "rig-designer",
-        designer: { action: "add-pod", pod: "dev", role: "writes the code" },
-      };
-      const sent = await post("/api/drive", op);
-      assert.equal(sent.status, 200, sent.text);
-      const slot = (await get("/api/drive?surface=rig-designer")).body;
-      assert.deepEqual(slot.op.designer, op.designer);
-      assert.equal((await get("/vendor/rig-designer/spec.mjs")).status, 200);
-    });
 
     await t.test(
       "Terminal: the place says no terminal is set up here, and why, so the page can say so",

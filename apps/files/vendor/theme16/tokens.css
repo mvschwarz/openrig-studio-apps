@@ -1,0 +1,10 @@
+/* The Apps' tokens are the OpenRig UI kit's (vendor/kit/tokens.css, a pinned copy; test/kit-pin.test.mjs). The pages that load this
+   file by its old name get the kit's colours, Helvetica and mono stacks (no web fonts), type roles, 4px grid, 8px card and 4px control
+   corners, inset-shadow lines and orange focus ring. Dark only. Below: the few names only this theme used, pointed at the kit's values. */
+@import url("/vendor/kit/tokens.css?v=b20d82c91799874a61ff68a21b0b93364559bd3065e0bdc72834ff6501a957c2");
+:root {
+  --or-radius-tag: var(--or-radius-control);   /* small status tags: the kit's control corner */
+  --or-pill-inset: 0.333em;
+  --or-gutter: var(--or-space-5);
+  --or-max: var(--or-wrap);
+}

@@ -5,7 +5,14 @@ import globals from "globals";
 import prettier from "eslint-config-prettier";
 
 export default [
-  { ignores: ["**/node_modules/", "**/.runtime/", "apps/files/vendor/marked/"] },
+  {
+    ignores: [
+      "**/node_modules/",
+      "**/.runtime/",
+      "apps/files/vendor/marked/",
+      "apps/content/vendor/codemirror-6.44.3/",
+    ],
+  },
   js.configs.recommended,
   {
     files: ["**/*.mjs", "**/*.js"],
