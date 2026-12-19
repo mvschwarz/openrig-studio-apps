@@ -1,33 +1,83 @@
-#!/usr/bin/env python3
-# INVENTED stand-in for `gh auth login --web … | auth status --json hosts | auth logout | auth setup-git` (a test fixture; not gh's wording
-# or every field). The login lives in $GH_CONFIG_DIR/hosts.yml. Files a test can write in $FIXTURE_HOME:
-#   dev-approved  the person approved the waiting device sign-in      dev-declined  they declined it      dev-no-link  no link ever shows
-#   gh-broken     the saved login can't be confirmed (status says error)   gh-setup-git-fails  setup-git exits 1
-# Every login appends its argv to gh-logins; setup-git touches gh-setup-git.
-import json, os, sys, time
-from pathlib import Path
-home = Path(os.environ["FIXTURE_HOME"]); home.mkdir(parents=True, exist_ok=True)
-cfg = Path(os.environ.get("GH_CONFIG_DIR", "/nonexistent")); hosts = cfg / "hosts.yml"
-a = sys.argv[1:]
-if a[:2] == ["auth", "login"]:
-    with open(home / "gh-logins", "a") as f: f.write(json.dumps(a) + "\n")
-    for n in ("dev-approved", "dev-declined"): (home / n).unlink(missing_ok=True)
-    if not (home / "dev-no-link").exists():
-        print("! First copy your one-time code: FX12-AB34\nOpen this URL to continue in your web browser: https://github.com/login/device", file=sys.stderr, flush=True)
-    end = time.time() + float(os.environ.get("FIXTURE_DEV_WAIT") or "20")
-    while time.time() < end:
-        if (home / "dev-approved").exists():
-            cfg.mkdir(parents=True, exist_ok=True); hosts.write_text("github.com:\n    user: fixture-dev\n    oauth_token: gho_fixture\n"); sys.exit(0)
-        if (home / "dev-declined").exists(): print("error: access_denied: the user has denied your application access", file=sys.stderr); sys.exit(1)
-        time.sleep(0.05)
-    print("failed to authenticate via web browser: context deadline exceeded", file=sys.stderr); sys.exit(1)
-if a[:2] == ["auth", "status"]:
-    if not hosts.exists(): print("You are not logged into any GitHub hosts.", file=sys.stderr); print(json.dumps({"hosts": {}})); sys.exit(0)
-    ok = not (home / "gh-broken").exists()
-    print(json.dumps({"hosts": {"github.com": [{"active": True, "host": "github.com", "login": "fixture-dev", "state": "success" if ok else "error", "tokenSource": str(hosts), "gitProtocol": "https"}]}})); sys.exit(0)
-if a[:2] == ["auth", "logout"]:
-    hosts.unlink(missing_ok=True); sys.exit(0)
-if a[:2] == ["auth", "setup-git"]:
-    if (home / "gh-setup-git-fails").exists(): print("error: failed to set up git", file=sys.stderr); sys.exit(1)
-    (home / "gh-setup-git").write_text(json.dumps({"home": os.environ.get("HOME"), "cfg": str(cfg)})); sys.exit(0)
-print(f"fixture gh: unknown {a}", file=sys.stderr); sys.exit(2)
+#!/usr/bin/env node
+// INVENTED stand-in for `gh auth login --web … | auth status --json hosts | auth logout | auth setup-git` (a test fixture; not gh's wording
+// or every field). The login lives in $GH_CONFIG_DIR/hosts.yml. Files a test can write in $FIXTURE_HOME:
+//   dev-approved  the person approved the waiting device sign-in      dev-declined  they declined it      dev-no-link  no link ever shows
+//   gh-broken     the saved login can't be confirmed (status says error)   gh-setup-git-fails  setup-git exits 1
+// Every login appends its argv to gh-logins; setup-git touches gh-setup-git.
+import fs from "node:fs";
+import path from "node:path";
+
+const env = process.env;
+const home = env.FIXTURE_HOME;
+fs.mkdirSync(home, { recursive: true });
+const at = (n) => path.join(home, n);
+const say = (s, fd = 1) => fs.writeSync(fd, `${s}\n`);
+const exit = (code) => process.exit(code);
+const pause = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
+const cfg = env.GH_CONFIG_DIR || "/nonexistent",
+  hosts = path.join(cfg, "hosts.yml");
+const a = process.argv.slice(2);
+const is = (...w) => w.every((x, i) => a[i] === x);
+if (is("auth", "login")) {
+  fs.appendFileSync(at("gh-logins"), JSON.stringify(a) + "\n");
+  for (const n of ["dev-approved", "dev-declined"]) fs.rmSync(at(n), { force: true });
+  if (!fs.existsSync(at("dev-no-link")))
+    say(
+      "! First copy your one-time code: FX12-AB34\nOpen this URL to continue in your web browser: https://github.com/login/device",
+      2,
+    );
+  const end = Date.now() + Number(env.FIXTURE_DEV_WAIT || "20") * 1000;
+  while (Date.now() < end) {
+    if (fs.existsSync(at("dev-approved"))) {
+      fs.mkdirSync(cfg, { recursive: true });
+      fs.writeFileSync(hosts, "github.com:\n    user: fixture-dev\n    oauth_token: gho_fixture\n");
+      exit(0);
+    }
+    if (fs.existsSync(at("dev-declined"))) {
+      say("error: access_denied: the user has denied your application access", 2);
+      exit(1);
+    }
+    pause(0.05);
+  }
+  say("failed to authenticate via web browser: context deadline exceeded", 2);
+  exit(1);
+}
+if (is("auth", "status")) {
+  if (!fs.existsSync(hosts)) {
+    say("You are not logged into any GitHub hosts.", 2);
+    say(JSON.stringify({ hosts: {} }));
+    exit(0);
+  }
+  const ok = !fs.existsSync(at("gh-broken"));
+  say(
+    JSON.stringify({
+      hosts: {
+        "github.com": [
+          {
+            active: true,
+            host: "github.com",
+            login: "fixture-dev",
+            state: ok ? "success" : "error",
+            tokenSource: hosts,
+            gitProtocol: "https",
+          },
+        ],
+      },
+    }),
+  );
+  exit(0);
+}
+if (is("auth", "logout")) {
+  fs.rmSync(hosts, { force: true });
+  exit(0);
+}
+if (is("auth", "setup-git")) {
+  if (fs.existsSync(at("gh-setup-git-fails"))) {
+    say("error: failed to set up git", 2);
+    exit(1);
+  }
+  fs.writeFileSync(at("gh-setup-git"), JSON.stringify({ home: env.HOME ?? null, cfg }));
+  exit(0);
+}
+say(`fixture gh: unknown ${JSON.stringify(a)}`, 2);
+exit(2);

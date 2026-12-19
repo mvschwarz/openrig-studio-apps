@@ -1,55 +1,130 @@
-#!/usr/bin/env python3
-# INVENTED stand-in for `tailscale status --json | login [--auth-key file:<path>] [--timeout t] | logout` (a test fixture; not the real CLI's
-# wording or every field). State lives in $FIXTURE_HOME/ts-state.json. Files a test can write:
-#   ts-down      the daemon isn't running (every call fails the way a missing tailscaled does)
-#   ts-denied    changing anything is refused for privileges (Linux without an operator)
-#   ts-approved  the person approved the waiting login in their browser
-#   ts-no-url    an interactive login never shows its link (a slow Tailscale); every login also appends a line to ts-logins
-# ts-state.json may also name "node" and "tailnet" (a machine rejoined as another node, or on another tailnet).
-# A key login records only whether the key file existed and its mode (ts-key-seen.json), never the key.
-import json, os, stat, sys, time
-from pathlib import Path
-home = Path(os.environ["FIXTURE_HOME"]); home.mkdir(parents=True, exist_ok=True)
-state_file = home / "ts-state.json"
-def load(): return json.loads(state_file.read_text()) if state_file.exists() else {"backend": "NeedsLogin", "authUrl": ""}
-def save(s): state_file.write_text(json.dumps(s))
-a = sys.argv[1:]
-if (home / "ts-down").exists():
-    print("failed to connect to local tailscaled; it doesn't appear to be running", file=sys.stderr); sys.exit(1)
-def denied():
-    if (home / "ts-denied").exists():
-        print("Access denied: checkprefs access denied\n\nUse 'sudo tailscale login'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.", file=sys.stderr); sys.exit(1)
-s = load()
-if a[:2] == ["status", "--json"]:
-    out = {"BackendState": s["backend"], "AuthURL": s.get("authUrl", ""), "TailscaleIPs": None, "Peer": None, "User": None, "Self": None, "CurrentTailnet": None}
-    if s["backend"] == "Running":
-        out.update({"TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1"], "MagicDNSSuffix": "example.ts.net",
-                    "CurrentTailnet": {"Name": s.get("tailnet", "owner@example.invalid"), "MagicDNSSuffix": "example.ts.net", "MagicDNSEnabled": True},
-                    "Self": {"ID": s.get("node", "nFixture1CNTRL"), "HostName": "fixture-box", "DNSName": "fixture-box.example.ts.net.", "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1"], "UserID": 7, "Online": True},
-                    "User": {"7": {"ID": 7, "LoginName": "owner@example.invalid"}},
-                    "Peer": {"k1": {"HostName": "laptop", "DNSName": "laptop.example.ts.net.", "TailscaleIPs": ["100.64.9.9"], "PublicKey": "nodekey:fixturepeer", "Online": True}, "k2": {"HostName": "phone", "DNSName": "<script>x</script>.", "Online": False}, "k3": {"HostName": "desktop", "Online": True}}})
-    print(json.dumps(out)); sys.exit(0 if s["backend"] == "Running" else 1)
-if a[:1] == ["login"]:
-    denied()
-    key = a[a.index("--auth-key") + 1] if "--auth-key" in a else None
-    if key is not None:
-        p = Path(key[len("file:"):]) if key.startswith("file:") else None
-        seen = {"viaFile": p is not None, "existed": bool(p and p.exists()), "mode": oct(stat.S_IMODE(p.stat().st_mode)) if p and p.exists() else None}
-        (home / "ts-key-seen.json").write_text(json.dumps(seen))
-        good = p is not None and p.exists() and p.read_text().strip().startswith("tskey-auth-okfixture")
-        if not good: print("backend error: invalid key: unable to validate API key", file=sys.stderr); sys.exit(1)
-        save({"backend": "Running", "authUrl": ""}); sys.exit(0)
-    with open(home / "ts-logins", "a") as f: f.write("login\n")
-    (home / "ts-approved").unlink(missing_ok=True)
-    save({"backend": "NeedsLogin", "authUrl": "" if (home / "ts-no-url").exists() else "https://login.tailscale.com/a/fixture0abc123"})
-    print("\nTo authenticate, visit:\n\n\thttps://login.tailscale.com/a/fixture0abc123\n", file=sys.stderr, flush=True)
-    end = time.time() + float(os.environ.get("FIXTURE_TS_WAIT", "20"))
-    while time.time() < end:
-        if (home / "ts-approved").exists():
-            save({"backend": "Running", "authUrl": ""}); sys.exit(0)
-        time.sleep(0.1)
-    print("timeout waiting for Tailscale service to enter a Running state", file=sys.stderr); sys.exit(1)
-if a == ["logout"]:
-    denied()
-    save({"backend": "NeedsLogin", "authUrl": ""}); sys.exit(0)
-print(f"fixture tailscale: unknown {a}", file=sys.stderr); sys.exit(2)
+#!/usr/bin/env node
+// INVENTED stand-in for `tailscale status --json | login [--auth-key file:<path>] [--timeout t] | logout` (a test fixture; not the real CLI's
+// wording or every field). State lives in $FIXTURE_HOME/ts-state.json. Files a test can write:
+//   ts-down      the daemon isn't running (every call fails the way a missing tailscaled does)
+//   ts-denied    changing anything is refused for privileges (Linux without an operator)
+//   ts-approved  the person approved the waiting login in their browser
+//   ts-no-url    an interactive login never shows its link (a slow Tailscale); every login also appends a line to ts-logins
+// ts-state.json may also name "node" and "tailnet" (a machine rejoined as another node, or on another tailnet).
+// A key login records only whether the key file existed and its mode (ts-key-seen.json), never the key.
+import fs from "node:fs";
+import path from "node:path";
+
+const env = process.env;
+const home = env.FIXTURE_HOME;
+fs.mkdirSync(home, { recursive: true });
+const at = (n) => path.join(home, n);
+const has = (n) => fs.existsSync(at(n));
+const say = (s, fd = 1) => fs.writeSync(fd, `${s}\n`);
+const exit = (code) => process.exit(code);
+const pause = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
+const stateFile = at("ts-state.json");
+const load = () =>
+  fs.existsSync(stateFile)
+    ? JSON.parse(fs.readFileSync(stateFile, "utf8"))
+    : { backend: "NeedsLogin", authUrl: "" };
+const save = (s) => fs.writeFileSync(stateFile, JSON.stringify(s));
+const a = process.argv.slice(2);
+if (has("ts-down")) {
+  say("failed to connect to local tailscaled; it doesn't appear to be running", 2);
+  exit(1);
+}
+function denied() {
+  if (has("ts-denied")) {
+    say(
+      "Access denied: checkprefs access denied\n\nUse 'sudo tailscale login'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.",
+      2,
+    );
+    exit(1);
+  }
+}
+const s = load();
+if (a[0] === "status" && a[1] === "--json") {
+  const out = {
+    BackendState: s.backend,
+    AuthURL: s.authUrl ?? "",
+    TailscaleIPs: null,
+    Peer: null,
+    User: null,
+    Self: null,
+    CurrentTailnet: null,
+  };
+  if (s.backend === "Running")
+    Object.assign(out, {
+      TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"],
+      MagicDNSSuffix: "example.ts.net",
+      CurrentTailnet: {
+        Name: s.tailnet ?? "owner@example.invalid",
+        MagicDNSSuffix: "example.ts.net",
+        MagicDNSEnabled: true,
+      },
+      Self: {
+        ID: s.node ?? "nFixture1CNTRL",
+        HostName: "fixture-box",
+        DNSName: "fixture-box.example.ts.net.",
+        TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"],
+        UserID: 7,
+        Online: true,
+      },
+      User: { 7: { ID: 7, LoginName: "owner@example.invalid" } },
+      Peer: {
+        k1: {
+          HostName: "laptop",
+          DNSName: "laptop.example.ts.net.",
+          TailscaleIPs: ["100.64.9.9"],
+          PublicKey: "nodekey:fixturepeer",
+          Online: true,
+        },
+        k2: { HostName: "phone", DNSName: "<script>x</script>.", Online: false },
+        k3: { HostName: "desktop", Online: true },
+      },
+    });
+  say(JSON.stringify(out));
+  exit(s.backend === "Running" ? 0 : 1);
+}
+if (a[0] === "login") {
+  denied();
+  const key = a.includes("--auth-key") ? a[a.indexOf("--auth-key") + 1] : null;
+  if (key !== null) {
+    const p = key.startsWith("file:") ? key.slice("file:".length) : null;
+    const st = p !== null ? fs.statSync(p, { throwIfNoEntry: false }) : undefined;
+    const seen = {
+      viaFile: p !== null,
+      existed: Boolean(st),
+      mode: st ? `0o${(st.mode & 0o7777).toString(8)}` : null,
+    };
+    fs.writeFileSync(at("ts-key-seen.json"), JSON.stringify(seen));
+    const good =
+      st !== undefined && fs.readFileSync(p, "utf8").trim().startsWith("tskey-auth-okfixture");
+    if (!good) {
+      say("backend error: invalid key: unable to validate API key", 2);
+      exit(1);
+    }
+    save({ backend: "Running", authUrl: "" });
+    exit(0);
+  }
+  fs.appendFileSync(at("ts-logins"), "login\n");
+  fs.rmSync(at("ts-approved"), { force: true });
+  save({
+    backend: "NeedsLogin",
+    authUrl: has("ts-no-url") ? "" : "https://login.tailscale.com/a/fixture0abc123",
+  });
+  say("\nTo authenticate, visit:\n\n\thttps://login.tailscale.com/a/fixture0abc123\n", 2);
+  const end = Date.now() + Number(env.FIXTURE_TS_WAIT ?? "20") * 1000;
+  while (Date.now() < end) {
+    if (has("ts-approved")) {
+      save({ backend: "Running", authUrl: "" });
+      exit(0);
+    }
+    pause(0.1);
+  }
+  say("timeout waiting for Tailscale service to enter a Running state", 2);
+  exit(1);
+}
+if (a.length === 1 && a[0] === "logout") {
+  denied();
+  save({ backend: "NeedsLogin", authUrl: "" });
+  exit(0);
+}
+say(`fixture tailscale: unknown ${JSON.stringify(a)}`, 2);
+exit(2);

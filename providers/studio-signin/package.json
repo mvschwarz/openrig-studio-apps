@@ -5,6 +5,6 @@
   "description": "Local sign-ins for Claude, Codex, GitHub, Vercel and Tailscale",
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node --test --test-timeout=120000 test/*.test.mjs && python3 -I -m unittest discover -s test"
+    "test": "node --test --test-timeout=120000 test/*.test.mjs"
   }
 }

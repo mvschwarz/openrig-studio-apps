@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   readStatus,
   failure,
@@ -16,11 +15,12 @@ import {
   daemonPort,
 } from "../tailscale.mjs";
 import { createSigninServer } from "../signin-server.mjs";
+import { fixtureBin } from "./fixture-bin.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url)),
-  BIN = path.join(HERE, "..", "fixtures", "bin", "tailscale");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signin-ts-"));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+// The fixture CLI, started by this Node (tailscale.mjs runs it with a fixed PATH, where `env node` may find none).
+const BIN = fixtureBin("tailscale", path.join(tmp, "bin"));
 let n = 0;
 function world() {
   const dir = path.join(tmp, String(++n)),

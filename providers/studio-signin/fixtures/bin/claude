@@ -1,70 +1,182 @@
-#!/usr/bin/env python3
-# INVENTED stand-in for `claude auth login|status` (a test fixture; not the real CLI's wording). It prints an authorize link shaped like
-# the real CLI's (exact host/path, one state), reads ONE line from stdin and accepts only "<FIXTURE_AUTH_CODE>#<state>".
-# It never logs the code: claude-stdin.log gets one line per submission with its LENGTH only, so a test can count submissions.
-# Like the real CLI (2.1.316, read from its code), the sign-in lives in CLAUDE_CONFIG_DIR: .credentials.json (invented tokens) and the
-# account as .claude.json's oauthAccount (other settings kept). The account is FIXTURE_HOME/claude-account.txt "<uuid> <email>", else
-# FIXTURE_ACCOUNT. `auth status` reads those two files.
-import json, os, secrets, sys
-from pathlib import Path
-home = Path(os.environ["FIXTURE_HOME"]); home.mkdir(parents=True, exist_ok=True)
-# Without CLAUDE_CONFIG_DIR (a lead launched without it), the real CLI keeps its sign-in in <HOME>/.claude and its account in
-# <HOME>/.claude.json (getGlobalClaudeFile); with it, both in that dir.
-_cd = os.environ.get("CLAUDE_CONFIG_DIR")
-cfgdir = Path(_cd) if _cd else Path(os.environ["HOME"]) / ".claude"
-creds, cfg = cfgdir / ".credentials.json", (cfgdir / ".claude.json" if _cd else Path(os.environ["HOME"]) / ".claude.json")
-def who():
-    f = home / "claude-account.txt"
-    if f.exists(): u, e = f.read_text().split(); return u, e
-    e = os.environ.get("FIXTURE_ACCOUNT", "owner@example.invalid"); return "uuid-" + e, e
-a = sys.argv[1:]
-def seen(what, argv=None):   # which homes (and a login's arguments) this run saw, so a test can check them (no credential is involved)
-    with open(home / "seen.jsonl", "a") as f: f.write(json.dumps({"what": what, **({"argv": argv} if argv is not None else {}), **{k: os.environ.get(k) for k in ("HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")}}) + "\n")
-if a[:2] == ["auth", "status"]:
-    seen("claude status")
-    try: o = json.loads(cfg.read_text()).get("oauthAccount") if creds.exists() else None
-    except (OSError, ValueError): o = None
-    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": o.get("emailAddress"), "subscriptionType": "max"}
-                     if o else {"loggedIn": False})); sys.exit(0)
-if a[:2] == ["auth", "login"]:
-    seen("claude login", a)
-    print("Opening browser to sign in…")
-    if os.environ.get("FIXTURE_LINK") == "opaque":
-        state = os.environ.get("FIXTURE_STATE") or secrets.token_urlsafe(32)
-        print(f"If the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?z-{state}", flush=True)
-    else:
-        state = os.environ.get("FIXTURE_STATE") or secrets.token_urlsafe(16)
-        print("If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=invented&response_type=code"
-              "&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference"
-              f"&code_challenge=invented&code_challenge_method=S256&state={state}", flush=True)
-    line = input("Paste code here if prompted > ").strip()
-    with open(home / "claude-stdin.log", "a") as f: f.write(f"{len(line)}\n")
-    if line != f"{os.environ.get('FIXTURE_AUTH_CODE', 'AUTHCODE')}#{state}":
-        print("OAuth error: Invalid code"); sys.exit(1)
-    u, e = who(); cfgdir.mkdir(parents=True, exist_ok=True)
-    try: conf = json.loads(cfg.read_text())
-    except (OSError, ValueError): conf = {}
-    conf["oauthAccount"] = {"accountUuid": u, "organizationUuid": "org-invented", "emailAddress": e}
-    cfg.write_text(json.dumps(conf))
-    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "invented-" + secrets.token_hex(4), "refreshToken": "invented-rt-" + u + "-" + secrets.token_hex(3), "expiresAt": 4102444800000, "scopes": ["user:inference"]}})); os.chmod(creds, 0o600)
-    print("Login successful."); sys.exit(0)
-def rt_of():
-    try: return (json.loads(creds.read_text()).get("claudeAiOauth") or {}).get("refreshToken")
-    except (OSError, ValueError): return None
-def revoked(): return set((home / "claude-revoked.txt").read_text().split()) if (home / "claude-revoked.txt").exists() else set()
-if a[:2] == ["auth", "logout"]:
-    # The fixture models logout: the session is revoked at Anthropic and the local sign-in removed. FIXTURE_LOGOUT=noop:
-    # the revoke silently fails (it still says it logged out).
-    seen("claude logout"); rt = rt_of()
-    if rt and os.environ.get("FIXTURE_LOGOUT") != "noop":
-        with open(home / "claude-revoked.txt", "a") as f: f.write(rt + "\n")
-    creds.unlink(missing_ok=True); print("Successfully logged out from your Anthropic account."); sys.exit(0)
-if a[:1] == ["-p"]:
-    # A one-shot prompt, as the real CLI: its own words for an ended login, or the answer. FIXTURE_CLAUDE_PROBE=unknown: an API error.
-    seen("claude -p", a); rt = rt_of()
-    with open(home / "claude-probes.log", "a") as f: f.write(json.dumps({"argv": a[2:], "cwd": os.getcwd()}) + "\n")
-    if not rt: print("Not logged in · Please run /login"); sys.exit(1)
-    if os.environ.get("FIXTURE_CLAUDE_PROBE") == "unknown": print("API Error: 529 Overloaded"); sys.exit(1)
-    if rt in revoked(): print("Failed to authenticate: OAuth session expired and could not be refreshed"); sys.exit(1)
-    print(a[1].split("the word ")[1].split()[0] if "the word " in a[1] else "ok"); sys.exit(0)
-print("usage: claude auth login|status|logout|-p", file=sys.stderr); sys.exit(2)
+#!/usr/bin/env node
+// INVENTED stand-in for `claude auth login|status` (a test fixture; not the real CLI's wording). It prints an authorize link shaped like
+// the real CLI's (exact host/path, one state), reads ONE line from stdin and accepts only "<FIXTURE_AUTH_CODE>#<state>".
+// It never logs the code: claude-stdin.log gets one line per submission with its LENGTH only, so a test can count submissions.
+// Like the real CLI (2.1.316, read from its code), the sign-in lives in CLAUDE_CONFIG_DIR: .credentials.json (invented tokens) and the
+// account as .claude.json's oauthAccount (other settings kept). The account is FIXTURE_HOME/claude-account.txt "<uuid> <email>", else
+// FIXTURE_ACCOUNT. `auth status` reads those two files.
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+
+const env = process.env;
+const home = env.FIXTURE_HOME;
+fs.mkdirSync(home, { recursive: true });
+const say = (s, fd = 1) => fs.writeSync(fd, `${s}\n`);
+const exit = (code) => process.exit(code);
+const append = (name, line) => fs.appendFileSync(path.join(home, name), line);
+const has = (name) => fs.existsSync(path.join(home, name));
+// Without CLAUDE_CONFIG_DIR (a lead launched without it), the real CLI keeps its sign-in in <HOME>/.claude and its account in
+// <HOME>/.claude.json (getGlobalClaudeFile); with it, both in that dir.
+const cd = env.CLAUDE_CONFIG_DIR;
+const cfgdir = cd ? cd : path.join(env.HOME, ".claude");
+const creds = path.join(cfgdir, ".credentials.json"),
+  cfg = cd ? path.join(cfgdir, ".claude.json") : path.join(env.HOME, ".claude.json");
+function who() {
+  if (has("claude-account.txt"))
+    return fs.readFileSync(path.join(home, "claude-account.txt"), "utf8").trim().split(/\s+/);
+  const e = env.FIXTURE_ACCOUNT || "owner@example.invalid";
+  return ["uuid-" + e, e];
+}
+const a = process.argv.slice(2);
+const is = (...w) => w.every((x, i) => a[i] === x);
+// which homes (and a login's arguments) this run saw, so a test can check them (no credential is involved)
+const seen = (what, argv) =>
+  append(
+    "seen.jsonl",
+    JSON.stringify({
+      what,
+      ...(argv !== undefined ? { argv } : {}),
+      ...Object.fromEntries(
+        ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"].map((k) => [k, env[k] ?? null]),
+      ),
+    }) + "\n",
+  );
+// One line typed into this terminal, as a prompt reads it.
+function readLine() {
+  const buf = Buffer.alloc(1024),
+    got = [];
+  for (;;) {
+    let n;
+    try {
+      n = fs.readSync(0, buf, 0, buf.length, null);
+    } catch (e) {
+      if (e.code === "EAGAIN") {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        continue;
+      }
+      throw e;
+    }
+    if (!n) break;
+    got.push(Buffer.from(buf.subarray(0, n)));
+    if (buf.subarray(0, n).includes(10)) break;
+  }
+  // The terminal closed before anything was typed (its login was ended): nothing was submitted.
+  if (!got.length) exit(1);
+  return Buffer.concat(got).toString("utf8").split("\n")[0].trim();
+}
+if (is("auth", "status")) {
+  seen("claude status");
+  let o = null;
+  try {
+    o = fs.existsSync(creds) ? JSON.parse(fs.readFileSync(cfg, "utf8")).oauthAccount : null;
+  } catch {
+    o = null;
+  }
+  say(
+    JSON.stringify(
+      o
+        ? {
+            loggedIn: true,
+            authMethod: "claude.ai",
+            apiProvider: "firstParty",
+            email: o.emailAddress ?? null,
+            subscriptionType: "max",
+          }
+        : { loggedIn: false },
+    ),
+  );
+  exit(0);
+}
+if (is("auth", "login")) {
+  seen("claude login", a);
+  say("Opening browser to sign in…");
+  let state;
+  if (env.FIXTURE_LINK === "opaque") {
+    state = env.FIXTURE_STATE || randomBytes(32).toString("base64url");
+    say(`If the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?z-${state}`);
+  } else {
+    state = env.FIXTURE_STATE || randomBytes(16).toString("base64url");
+    say(
+      "If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=invented&response_type=code" +
+        "&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference" +
+        `&code_challenge=invented&code_challenge_method=S256&state=${state}`,
+    );
+  }
+  fs.writeSync(1, "Paste code here if prompted > ");
+  const line = readLine();
+  append("claude-stdin.log", `${line.length}\n`);
+  if (line !== `${env.FIXTURE_AUTH_CODE || "AUTHCODE"}#${state}`) {
+    say("OAuth error: Invalid code");
+    exit(1);
+  }
+  const [u, e] = who();
+  fs.mkdirSync(cfgdir, { recursive: true });
+  let conf = {};
+  try {
+    conf = JSON.parse(fs.readFileSync(cfg, "utf8"));
+  } catch {
+    conf = {};
+  }
+  conf.oauthAccount = { accountUuid: u, organizationUuid: "org-invented", emailAddress: e };
+  fs.writeFileSync(cfg, JSON.stringify(conf));
+  fs.writeFileSync(
+    creds,
+    JSON.stringify({
+      claudeAiOauth: {
+        accessToken: "invented-" + randomBytes(4).toString("hex"),
+        refreshToken: "invented-rt-" + u + "-" + randomBytes(3).toString("hex"),
+        expiresAt: 4102444800000,
+        scopes: ["user:inference"],
+      },
+    }),
+  );
+  fs.chmodSync(creds, 0o600);
+  say("Login successful.");
+  exit(0);
+}
+function rtOf() {
+  try {
+    return JSON.parse(fs.readFileSync(creds, "utf8")).claudeAiOauth?.refreshToken ?? null;
+  } catch {
+    return null;
+  }
+}
+const revoked = () =>
+  new Set(
+    has("claude-revoked.txt")
+      ? fs.readFileSync(path.join(home, "claude-revoked.txt"), "utf8").split(/\s+/)
+      : [],
+  );
+if (is("auth", "logout")) {
+  // The fixture models logout: the session is revoked at Anthropic and the local sign-in removed. FIXTURE_LOGOUT=noop:
+  // the revoke silently fails (it still says it logged out).
+  seen("claude logout");
+  const rt = rtOf();
+  if (rt && env.FIXTURE_LOGOUT !== "noop") append("claude-revoked.txt", rt + "\n");
+  fs.rmSync(creds, { force: true });
+  say("Successfully logged out from your Anthropic account.");
+  exit(0);
+}
+if (is("-p")) {
+  // A one-shot prompt, as the real CLI: its own words for an ended login, or the answer. FIXTURE_CLAUDE_PROBE=unknown: an API error.
+  seen("claude -p", a);
+  const rt = rtOf();
+  append("claude-probes.log", JSON.stringify({ argv: a.slice(2), cwd: process.cwd() }) + "\n");
+  if (!rt) {
+    say("Not logged in · Please run /login");
+    exit(1);
+  }
+  if (env.FIXTURE_CLAUDE_PROBE === "unknown") {
+    say("API Error: 529 Overloaded");
+    exit(1);
+  }
+  if (revoked().has(rt)) {
+    say("Failed to authenticate: OAuth session expired and could not be refreshed");
+    exit(1);
+  }
+  say(a[1].includes("the word ") ? a[1].split("the word ")[1].split(/\s+/)[0] : "ok");
+  exit(0);
+}
+say("usage: claude auth login|status|logout|-p", 2);
+exit(2);
