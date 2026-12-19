@@ -5,14 +5,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { devStatus, devStart, devSignout, setup } from "../devlogin.mjs";
 import { createSigninServer } from "../signin-server.mjs";
+import { fixtureBin } from "./fixture-bin.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url)),
-  BIN = path.join(HERE, "..", "fixtures", "bin");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signin-dev-"));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+// The fixture CLIs, each started by this Node (the provider's PATH is fixed, so `env node` may find none).
+const BIN = path.join(tmp, "bin");
+fixtureBin("gh", BIN);
+fixtureBin("vercel", BIN);
 let n = 0;
 function world(extra = {}) {
   const dir = path.join(tmp, String(++n));

@@ -22,7 +22,8 @@
 // Admission uses the public provider Host check and requires STUDIO_LOCAL_OWNER=1.
 // A POST must come from an allowed Origin. Bodies are JSON, capped at 4 KiB, exact keys; the code travels only in the POST body,
 // is handed to the controller on stdin, and is never logged, echoed or cached (Cache-Control: no-store on every answer).
-// The work is signin_controller.py (the controller, with the code-return module vendor/auth_code.py), run per request; this server holds no state.
+// The work is signin-controller.mjs (the controller, with the code-return module vendor/auth-code.mjs), run per request with this
+// server's own Node; this server holds no state.
 // The controller gets only the variables below. The CLIs' programs and homes (SIGNIN_CLAUDE, SIGNIN_CODEX, SIGNIN_AGENT_HOME,
 // SIGNIN_CODEX_HOME, SIGNIN_CLAUDE_CONFIG_DIR) must be the ones the box's agents use; without all five every route answers
 // 503 "isn't set up", and nothing is looked up on PATH or guessed.
@@ -36,9 +37,11 @@ import { tailscaleStatus, tailscaleJoin, tailscaleLeave, runFacts } from "./tail
 import { devStatus, devStart, devSignout } from "./devlogin.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// Sign-ins runs its controller with Python 3; without it, every sign-in says so rather than a bare failure.
-export const NO_PYTHON =
-  "Sign-ins needs Python 3 on this machine, and python3 wasn't found. Install it, then start the Studio again.";
+// The controller, run by the same Node that runs this server: nothing else needs to be installed for Sign-ins.
+export const CONTROLLER = Object.freeze({
+  exec: process.execPath,
+  script: path.join(HERE, "signin-controller.mjs"),
+});
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > -1 ? process.argv[i + 1] : dflt;
@@ -51,7 +54,8 @@ const send = (res, code, body) => {
   res.end(JSON.stringify(body));
 };
 
-// One controller call. The code (if any) goes on stdin; argv carries only the verb and the attempt id.
+// One controller call. The code (if any) goes on stdin; argv carries only the verb and the attempt id. `program` is the
+// controller to run (a test passes a stand-in); its environment is only the variables below, so nothing else reaches it.
 export function controller(
   verb,
   args = [],
@@ -59,11 +63,12 @@ export function controller(
   env = process.env,
   by = null,
   owner = null,
+  program = CONTROLLER,
 ) {
   return new Promise((resolve) => {
     const child = execFile(
-      process.env.SIGNIN_PYTHON || "python3",
-      ["-I", "-B", path.join(HERE, "signin_controller.py"), verb, ...args], // -B: using Sign in must not write bytecode into the installed release, which reads as drift and stops the next upgrade
+      program.exec,
+      [program.script, verb, ...args],
       {
         env: {
           PATH: env.PATH,
@@ -78,7 +83,7 @@ export function controller(
           SIGNIN_CLAUDE_CONFIG_DIR: env.SIGNIN_CLAUDE_CONFIG_DIR,
           FIXTURE_HOME: env.FIXTURE_HOME,
           TMUX_TMPDIR: env.TMUX_TMPDIR,
-          SIGNIN_CLAUDE_AGENTS_ENV: env.SIGNIN_CLAUDE_AGENTS_ENV, // how the agents run Claude: config-dir (unset) or default (signin_controller.py bindings)
+          SIGNIN_CLAUDE_AGENTS_ENV: env.SIGNIN_CLAUDE_AGENTS_ENV, // how the agents run Claude: config-dir (unset) or default (signin-controller.mjs bindings)
           SIGNIN_AGENT_ENV_TOKENS: env.SIGNIN_AGENT_ENV_TOKENS, // names only (Core's word on which token env vars reach the seats)
           ...(by ? { SIGNIN_BY: by } : {}),
           // The controller records who is acting; unset means the local owner.
@@ -99,9 +104,7 @@ export function controller(
           return resolve({
             unavailable: err?.killed
               ? "the sign-in took too long to answer"
-              : err?.code === "ENOENT"
-                ? NO_PYTHON
-                : "the sign-in couldn't run",
+              : "the sign-in couldn't run",
           });
         }
       },
@@ -159,7 +162,10 @@ export function createSigninServer({
   owner = ownerGate(env),
   tailscale = { status: tailscaleStatus, join: tailscaleJoin, leave: tailscaleLeave },
   dev = { status: devStatus, start: devStart, signout: devSignout },
+  program = CONTROLLER,
 }) {
+  const call = (verb, args, stdin, env, by, owner) =>
+    controller(verb, args, stdin, env, by, owner, program);
   // The configured loopback origins and the local owner's Serve origins.
   const ORIGINS = writeOrigins(env.SIGNIN_ORIGINS, env);
   const OWNER = owner;
@@ -177,7 +183,7 @@ export function createSigninServer({
     const who = await OWNER(req);
     // An optional actor label is recorded by the controller; admission is the local owner check.
     const actor = typeof who.email === "string" ? who.email : null;
-    const by = actor && /^[^@\s]{1,64}@[^@\s]{1,190}$/.test(actor) ? actor.toLowerCase() : null; // signin_controller.py EMAIL
+    const by = actor && /^[^@\s]{1,64}@[^@\s]{1,190}$/.test(actor) ? actor.toLowerCase() : null; // signin-controller.mjs EMAIL
     const admitted = who.owner === true;
     if (!admitted)
       return send(res, 403, { error: who.why || "Sign in to this machine to sign its agents in." });
@@ -187,7 +193,7 @@ export function createSigninServer({
         res.setHeader("allow", "GET, HEAD");
         return send(res, 405, { error: "GET only" });
       }
-      const out = await controller("list", [], "", process.env, by, who.owner === true);
+      const out = await call("list", [], "", process.env, by, who.owner === true);
       // `current` is what the box is signed in as now (the page's headline); attempts are the history under it.
       // accounts.codex/claude: the pools; `active` is the account set for the seats; agents that start afterwards use it, a running one may sooner:
       // configuration, not proof of what a running agent uses. accounts.codexOther: that sign-in is there but isn't a pool account
@@ -324,7 +330,7 @@ export function createSigninServer({
       if (verb === "signout" && ["claude", "codex"].includes(j.provider) && j.accountId === "other")
         return answer(
           res,
-          await controller("signout-other", [j.provider, ...anyway], "", process.env, by, owner),
+          await call("signout-other", [j.provider, ...anyway], "", process.env, by, owner),
         );
       if (
         !["claude", "codex"].includes(j.provider) ||
@@ -332,10 +338,7 @@ export function createSigninServer({
         !ACCT[j.provider].test(j.accountId)
       )
         return send(res, 400, { error: "Expected {provider, accountId} for that provider." });
-      return answer(
-        res,
-        await controller(verb, [j.accountId, ...anyway], "", process.env, by, owner),
-      );
+      return answer(res, await call(verb, [j.accountId, ...anyway], "", process.env, by, owner));
     }
     if (verb === "start") {
       if (
@@ -352,7 +355,7 @@ export function createSigninServer({
         });
       return answer(
         res,
-        await controller(
+        await call(
           "start",
           [
             j.provider,
@@ -379,13 +382,13 @@ export function createSigninServer({
     if (verb === "code") {
       if (typeof j.code !== "string" || j.code.length > 1024 || /[\r\n]/.test(j.code))
         return send(res, 400, { error: "That doesn't look like the full code." });
-      const out = await controller("submit", [j.attemptId], j.code, process.env, by, owner);
+      const out = await call("submit", [j.attemptId], j.code, process.env, by, owner);
       j.code = null;
       return answer(res, out);
     }
     return answer(
       res,
-      await controller(
+      await call(
         verb === "cancel" ? "cancel" : "advance",
         [j.attemptId],
         "",

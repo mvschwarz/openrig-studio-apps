@@ -24,7 +24,7 @@ runs its built-in parts with: `studio-host` (files, versions and who saved), `st
 tools in), `studio-secrets` (project credentials from your own 1Password) and `studio-collab/lib/box-chat.mjs` (agent conversations,
 loaded by the Studio itself). Listing `accounts` in a Studio's apps starts `studio-signin` and `studio-secrets` for the
 Studio's Sign-ins place; its own page only points there. Hello stays in this repository as the example to copy; it isn't in the package.
-Sign-ins runs a small Python helper, so it needs `python3`; Terminal needs `ttyd`.
+Sign-ins needs nothing beyond the Node that runs the Studio; Terminal needs `ttyd`.
 
 `studio-host` also writes the live state of your OpenRig rig (its seats and open work) for the Studio's own pages. With
 no rig running, or no `rig` command installed, they say so instead of showing an empty team.

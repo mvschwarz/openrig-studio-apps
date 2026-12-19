@@ -54,7 +54,6 @@
     "!**/test/",
     "!**/*.test.mjs",
     "!**/fixtures/",
-    "!**/__pycache__/",
     "vendor/",
     "NOTICE"
   ]

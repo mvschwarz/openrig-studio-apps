@@ -1,28 +1,67 @@
-#!/usr/bin/env python3
-# INVENTED stand-in for `vercel login | whoami | logout --global-config <dir>` (a test fixture; not Vercel's wording). The login lives in
-# <dir>/auth.json. Files a test can write in $FIXTURE_HOME: dev-approved, dev-declined, dev-no-link (as the gh fixture), vercel-broken
-# (whoami fails), vercel-offline (logout can't reach Vercel and exits 1, leaving the file). A whoami with no login records vercel-whoami-unauthed (the real CLI would START a login there).
-import json, os, sys, time
-from pathlib import Path
-home = Path(os.environ["FIXTURE_HOME"]); home.mkdir(parents=True, exist_ok=True)
-a = sys.argv[1:]
-d = Path(a[a.index("--global-config") + 1]) if "--global-config" in a else Path("/nonexistent"); auth = d / "auth.json"
-with open(home / "vercel-env", "a") as f: f.write(f"{(a or [''])[0]} update-check-off={os.environ.get('NO_UPDATE_NOTIFIER', '')}\n")   # every run records it
-if a[:1] in (["whoami"], ["logout"]) and (home / "vercel-hang").exists(): time.sleep(60)
-if a[:1] == ["login"]:
-    for n in ("dev-approved", "dev-declined"): (home / n).unlink(missing_ok=True)
-    if not (home / "dev-no-link").exists(): print("  Visit https://vercel.com/oauth/device?user_code=FIXT-CODE\n\nWaiting for authentication...", file=sys.stderr, flush=True)
-    end = time.time() + float(os.environ.get("FIXTURE_DEV_WAIT") or "20")
-    while time.time() < end:
-        if (home / "dev-approved").exists(): d.mkdir(parents=True, exist_ok=True); auth.write_text(json.dumps({"token": "vfixture"})); sys.exit(0)
-        if (home / "dev-declined").exists(): print("Error: The device authorization request was denied.", file=sys.stderr); sys.exit(1)
-        time.sleep(0.05)
-    sys.exit(1)
-if a[:1] == ["whoami"]:
-    if not auth.exists(): (home / "vercel-whoami-unauthed").write_text("1"); sys.exit(1)
-    if (home / "vercel-broken").exists(): print("Error: token is not valid", file=sys.stderr); sys.exit(1)
-    print("fixture-vercel"); sys.exit(0)
-if a[:1] == ["logout"]:
-    if (home / "vercel-offline").exists(): print("Error: request failed (offline)", file=sys.stderr); sys.exit(1)   # revoking online fails; the file stays
-    auth.unlink(missing_ok=True); sys.exit(0)
-print(f"fixture vercel: unknown {a}", file=sys.stderr); sys.exit(2)
+#!/usr/bin/env node
+// INVENTED stand-in for `vercel login | whoami | logout --global-config <dir>` (a test fixture; not Vercel's wording). The login lives in
+// <dir>/auth.json. Files a test can write in $FIXTURE_HOME: dev-approved, dev-declined, dev-no-link (as the gh fixture), vercel-broken
+// (whoami fails), vercel-offline (logout can't reach Vercel and exits 1, leaving the file). A whoami with no login records
+// vercel-whoami-unauthed (the real CLI would START a login there).
+import fs from "node:fs";
+import path from "node:path";
+
+const env = process.env;
+const home = env.FIXTURE_HOME;
+fs.mkdirSync(home, { recursive: true });
+const at = (n) => path.join(home, n);
+const say = (s, fd = 1) => fs.writeSync(fd, `${s}\n`);
+const exit = (code) => process.exit(code);
+const pause = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
+const a = process.argv.slice(2);
+const d = a.includes("--global-config") ? a[a.indexOf("--global-config") + 1] : "/nonexistent",
+  auth = path.join(d, "auth.json");
+fs.appendFileSync(
+  at("vercel-env"),
+  `${a[0] ?? ""} update-check-off=${env.NO_UPDATE_NOTIFIER ?? ""}\n`,
+); // every run records it
+if ((a[0] === "whoami" || a[0] === "logout") && fs.existsSync(at("vercel-hang"))) pause(60);
+if (a[0] === "login") {
+  for (const n of ["dev-approved", "dev-declined"]) fs.rmSync(at(n), { force: true });
+  if (!fs.existsSync(at("dev-no-link")))
+    say(
+      "  Visit https://vercel.com/oauth/device?user_code=FIXT-CODE\n\nWaiting for authentication...",
+      2,
+    );
+  const end = Date.now() + Number(env.FIXTURE_DEV_WAIT || "20") * 1000;
+  while (Date.now() < end) {
+    if (fs.existsSync(at("dev-approved"))) {
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(auth, JSON.stringify({ token: "vfixture" }));
+      exit(0);
+    }
+    if (fs.existsSync(at("dev-declined"))) {
+      say("Error: The device authorization request was denied.", 2);
+      exit(1);
+    }
+    pause(0.05);
+  }
+  exit(1);
+}
+if (a[0] === "whoami") {
+  if (!fs.existsSync(auth)) {
+    fs.writeFileSync(at("vercel-whoami-unauthed"), "1");
+    exit(1);
+  }
+  if (fs.existsSync(at("vercel-broken"))) {
+    say("Error: token is not valid", 2);
+    exit(1);
+  }
+  say("fixture-vercel");
+  exit(0);
+}
+if (a[0] === "logout") {
+  if (fs.existsSync(at("vercel-offline"))) {
+    say("Error: request failed (offline)", 2); // revoking online fails; the file stays
+    exit(1);
+  }
+  fs.rmSync(auth, { force: true });
+  exit(0);
+}
+say(`fixture vercel: unknown ${JSON.stringify(a)}`, 2);
+exit(2);

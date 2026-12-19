@@ -1,52 +1,107 @@
-#!/usr/bin/env python3
-import base64, json, os, sys, time
-from pathlib import Path
-home = Path(os.environ["FIXTURE_HOME"]); home.mkdir(parents=True, exist_ok=True)
-status = home / "codex-status.txt"
-a = sys.argv[1:]
-def seen(what):   # which homes this run saw, so a test can check the controller bound them (no credential is involved)
-    with open(home / "seen.jsonl", "a") as f: f.write(json.dumps({"what": what, **{k: os.environ.get(k) for k in ("HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")}}) + "\n")
-if a[:2] == ["login", "status"]:
-    # FIXTURE_STATUS_STREAM / FIXTURE_STATUS_EXIT vary where the words go and the exit code, so tests can pin each reading.
-    seen("codex status")
-    out = sys.stderr if os.environ.get("FIXTURE_STATUS_STREAM") == "stderr" else sys.stdout
-    auth = Path(os.environ.get("CODEX_HOME", "")) / "auth.json"
-    words, rc = (status.read_text().strip(), 0) if status.exists() else ("Logged in using ChatGPT", 0) if auth.is_file() else ("Not logged in", 1)
-    print(words, file=out); sys.exit(int(os.environ.get("FIXTURE_STATUS_EXIT", rc)))
-if a == ["login", "--device-auth"]:
-    seen("codex login")
-    (home / "codex-approved").unlink(missing_ok=True)   # a new device flow waits for a NEW approval
-    auth = Path(os.environ["CODEX_HOME"]) / "auth.json"; auth.unlink(missing_ok=True)   # what the real CLI does at the start
-    print("Follow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n"
-          "   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   " + os.environ.get("FIXTURE_USER_CODE", "WXYZ-12345"), flush=True)
-    end = time.time() + float(os.environ.get("FIXTURE_DEVICE_TIMEOUT", "30"))
-    while time.time() < end:
-        if (home / "codex-approved").exists():
-            # The account the person approved as: codex-account.txt holds "<account id> <e-mail> [<person id>]" (a test sets it per
-            # approval). The account id is the WORKSPACE (two people in a Team workspace share it); the person is the id_token's
-            # "https://api.openai.com/auth" chatgpt_user_id, as Codex writes it. No third field: a person id derived from the e-mail;
-            # "-": an id_token that names no person (an older login).
-            acc = (home / "codex-account.txt").read_text().split() if (home / "codex-account.txt").exists() else ["acct-fixture-1", "one@example.invalid"]
-            person = acc[2] if len(acc) > 2 else "user-" + acc[1].split("@")[0]
-            b64 = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
-            claims = {"email": acc[1], **({} if person == "-" else {"https://api.openai.com/auth": {"chatgpt_user_id": person, "chatgpt_account_id": acc[0]}})}
-            idt = b64({"alg": "none"}) + "." + b64(claims) + ".sig"
-            auth.parent.mkdir(parents=True, exist_ok=True)
-            tok = {"account_id": acc[0], "id_token": idt, "invented": os.environ.get("FIXTURE_TOKEN", "new-login")}
-            if os.environ.get("FIXTURE_CODEX_REFRESH") == "1":   # a refresh token, as every real ChatGPT login has (invented, per login)
-                tok["refresh_token"] = f"rt-{acc[0]}-{person}-{os.environ.get('FIXTURE_TOKEN', 'new-login')}"
-            auth.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": tok}))
-            print("Successfully logged in"); sys.exit(0)
-        time.sleep(0.2)
-    print("Error: device code expired"); sys.exit(1)
-if a == ["logout"]:
-    # Like the real CLI (codex-rs 0.164.0, read from its source): revoke the refresh token best effort, remove the login, say success EITHER WAY.
-    # The revoke is recorded in codex-revoked.txt (the test's token endpoint reads it); FIXTURE_LOGOUT=noop makes the revoke silently fail.
-    seen("codex logout")
-    auth = Path(os.environ["CODEX_HOME"]) / "auth.json"
-    try: rt = (json.loads(auth.read_text()).get("tokens") or {}).get("refresh_token")
-    except (OSError, ValueError): rt = None
-    if rt and os.environ.get("FIXTURE_LOGOUT") != "noop":
-        with open(home / "codex-revoked.txt", "a") as f: f.write(rt + "\n")
-    auth.unlink(missing_ok=True); print("Successfully logged out"); sys.exit(0)
-print("usage: codex login --device-auth|status|logout", file=sys.stderr); sys.exit(2)
+#!/usr/bin/env node
+// INVENTED stand-in for `codex login --device-auth | login status | logout` (a test fixture; not the real CLI's wording).
+// Files a test can write in $FIXTURE_HOME: codex-status.txt (the status words), codex-approved (the person approved the waiting
+// device sign-in), codex-account.txt (who they approved as). Every logout's revoke is recorded in codex-revoked.txt.
+import fs from "node:fs";
+import path from "node:path";
+
+const env = process.env;
+const home = env.FIXTURE_HOME;
+fs.mkdirSync(home, { recursive: true });
+const say = (s, fd = 1) => fs.writeSync(fd, `${s}\n`);
+const exit = (code) => process.exit(code);
+const at = (name) => path.join(home, name);
+const pause = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
+const a = process.argv.slice(2);
+const exactly = (...w) => a.length === w.length && w.every((x, i) => a[i] === x);
+// which homes this run saw, so a test can check the controller bound them (no credential is involved)
+const seen = (what) =>
+  fs.appendFileSync(
+    at("seen.jsonl"),
+    JSON.stringify({
+      what,
+      ...Object.fromEntries(
+        ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"].map((k) => [k, env[k] ?? null]),
+      ),
+    }) + "\n",
+  );
+if (a[0] === "login" && a[1] === "status") {
+  // FIXTURE_STATUS_STREAM / FIXTURE_STATUS_EXIT vary where the words go and the exit code, so tests can pin each reading.
+  seen("codex status");
+  const fd = env.FIXTURE_STATUS_STREAM === "stderr" ? 2 : 1;
+  const auth = path.join(env.CODEX_HOME ?? "", "auth.json");
+  const [words, rc] = fs.existsSync(at("codex-status.txt"))
+    ? [fs.readFileSync(at("codex-status.txt"), "utf8").trim(), 0]
+    : fs.statSync(auth, { throwIfNoEntry: false })?.isFile()
+      ? ["Logged in using ChatGPT", 0]
+      : ["Not logged in", 1];
+  say(words, fd);
+  exit(Number(env.FIXTURE_STATUS_EXIT ?? rc));
+}
+if (exactly("login", "--device-auth")) {
+  seen("codex login");
+  fs.rmSync(at("codex-approved"), { force: true }); // a new device flow waits for a NEW approval
+  const auth = path.join(env.CODEX_HOME, "auth.json");
+  fs.rmSync(auth, { force: true }); // what the real CLI does at the start
+  say(
+    "Follow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n" +
+      "   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   " +
+      (env.FIXTURE_USER_CODE || "WXYZ-12345"),
+  );
+  const end = Date.now() + Number(env.FIXTURE_DEVICE_TIMEOUT || "30") * 1000;
+  while (Date.now() < end) {
+    if (fs.existsSync(at("codex-approved"))) {
+      // The account the person approved as: codex-account.txt holds "<account id> <e-mail> [<person id>]" (a test sets it per
+      // approval). The account id is the WORKSPACE (two people in a Team workspace share it); the person is the id_token's
+      // "https://api.openai.com/auth" chatgpt_user_id, as Codex writes it. No third field: a person id derived from the e-mail;
+      // "-": an id_token that names no person (an older login).
+      const acc = fs.existsSync(at("codex-account.txt"))
+        ? fs.readFileSync(at("codex-account.txt"), "utf8").trim().split(/\s+/)
+        : ["acct-fixture-1", "one@example.invalid"];
+      const person = acc.length > 2 ? acc[2] : "user-" + acc[1].split("@")[0];
+      const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+      const claims = {
+        email: acc[1],
+        ...(person === "-"
+          ? {}
+          : {
+              "https://api.openai.com/auth": {
+                chatgpt_user_id: person,
+                chatgpt_account_id: acc[0],
+              },
+            }),
+      };
+      const idt = b64({ alg: "none" }) + "." + b64(claims) + ".sig";
+      fs.mkdirSync(path.dirname(auth), { recursive: true });
+      const tok = { account_id: acc[0], id_token: idt, invented: env.FIXTURE_TOKEN || "new-login" };
+      // a refresh token, as every real ChatGPT login has (invented, per login)
+      if (env.FIXTURE_CODEX_REFRESH === "1")
+        tok.refresh_token = `rt-${acc[0]}-${person}-${env.FIXTURE_TOKEN || "new-login"}`;
+      fs.writeFileSync(auth, JSON.stringify({ auth_mode: "chatgpt", tokens: tok }));
+      say("Successfully logged in");
+      exit(0);
+    }
+    pause(0.2);
+  }
+  say("Error: device code expired");
+  exit(1);
+}
+if (exactly("logout")) {
+  // Like the real CLI (codex-rs 0.164.0, read from its source): revoke the refresh token best effort, remove the login, say success
+  // EITHER WAY. The revoke is recorded in codex-revoked.txt (the test's token endpoint reads it); FIXTURE_LOGOUT=noop makes the
+  // revoke silently fail.
+  seen("codex logout");
+  const auth = path.join(env.CODEX_HOME, "auth.json");
+  let rt = null;
+  try {
+    rt = JSON.parse(fs.readFileSync(auth, "utf8")).tokens?.refresh_token ?? null;
+  } catch {
+    rt = null;
+  }
+  if (rt && env.FIXTURE_LOGOUT !== "noop") fs.appendFileSync(at("codex-revoked.txt"), rt + "\n");
+  fs.rmSync(auth, { force: true });
+  say("Successfully logged out");
+  exit(0);
+}
+say("usage: codex login --device-auth|status|logout", 2);
+exit(2);

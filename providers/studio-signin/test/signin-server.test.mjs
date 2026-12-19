@@ -8,7 +8,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createSigninServer, controller, NO_PYTHON } from "../signin-server.mjs";
+import { createSigninServer, controller } from "../signin-server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)),
   BIN = path.join(HERE, "..", "fixtures", "bin");
@@ -48,8 +48,8 @@ after(() => {
 });
 const OWNER = async () => ({ owner: true, email: "owner@example.invalid" }),
   NOBODY = async () => ({ owner: false });
-async function serve(owner = OWNER) {
-  const s = createSigninServer({ owner });
+async function serve(owner = OWNER, program = undefined) {
+  const s = createSigninServer({ owner, ...(program ? { program } : {}) });
   await new Promise((r) => s.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${s.address().port}`;
   const call = (
@@ -713,7 +713,7 @@ test("two people each add a Claude account over HTTP: both stay, Use and Remove 
 });
 
 test("CONTROL: the controller passes SIGNIN_CLAUDE_AGENTS_ENV through to the Sign in provider (without it, 'default' would silently be config-dir)", async () => {
-  // An unknown value is refused by signin_controller.py's bindings, which only happens if the value reaches it.
+  // An unknown value is refused by signin-controller.mjs's bindings, which only happens if the value reaches it.
   const unknown = await controller("list", [], "", {
     ...process.env,
     SIGNIN_CLAUDE_AGENTS_ENV: "banana",
@@ -750,11 +750,11 @@ test("CONTROL: every account verb tells Sign in who is acting and whether they'r
     stub = path.join(tmp, "flag-stub.sh");
   fs.writeFileSync(
     stub,
-    `#!/bin/sh\ncat > /dev/null\nprintf '%s|%s|%s\\n' "\${SIGNIN_OWNER-unset}" "\${SIGNIN_BY-unset}" "$4" >> '${log}'\necho '{"attempts":[],"current":{},"accounts":{"codex":[],"claude":[]}}'\n`,
+    `#!/bin/sh\ncat > /dev/null\nprintf '%s|%s|%s\\n' "\${SIGNIN_OWNER-unset}" "\${SIGNIN_BY-unset}" "$2" >> '${log}'\necho '{"attempts":[],"current":{},"accounts":{"codex":[],"claude":[]}}'\n`,
     { mode: 0o700 },
   );
-  const was = process.env.SIGNIN_PYTHON;
-  process.env.SIGNIN_PYTHON = stub;
+  // The stand-in is run as the controller would be: [the controller's script, the verb, ...], so the verb is its $2.
+  const program = { exec: stub, script: "signin-controller.mjs" };
   const verbs = [
     ["/api/signin", undefined],
     ["/api/signin/start", { provider: "claude" }],
@@ -766,48 +766,35 @@ test("CONTROL: every account verb tells Sign in who is acting and whether they'r
     ["/api/signin/signout", { provider: "claude", accountId: "claude-0123456789ab" }],
     ["/api/signin/signout", { provider: "claude", accountId: "other" }],
   ];
-  try {
-    for (const [gate, owner, by] of [[OWNER, "1", "owner@example.invalid"]]) {
-      fs.rmSync(log, { force: true });
-      const { s, call } = await serve(gate);
-      try {
-        for (const [p, body] of verbs)
-          await call(p, body === undefined ? {} : { method: "POST", body });
-      } finally {
-        s.close();
-      }
-      const lines = fs.readFileSync(log, "utf8").trim().split("\n");
-      assert.deepEqual(
-        lines.map((l) => l.split("|")[2]),
-        [
-          "list",
-          "start",
-          "submit",
-          "advance",
-          "cancel",
-          "use",
-          "remove",
-          "signout",
-          "signout-other",
-        ],
-      );
-      for (const l of lines) assert.equal(l.split("|").slice(0, 2).join("|"), `${owner}|${by}`, l);
+  for (const [gate, owner, by] of [[OWNER, "1", "owner@example.invalid"]]) {
+    fs.rmSync(log, { force: true });
+    const { s, call } = await serve(gate, program);
+    try {
+      for (const [p, body] of verbs)
+        await call(p, body === undefined ? {} : { method: "POST", body });
+    } finally {
+      s.close();
     }
-  } finally {
-    if (was === undefined) delete process.env.SIGNIN_PYTHON;
-    else process.env.SIGNIN_PYTHON = was;
+    const lines = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(
+      lines.map((l) => l.split("|")[2]),
+      ["list", "start", "submit", "advance", "cancel", "use", "remove", "signout", "signout-other"],
+    );
+    for (const l of lines) assert.equal(l.split("|").slice(0, 2).join("|"), `${owner}|${by}`, l);
   }
 });
 
-test("no python3: every sign-in says Sign-ins needs Python 3, not a bare failure", async () => {
-  const before = process.env.SIGNIN_PYTHON;
-  process.env.SIGNIN_PYTHON = path.join(tmp, "no-such-python3");
-  try {
-    const out = await controller("list");
-    assert.equal(out.unavailable, NO_PYTHON);
-    assert.match(NO_PYTHON, /Python 3/);
-  } finally {
-    if (before === undefined) delete process.env.SIGNIN_PYTHON;
-    else process.env.SIGNIN_PYTHON = before;
-  }
+test("Sign-ins needs nothing but this Node: a python3 on PATH is never run, and the controller still answers", async () => {
+  const decoy = path.join(tmp, "python-decoy"),
+    mark = path.join(tmp, "python-ran");
+  fs.mkdirSync(decoy, { recursive: true });
+  for (const n of ["python3", "python"])
+    fs.writeFileSync(path.join(decoy, n), `#!/bin/sh\ntouch '${mark}'\nexit 1\n`, { mode: 0o755 });
+  const out = await controller("list", [], "", {
+    ...process.env,
+    PATH: `${decoy}:${process.env.PATH}`,
+  });
+  assert.ok(Array.isArray(out.attempts), JSON.stringify(out).slice(0, 300));
+  assert.ok(out.current && out.accounts, "the whole answer");
+  assert.ok(!fs.existsSync(mark), "no Python was run");
 });

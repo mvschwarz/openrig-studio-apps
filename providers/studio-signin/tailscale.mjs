@@ -1,7 +1,7 @@
 // This machine on the owner's own Tailscale network: read the state, join with their own login (or a one-time auth key), leave.
 // Copyright 2026 OpenRig contributors. Licensed under the Apache License, Version 2.0.
 //
-// Tailscale is a whole-machine login, not an agent's: there's no agent home and no account pool, so it doesn't go through signin_controller.py's
+// Tailscale is a whole-machine login, not an agent's: there's no agent home and no account pool, so it doesn't go through signin-controller.mjs's
 // attempts. Every call runs the CLI named by SIGNIN_TAILSCALE (an absolute path, like SIGNIN_CLAUDE and SIGNIN_CODEX; nothing is looked up
 // on PATH). Unset or relative: "not set up". Set but missing: "not installed".
 //
@@ -111,7 +111,7 @@ function managedHereFor(env, s) {
 }
 const URL_WAIT_MS = 15_000;
 
-// The CLI's environment: a fixed PATH and HOME, plus the test fixture's home when one is set (as signin_controller.py's CLIs get it).
+// The CLI's environment: a fixed PATH and HOME, plus the test fixture's home when one is set (as signin-controller.mjs's CLIs get it).
 const cliEnv = (env) => ({
   PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
   HOME: os.homedir(),
