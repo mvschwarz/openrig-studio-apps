@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "terminal",
   "name": "Terminal",
-  "summary": "A terminal on your machine, inside Studio, plus your team's agents side by side, live, where Studio has them. Everyone signed in sees the same view, each through their own sign-in.",
+  "summary": "A terminal on your machine, inside Studio, plus your team's agents side by side, live, where Studio has them. Everyone who can open this Studio sees the same view.",
   "category": "studio",
   "maker": {
     "name": "OpenRig",
