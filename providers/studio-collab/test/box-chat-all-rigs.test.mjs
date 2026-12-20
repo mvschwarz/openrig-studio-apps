@@ -235,6 +235,47 @@ test("each agent carries its pod as Core records it: a pod, null for a seat in n
   );
 });
 
+test("every node Core calls an agent is listed, whatever harness it runs on; infrastructure isn't, nor an unknown runtime Core doesn't classify", async () => {
+  const f = fixture({ agentRigs: "all" });
+  const seat = (name, runtime, nodeKind) => {
+    const { resumeToken: _, ...n } = f.nodes["rig-lab"][0];
+    return {
+      ...n,
+      nodeId: "lab-" + name,
+      logicalId: "team." + name,
+      canonicalSessionName: name + "@lab",
+      runtime,
+      ...(nodeKind ? { nodeKind } : {}),
+    };
+  };
+  f.nodes["rig-lab"].push(
+    seat("community", "my-harness", "agent"),
+    seat("shell", "terminal", "infrastructure"),
+    seat("unclassified", "my-harness"),
+    seat("pi", "pi"),
+  );
+  const r = await f.roster(),
+    lab = r.groups.find((g) => g.rig === "lab").agents;
+  assert.deepEqual(
+    lab.map((a) => a.seat),
+    ["lead@lab", "stopped@lab", "community@lab", "pi@lab"],
+  );
+  const community = lab.find((a) => a.seat === "community@lab");
+  assert.equal(community.available, true);
+  assert.equal(community.conversation, null, "no native conversation is claimed for it");
+  assert.equal((await f.read(community))[0], 409, "its conversation is refused, not guessed");
+  const [code] = await f.api.handle({ method: "POST", headers: {} }, community.key, {
+    text: "hi",
+    request_id: "request-0001",
+    conversation: null,
+  });
+  assert.equal(code, 200, "a first message still goes through Core's own send");
+  assert.deepEqual(
+    f.sent.map((x) => x.session),
+    ["community@lab"],
+  );
+});
+
 test("all-rigs on: a seat in another rig is read and sent to by its exact key, never the same short name in the lead rig", async () => {
   const f = fixture({ agentRigs: "all" }),
     r = await f.roster(),
