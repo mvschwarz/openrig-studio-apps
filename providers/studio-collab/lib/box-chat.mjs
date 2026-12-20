@@ -9,6 +9,9 @@ import { linkRequestMessages, requestMarker, REQUEST_ID } from "./request-links.
 const hash = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const SEAT = /^[a-z0-9][a-z0-9._-]{0,79}@[a-z0-9][a-z0-9-]{0,79}$/;
 const runtimes = new Set(["codex", "claude-code", "pi"]);
+// Core says which nodes are agents (nodeKind), whatever harness they run on, a community preset included. A Core that doesn't say is
+// read by the runtimes named here.
+const isAgent = (n) => n.nodeKind === "agent" || (n.nodeKind == null && runtimes.has(n.runtime));
 const boundRuntimes = new Set(["codex", "claude-code"]);
 const sameIdentity = (got, wanted) =>
   got && Object.keys(got).length === 4 && Object.keys(wanted).every((k) => got[k] === wanted[k]);
@@ -517,7 +520,7 @@ export function createBoxChat({
     return got.body.filter(
       (n) =>
         n.rigId === rigId &&
-        runtimes.has(n.runtime) &&
+        isAgent(n) &&
         SEAT.test(n.canonicalSessionName || "") &&
         typeof n.nodeId === "string",
     );
