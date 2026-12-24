@@ -7,7 +7,8 @@ you never run git here.
 ## Where a piece goes
 `x/` X posts · `blog/` blog posts · `video/` video scripts · `website/` site pages · `messages/` emails, PR comments and other one-to-one
 messages · `replies/` replies to comments · `other/` everything else. Name the file by the piece's stable id: `x/launch-note.md`.
-Writing lists only the files in these folders, so a piece saved anywhere else doesn't show.
+Writing files a piece only in these folders. A Markdown file saved at the top of this folder is listed apart, as "Not in a kind folder",
+until it has its header and is moved into one; one saved anywhere deeper or elsewhere doesn't show.
 Media goes in `assets/<id>/` at the top of this folder (not beside the piece) and is listed in the header by that folder-relative path.
 
 ## The header
@@ -72,7 +73,8 @@ One line per part, joined with a line break (`\n`); the revision is the SHA-256 
 2. for each of `platform`, `account`, `target-url`, `target-id`, `parent-id`, `container-url` the header sets, in that order:
    `target` NUL `<key>` NUL `<value>` (the value as text, without the quotes around it in the header)
 3. for each publishable section, in the file's order: `section` NUL `<slug>` NUL `<SHA-256 hex of its text>`, where its text is everything
-   between its heading line and the next `##` heading, with `\n` line breaks (a `\r` before each removed) and empty lines at either end removed.
+   between its heading line and the next `#` or `##` heading (a heading inside a fenced code block or an HTML comment doesn't count; `###`
+   and deeper headings stay inside the section), with `\n` line breaks (a `\r` before each removed) and empty lines at either end removed.
 4. for each media file, in the header's order: `media` NUL `<path as listed in the header>` NUL `<SHA-256 hex of its bytes>`
 
 (NUL is the character U+0000. The lines are joined with `\n` between them; there is no line break after the last one.)

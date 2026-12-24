@@ -27,6 +27,7 @@ test("unsaved words are kept with the version they were typed against when Calen
   const c = vm.createContext({
     P,
     current: "piece:blog/garden.md",
+    editorsKey: "piece:blog/garden.md",
     editors: new Map([
       ["title", { value: "Garden" }],
       ["body", { value: "My unsaved words." }],

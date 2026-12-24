@@ -299,7 +299,8 @@ const KIND_DIRS = ["x", "blog", "video", "website", "messages", "replies", "othe
 async function readPieces(ps) {
   const [lists, top] = await Promise.all([Promise.all(KIND_DIRS.map((d) => ps.list(d))), ps.list("").catch(() => null)]);
   const files = lists.flatMap((entries, n) => (entries || []).filter((e) => !e.dir && !e.name.startsWith(".") && /\.(md|markdown)$/i.test(e.name)).map((e) => join(KIND_DIRS[n], e.name)));
-  const loose = C.looseNames(top).slice(0, 50);
+  // More than 50 loose files: the read is partial (and below, a top that couldn't be read).
+  const looseAll = C.looseNames(top), loose = looseAll.slice(0, 50);
   const [filed, unfiled] = await Promise.all([Promise.all(files.slice(0, 500).map((p) => readPiece(ps, p))), Promise.all(loose.map((p) => readPiece(ps, p)))]);
   for (const e of unfiled) {
     e.loose = true;
@@ -309,7 +310,8 @@ async function readPieces(ps) {
     if (!e.piece?.header?.title) e.title = /^#\s+(.+)$/m.exec(e.text)?.[1]?.trim().slice(0, 120) || e.title;
     e.standing = { label: C.LOOSE.label, why: C.LOOSE.why, tone: "warn" };
   }
-  return { entries: [...filed, ...unfiled], more: files.length > 500 };
+  // The folder's own top answering nothing (null: its read failed; a source's list answers null rather than throwing) is a partial read.
+  return { entries: [...filed, ...unfiled], more: files.length > 500 || looseAll.length > 50 || top == null };
 }
 // One piece: its entry (P.pieceEntry), its approval identity (P.approvalInput over the publishable writing, where it goes and its
 // media's bytes) and where it stands against its recorded approval.
@@ -321,6 +323,7 @@ async function readPiece(ps, path) {
   if (!e.bad) {
     const media = [];
     for (const m of e.media) { let h = null; try { const r = await fetch(ps.raw(m)); if (r.ok) h = await sha(await r.arrayBuffer()); } catch {} media.push({ path: m, sha256: h }); }
+    e.mediaHashes = media;   // its media's hashes, which an edited approval in Replies covers too
     const input = media.every((m) => m.sha256) ? await P.approvalInput(e.piece, media, async (t) => sha(enc.encode(t))) : null;
     e.revision = input == null ? null : await sha(enc.encode(input));
   }
@@ -440,12 +443,18 @@ const whenWords = (i) => i.posted_at ? `posted ${fmt(i.posted_at)}` : i.schedule
 // version they were typed against. They go back into the editors only when the piece is still at that version; if it was saved since
 // (by its writer, say), they're shown beside the new words, read-only, so nothing typed is lost and nothing newer is overwritten.
 const keptDrafts = new Map();
+/** The open piece's editor words that differ from its saved sections, by section: what would be lost if the piece were drawn again. */
+function unsavedOf(i) {
+  const d = {};
+  if (!i?.piece || keyOf(i) !== current || keyOf(i) !== editorsKey) return d;   // the editors may still be another piece's, mid-open
+  for (const [slug, ed] of editors) if (ed.value !== (P.section(i.piece, slug)?.text ?? "")) d[slug] = ed.value;
+  return d;
+}
 function keepDraft() {
   const i = current && editors.size ? allItems().find((x) => keyOf(x) === current) : null;
-  if (!i?.piece) return;
-  const d = {};
-  for (const [slug, ed] of editors) if (ed.value !== (P.section(i.piece, slug)?.text ?? "")) d[slug] = ed.value;
+  const d = unsavedOf(i);
   if (Object.keys(d).length) keptDrafts.set(current, { mtime: i.mtime ?? null, d });
+  else if (current === editorsKey) keptDrafts.delete(current);   // nothing unsaved now, so nothing from before to show either
 }
 function calHtml(items) {
   keepDraft();
@@ -574,7 +583,7 @@ async function openPiece(e) {
   for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => actPiece(e, b.dataset.act);
   headerSave(canWrite ? () => actPiece(e, "save") : null);
   // Each writing part in the editor that reads like the page (E.createEditor); read only where this Studio can't save, looking the same.
-  editors.forEach((x) => x.destroy()); editors.clear();
+  editors.forEach((x) => x.destroy()); editors.clear(); editorsKey = null;
   versionsInto(e);
   const mine = ++mounts, E = await editorReady;
   if (mine !== mounts || current !== e.key) return;   // a later draw (another piece, or this one again) mounts its own
@@ -583,6 +592,7 @@ async function openPiece(e) {
     const x = [r.summary, ...r.writing].find((s) => s && s.slug === el.dataset.slug);
     if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, restore?.[x.slug] ?? x.text, { readOnly: !canWrite, label: x.title }));
   }
+  editorsKey = e.key;
 }
 async function actPiece(e, what) {
   if (what === "talk") return talkTo(e.owner);
@@ -628,10 +638,18 @@ async function addNote(e) {
   const me = (await api("/api/studio/info")).person?.name || "Someone";
   const at = `${new Date().toISOString().slice(0, 16)}Z`;   // UTC, as every time in a piece is: the owner reads it wherever it runs
   const text = P.addFeedback(e.text, { at, who: me, on, note });
+  // The note is written onto the saved text, never the editors' words. Adding a note never drops typing: the list is read again, then
+  // the piece is drawn once, and the words typed and not saved by then (typing while the note was written included) are kept at the
+  // version the note's write made. They're put back when the piece is still at it; saved since, or the write didn't say its version,
+  // they're shown beside the new words, read-only.
   const r = await e.src.write(e.path, text, e.mtime);
   if (r.status !== 200) return afterWrite(e, r, text, "");
   const told = e.owner ? await tellOwner(e, `${me} left a note on "${e.title}"${on ? ` (on ${on})` : ""}: ${note}\nIt's in the piece's Feedback section (${e.path}); answer with an indented "- done: ..." under it.`) : "";
-  await reloadKeep(`Note added.${told}`);
+  await load({ listOnly: true });
+  const unsaved = unsavedOf(e);
+  if (Object.keys(unsaved).length) keptDrafts.set(e.key, { mtime: Number.isFinite(r.mtime) ? r.mtime : null, d: unsaved });
+  if (view === "list" && current === e.key) await open(e.key);
+  said(`Note added.${told}`);
 }
 // A roster that lists agents but shows none of their addresses (this viewer isn't the signed-in owner): say that, not "isn't listed".
 const hidden = (roster) => { const all = (roster?.groups || []).flatMap((g) => g.agents || []); return all.length > 0 && all.every((x) => !x.seat && !x.session); };
@@ -689,6 +707,7 @@ async function textAt(e, rev) {   // a version's text never changes, so a read o
 }
 let vstate = null;
 const editors = new Map();   // the open piece's writing parts: slug -> editor
+let editorsKey = null;   // whose they are: the piece they were mounted for, until the next draw takes them down
 let mounts = 0;   // which draw of the piece mounts its editors (only the latest)
 async function versionsInto(e) {
   const el = $("vers"); if (!el || !e.src.versions || !e.src.readRev) return;
@@ -894,7 +913,10 @@ document.addEventListener("keydown", (ev) => {
   rqKey(ev.key, sitting.card);
 });
 // An edit whose words are the reply's own, unchanged, is approved as written (it counts as such in the approved-as-written figures).
-const approveEdit = (r, words) => (String(words).trim() === String(P.section(r.piece, "reply")?.text ?? "").trim() ? decide(r, "approved") : decide(r, "edited", { reply: words }));
+const approveEdit = (r, words) => {
+  if (!String(words).trim()) { rqSaid("The reply is empty, so it wasn't approved. Write the reply, or Esc to keep the suggestion.", true); return; }
+  return String(words).trim() === String(P.section(r.piece, "reply")?.text ?? "").trim() ? decide(r, "approved") : decide(r, "edited", { reply: words });
+};
 function rqKey(k, r) {
   if (k === "u") return undoLast();
   if (!r) return;
@@ -910,7 +932,10 @@ async function decide(r, decision, extra = {}) {
   const id = newId(), at = nowUtc();
   let revision = null;
   if (decision === "approved") revision = r.revision;
-  if (decision === "edited") revision = await sha(enc.encode(await P.approvalInput(P.parsePiece(P.setSection(r.text, "reply", extra.reply)), [], async (t) => sha(enc.encode(t)))));
+  // An edited approval covers the same parts the reply's own version does, its media included; a media file whose bytes couldn't be read
+  // leaves no exact version, so nothing is approved.
+  const media = Array.isArray(r.mediaHashes) ? r.mediaHashes : [];
+  if (decision === "edited" && media.every((m) => m.sha256)) revision = await sha(enc.encode(await P.approvalInput(P.parsePiece(P.setSection(r.text, "reply", extra.reply)), media, async (t) => sha(enc.encode(t)))));
   if ((decision === "approved" || decision === "edited") && !revision) { rqSaid("Its exact version couldn't be worked out, so it wasn't approved.", true); return; }
   let text;
   try { text = P.decideReply(r.text, { decision, id, at, who: me, revision, reply: extra.reply ?? null, note: extra.note ?? null, batch: sitting.batch || null }); }
