@@ -73,7 +73,7 @@
 <p id="absent" role="status"></p>
 <script src="/vendor/herdr/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"></script>
 <script type="module">
-import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp, paneNext } from "/vendor/herdr/layout.js?v=911197cdd7732a24a02776b9388bfa2f88c7f9bf228b34e706e8aa1058edfad1";
+import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp, paneNext } from "/vendor/herdr/layout.js?v=943a10099344155a03c818f79e91f9ea0374e2fe0e71669a1dfe5bb7fe235578";
 import { termConnection } from "/vendor/herdr/term-socket.js?v=63212a93f6201c2736b9326e9251045e841d1670194aa6bbcabad91f0cb583f3";
 
 const SURFACE = "herdr";
@@ -353,7 +353,7 @@ async function poll() {
   if (r.status === 200 && b.changed !== false && b.op) {
     const gen = Number(b.op.gen) || 0;
     if (!baseline && gen > applied) {
-      const out = applyOp(b.op, { rigs: state.rigs });
+      const out = applyOp(b.op, { rigs: state.rigs, agents: state.agents });
       if (out.rig) await showRig(out.rig, { seat: out.seat ?? "", focus: !!out.focus });
       if (out.seat && !out.focus && state.typing === out.seat) { const p = live.get(out.seat); if (p) { state.typing = ""; connect(p, false); } }
     }

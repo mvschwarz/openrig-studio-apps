@@ -148,9 +148,12 @@ export function changedSeats(before, after) {
  *   { op: "watch", seat }          back to watching it
  * -> { rig?, seat?, focus?, refused? }
  */
-export function applyOp(op, { rigs = [] } = {}) {
+export function applyOp(op, { rigs = [], agents = [] } = {}) {
   if (!op || typeof op !== "object") return { refused: "Not an op." };
   const known = (r) => rigs.some((x) => x.rig === r);
+  // A seat is one of this machine's agents on that rig (the Studio's list), never just a name whose rig exists.
+  const here = (seat, rig) =>
+    (Array.isArray(agents) ? agents : []).some((a) => a?.id === seat && a.rig === rig && a.about?.thisMachine !== false);
   if (op.op === "show-rig")
     return known(op.rig)
       ? { rig: op.rig }
@@ -158,7 +161,7 @@ export function applyOp(op, { rigs = [] } = {}) {
   if (op.op === "focus" || op.op === "watch") {
     const seat = String(op.seat ?? ""),
       rig = seat.split("@")[1] ?? "";
-    if (!seat || !known(rig)) return { refused: `No agent called ${seat} runs on this machine.` };
+    if (!seat || !known(rig) || !here(seat, rig)) return { refused: `No agent called ${seat} runs on this machine.` };
     return { rig, seat, focus: op.op === "focus" };
   }
   if (op.op === "type") return { refused: "Only the person types into an agent's terminal here." };

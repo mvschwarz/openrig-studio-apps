@@ -204,27 +204,38 @@ test("a re-plan rebuilds only the seats that came or went", () => {
 
 test("drive ops show and focus; an unknown rig or agent is refused, and typing is never an op", () => {
   const rigs = rigsOf(AGENTS);
-  assert.deepEqual(applyOp({ op: "show-rig", rig: "team" }, { rigs }), { rig: "team" });
-  assert.deepEqual(applyOp({ op: "focus", seat: "team-lead@team" }, { rigs }), {
+  assert.deepEqual(applyOp({ op: "show-rig", rig: "team" }, { rigs, agents: AGENTS }), { rig: "team" });
+  assert.deepEqual(applyOp({ op: "focus", seat: "team-lead@team" }, { rigs, agents: AGENTS }), {
     rig: "team",
     seat: "team-lead@team",
     focus: true,
   });
-  assert.deepEqual(applyOp({ op: "watch", seat: "team-lead@team" }, { rigs }), {
+  assert.deepEqual(applyOp({ op: "watch", seat: "team-lead@team" }, { rigs, agents: AGENTS }), {
     rig: "team",
     seat: "team-lead@team",
     focus: false,
   });
-  assert.match(applyOp({ op: "show-rig", rig: "nope" }, { rigs }).refused, /No rig called nope/);
+  assert.match(applyOp({ op: "show-rig", rig: "nope" }, { rigs, agents: AGENTS }).refused, /No rig called nope/);
   assert.match(
-    applyOp({ op: "focus", seat: "far@elsewhere" }, { rigs }).refused,
+    applyOp({ op: "focus", seat: "far@elsewhere" }, { rigs, agents: AGENTS }).refused,
     /No agent called/,
   );
   assert.match(
-    applyOp({ op: "type", seat: "team-lead@team", text: "rm -rf /" }, { rigs }).refused,
+    applyOp({ op: "type", seat: "team-lead@team", text: "rm -rf /" }, { rigs, agents: AGENTS }).refused,
     /Only the person types/,
   );
   assert.match(applyOp(null).refused, /Not an op/);
+});
+
+test("focus and watch are accepted only for a seat that exists on that rig, so a wrong name never selects another pane", () => {
+  const rigs = rigsOf(AGENTS);
+  assert.deepEqual(applyOp({ op: "focus", seat: "team-lead@team" }, { rigs, agents: AGENTS }), { rig: "team", seat: "team-lead@team", focus: true });
+  assert.deepEqual(applyOp({ op: "watch", seat: "team-r1@team" }, { rigs, agents: AGENTS }), { rig: "team", seat: "team-r1@team", focus: false });
+  assert.match(applyOp({ op: "focus", seat: "team-ghost@team" }, { rigs, agents: AGENTS }).refused ?? "", /No agent called team-ghost@team/);
+  assert.match(applyOp({ op: "watch", seat: "team-ghost@team" }, { rigs, agents: AGENTS }).refused ?? "", /No agent called team-ghost@team/);
+  // Another machine's agent with the same rig name isn't a seat here.
+  const far = [...AGENTS, { id: "team-far@team", rig: "team", state: "running", about: { thisMachine: false } }];
+  assert.match(applyOp({ op: "focus", seat: "team-far@team" }, { rigs: rigsOf(far), agents: far }).refused ?? "", /No agent called/);
 });
 
 test("paneNext: a typing pane whose agent stopped goes back to Watch; a pane left without a terminal reconnects when its agent runs again", () => {
