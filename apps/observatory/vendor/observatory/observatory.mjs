@@ -17,7 +17,7 @@ import {
   teamHeadline,
   unreadable,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=f54afd753b9561eec7d91da7ef5fb86bf703e4d06c832aca5377bd9e2d384e5f";
+} from "/vendor/observatory/model.mjs?v=323d7931f5cd66bb37e8050cef9857184760e37e461089ff4a0edbf80b3928d9";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -115,7 +115,7 @@ function drawTiles() {
   if (team?.ok) {
     const w = workingLine(team.seats);
     $("working").innerHTML =
-      `<div class="obs-big">${w.working}<small>of ${w.of} working</small></div><p class="obs-note">${esc(w.words)}</p>`;
+      `<div class="obs-big">${w.working}<small>of ${w.of} working</small></div>${w.note ? `<p class="obs-note">${esc(w.note)}</p>` : ""}`;
   } else
     $("working").innerHTML = `<p class="obs-problem">${esc(unreadable(team, "who's working"))}</p>`;
 
@@ -124,7 +124,7 @@ function drawTiles() {
   if (ov?.ok) {
     const h = teamHeadline(ov);
     $("overhead").innerHTML = h.value
-      ? `<div class="obs-big">${esc(h.value)}<small>${esc(h.words)}</small></div>
+      ? `<div class="obs-big stacked">${esc(h.value)}<small>${esc(h.words)}</small></div>
          <div class="obs-split" role="img" aria-label="${esc(h.split.map((c) => `${c.name} ${pct(c.share)}`).join(", "))}">${h.split
            .filter((c) => c.share > 0)
            .map(
@@ -190,11 +190,11 @@ function drawSeats() {
       <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(s.logicalId)}</div>
         <div class="obs-state"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${esc(stateWords(s.state, now))}</div></div>
       <div class="obs-stripcell"><div class="obs-strip">${stripHtml}</div></div>
-      <div class="obs-ov">${o.value ? `<b>${esc(o.value)}</b>` : ""}<small>${esc(o.value ? `coordinating · ${o.note}` : bars ? o.note : "")}</small></div>
+      <div class="obs-ov">${o.value ? `<b>${esc(o.value)}</b>` : ""}<small>${esc(o.value || bars ? o.note : "")}</small></div>
     </div>`;
   });
   const axis = series.length
-    ? `<div class="obs-row" aria-hidden="true" style="padding-top:0"><div></div><div class="obs-axis"><span>${esc(new Date(series[0].from).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span><span>model spend over time, by class</span><span>${esc(new Date(series[series.length - 1].until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span></div><div></div></div>`
+    ? `<div class="obs-row" aria-hidden="true" style="padding-top:0"><div></div><div class="obs-axis"><span>${esc(new Date(series[0].from).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span><span>model spend over time, by class</span><span>${esc(new Date(series[series.length - 1].until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span></div><div class="obs-axis" style="justify-content:flex-end">overhead</div></div>`
     : "";
   $("seats").innerHTML = `<h2>Seats · ${team.seats.length}</h2>${rows.join("")}${axis}`;
 }

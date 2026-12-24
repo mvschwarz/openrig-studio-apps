@@ -92,6 +92,12 @@ main {
   color: var(--or-text-2, #c9c6bd);
   margin-left: 6px;
 }
+/* The overhead sentence is long: it goes under the number instead of wrapping beside it. */
+.obs-big.stacked small {
+  display: block;
+  margin: 6px 0 0;
+  line-height: 1.4;
+}
 .obs-note {
   margin: 8px 0 0;
   color: var(--or-muted, #8d8a82);
@@ -165,7 +171,7 @@ main {
 }
 .obs-row {
   display: grid;
-  grid-template-columns: 220px minmax(160px, 1fr) 110px;
+  grid-template-columns: 220px minmax(160px, 1fr) 130px;
   gap: 16px;
   align-items: center;
   padding: 10px 16px;

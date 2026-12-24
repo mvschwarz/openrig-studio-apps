@@ -84,12 +84,20 @@ export function workingLine(seats) {
     words: agents.length
       ? `${n} of ${agents.length} working${waiting ? `, ${waiting} waiting for you` : ""}`
       : "No agents in this team",
+    // The tile's second line adds what the number doesn't say: who's waiting, or that nobody is working.
+    note: !agents.length
+      ? "No agents in this team"
+      : waiting
+        ? `${waiting} waiting for you`
+        : n
+          ? ""
+          : "Nobody is working right now",
   };
 }
 
 const UNMEASURED = Object.freeze({
   runtime_not_measured: "Not measured: a terminal, not an agent",
-  no_transcript_recorded: "Not measured yet: no model calls recorded",
+  no_transcript_recorded: "Not measured yet: no transcript saved for it",
   transcript_unreadable: "Not measured: its transcript couldn't be read",
 });
 
@@ -124,7 +132,7 @@ export function teamHeadline(reading) {
   const young = calls < YOUNG_CALLS;
   return {
     value: pct(t.shares.overhead),
-    words: "of the team's model spend went on coordinating",
+    words: "of the team's model spend went on coordination and orientation, not the work itself",
     split: CLASSES.map((c) => ({ ...c, share: t.shares[c.key] })),
     note: `${calls} model call${calls === 1 ? "" : "s"} from ${t.seatsMeasured} agent${t.seatsMeasured === 1 ? "" : "s"}${t.seatsRough ? `, ${t.seatsRough} on Codex (rough)` : ""}.${
       young ? " Early reading: with this few calls it can move by ten points or more." : ""

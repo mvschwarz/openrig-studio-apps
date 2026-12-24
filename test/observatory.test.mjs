@@ -398,8 +398,14 @@ test("the working line counts agents, not terminals, and says who's waiting", ()
     of: 2,
     waiting: 1,
     words: "1 of 2 working, 1 waiting for you",
+    note: "1 waiting for you",
   });
   assert.equal(workingLine([]).words, "No agents in this team");
+  assert.equal(
+    workingLine([{ runtime: "claude-code", state: { kind: "idle" } }]).note,
+    "Nobody is working right now",
+  );
+  assert.equal(workingLine([{ runtime: "claude-code", state: { kind: "working" } }]).note, "");
 });
 
 test("a seat without a reading says why, never 0%", () => {
@@ -409,7 +415,7 @@ test("a seat without a reading says why, never 0%", () => {
   });
   assert.equal(
     seatOverheadWords({ status: "unknown", reason: "no_transcript_recorded" }).note,
-    "Not measured yet: no model calls recorded",
+    "Not measured yet: no transcript saved for it",
   );
   assert.equal(seatOverheadWords({ status: "no_calls" }).note, "No model calls in this window");
   assert.deepEqual(seatOverheadWords(OVERHEAD.seats[0]), { value: "60%", note: "10 calls" });
