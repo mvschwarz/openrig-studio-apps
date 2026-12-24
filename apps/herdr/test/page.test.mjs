@@ -92,6 +92,7 @@ test("an agent's Watch stops this page's typing into that seat at once, before a
   });
   const src = [
     html.match(/async function driveTo\([^]*?\n\}/)?.[0] ?? "",
+    html.match(/\nfunction watchStops\([^]*?\n\}/)?.[0] ?? "",
     html.match(/async function poll\(\) \{[^]*?\n\}/)[0],
     "this.poll = poll;",
   ].join("\n");
@@ -111,4 +112,61 @@ test("an agent's Watch stops this page's typing into that seat at once, before a
   await done;
   assert.equal(c.state.typing, seat, "the late read leaves the person's newer Type alone");
   assert.equal(calls.length, 2);
+});
+
+test("a Watch for the seat this page types into ends that typing at once even when the op is refused (an unknown seat, an agent list not read)", async () => {
+  const vm = await import("node:vm");
+  const { applyOp } = await import("../vendor/herdr/layout.js");
+  const seat = "team-lead@team";
+  for (const agents of [
+    [],
+    [{ id: "team-qa@team", rig: "team", state: "running", about: { thisMachine: true } }],
+  ]) {
+    const calls = [],
+      p = { pane: { seat } };
+    let shown = 0;
+    const c = vm.createContext({
+      SURFACE: "herdr",
+      URLSearchParams,
+      Number,
+      Math,
+      marker: null,
+      applied: 0,
+      baseline: false,
+      setTimeout: () => 0,
+      state: {
+        rigs: [{ rig: "team", agents: 1, running: 1 }],
+        agents,
+        rig: "team",
+        seat: "",
+        focus: "",
+        typing: seat,
+      },
+      live: new Map([[seat, p]]),
+      applyOp,
+      connect: (pane, typing) => calls.push({ pane, typing }),
+      api: async () => ({ status: 200, body: { op: { op: "watch", seat, gen: 1 }, marker: "m1" } }),
+      showRig: async () => {
+        shown++;
+      },
+    });
+    const src = [
+      html.match(/async function driveTo\([^]*?\n\}/)?.[0] ?? "",
+      html.match(/\nfunction watchStops\([^]*?\n\}/)?.[0] ?? "",
+      html.match(/async function poll\(\) \{[^]*?\n\}/)[0],
+      "this.poll = poll;",
+    ].join("\n");
+    vm.runInContext(src, c);
+    assert.ok(
+      applyOp({ op: "watch", seat }, { rigs: c.state.rigs, agents }).refused,
+      "the op itself is refused",
+    );
+    await c.poll();
+    assert.equal(c.state.typing, "", "typing into that seat ends anyway");
+    assert.deepEqual(
+      calls.map((x) => [x.pane, x.typing]),
+      [[p, false]],
+    );
+    assert.equal(shown, 0, "a refused op shows nothing");
+  }
 });
