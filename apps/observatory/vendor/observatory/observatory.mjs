@@ -360,9 +360,13 @@ async function showTeam(rig) {
   lit.clear();
   st.seat = null;
   draw();
-  const fresh = await Promise.all([landed(readTeam()), landed(readWork()), landed(readOverhead())]);
-  fresh.push(await landed(readOutcomes()));
-  if (fresh.some((x) => x === true)) st.readAt = Date.now();
+  // Done once its seats are read, which is all a drive op needs to check a seat; the slower reads draw as they land, and the focus is
+  // reported again once they have, so an agent sees the team's numbers too.
+  Promise.all([landed(readWork()), landed(readOverhead())])
+    .then(() => landed(readOutcomes()))
+    .then(() => st.rig === rig && reportFocus())
+    .catch(() => {});
+  await landed(readTeam());
 }
 
 $("team").addEventListener("change", async (e) => {
