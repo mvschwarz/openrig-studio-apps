@@ -457,9 +457,10 @@ setInterval(drawHead, 5000);
 async function apply(op) {
   const open = op?.open && typeof op.open === "object" ? op.open : {};
   if (typeof open.team === "string" && open.team !== st.rig) {
-    await readTeams();
-    if (!st.teams?.ok || !st.teams.teams.some((t) => t.name === open.team))
-      throw new Error(`no team "${open.team}" here`);
+    // The page's last list of teams answers it; the list is read again only for a team it doesn't have yet (just started).
+    const known = () => st.teams?.ok && st.teams.teams.some((t) => t.name === open.team);
+    if (!known()) await readTeams();
+    if (!known()) throw new Error(`no team "${open.team}" here`);
     await showTeam(open.team);
   }
   if (open.seat !== undefined) {
