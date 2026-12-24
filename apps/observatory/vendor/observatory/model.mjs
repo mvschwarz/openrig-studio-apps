@@ -113,6 +113,9 @@ export function workingLine(seats) {
   };
 }
 
+/** "Both agents" for two, "All 3 agents" for more. */
+const everyone = (n) => (n === 2 ? "Both agents" : `All ${n} agents`);
+
 /**
  * The page's first line, the team in a sentence or two: who's working, who's waiting on the person, what's finished. A team that is up
  * with nothing to do says so (idle: true), so the page can offer the one next step.
@@ -130,7 +133,7 @@ export function leadLine(team, outcomes, work) {
       w.working === w.of
         ? w.of === 1
           ? "The agent is working."
-          : `All ${w.of} agents are working.`
+          : `${everyone(w.of)} are working.`
         : `${w.working} of ${w.of} agents ${w.working === 1 ? "is" : "are"} working.`,
     );
   if (w.waiting) out.push(`${w.waiting} ${w.waiting === 1 ? "is" : "are"} waiting for you.`);
@@ -138,7 +141,7 @@ export function leadLine(team, outcomes, work) {
   const idle = !w.working && !w.waiting && done === 0 && !!work?.ok && !work.items.length;
   if (idle)
     return {
-      words: `${w.of === 1 ? "The agent is" : `All ${w.of} agents are`} up, with nothing to do yet.`,
+      words: `${w.of === 1 ? "The agent is" : `${everyone(w.of)} are`} up, with nothing to do yet.`,
       idle,
     };
   if (!out.length) out.push("Nobody is working right now.");

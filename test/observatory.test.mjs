@@ -542,7 +542,7 @@ test("the team in a sentence: who works, who waits, what's finished; idle only w
   );
   assert.equal(
     leadLine(team(seat("working"), seat("working", "dev.b")), done(0), none).words,
-    "All 2 agents are working.",
+    "Both agents are working.",
   );
   assert.equal(leadLine(team(seat("idle"), seat("idle", "dev.b")), done(0), none).idle, true);
   const unread = leadLine(team(seat("idle")), done(0), { ok: false });
