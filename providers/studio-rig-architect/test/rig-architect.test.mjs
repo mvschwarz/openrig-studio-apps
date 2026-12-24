@@ -243,6 +243,14 @@ test("seatState: waiting, starting, ready, needs you and failed from rig ps's ro
     }),
     "It isn't signed in to Claude on this machine.",
   );
+  // Core's readiness timeout: the agent stopped at a question in its terminal (Claude Code asking about a project's MCP server).
+  assert.equal(
+    seatWhy({
+      latestError:
+        "Readiness timeout after 30s — harness did not become interactive: Claude did not report an explicit failure, but it is not yet the active pane process.",
+    }),
+    "It's stopped at a question in its terminal: open it in Agents to answer it.",
+  );
   // A seat whose startup finished but whose provider then refused it: OpenRig 0.8.4 flags it and codes the reason.
   const lead = {
     sessionStatus: "running",

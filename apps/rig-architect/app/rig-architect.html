@@ -153,7 +153,7 @@
   <div class="lib"><h2>Agents</h2><ul id="agents"></ul></div>
 </section>
 <script type="module">
-import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=3710002b2fa0d07c54767e7799716eb00c7964adf6e2f8d10c4049d1380c4378";
+import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=20f4098ce6b44900630db02972ebf26765b6550d4573b99fdba65fca36a5a44f";
 import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=1a474815c4054270f754870433c7579fcbd53a1e28f950e4f6b4efac98607c12";
 
 const SURFACE = "rig-architect";
@@ -310,6 +310,27 @@ function drawProblems() {
   $("problems").innerHTML = state.problems.map((p) => `<li>${esc(p)}</li>`).join("")
     + (state.rename ? `<li class="fix"><button class="btn" type="button" data-rename="${esc(state.rename)}">Name it ${esc(state.rename)}</button></li>` : "");
 }
+// Studio lists a new rig's agents a few seconds (sometimes minutes) after they're up, and its agent page says "doesn't list this agent"
+// until then. The lead's button waits for the Studio's own list (the same /api/studio/agents its Agents place reads), every 2 s for 5 min.
+const listed = new Set(); let listing = null;
+function leadListed(session) {
+  if (listed.has(session)) return true;
+  if (!listing) {
+    const until = Date.now() + 5 * 60_000;
+    listing = (async () => {
+      while (Date.now() < until && !listed.has(session)) {
+        const r = await api("/api/studio/agents");
+        if (Array.isArray(r.agents) && r.agents.some((a) => a?.id === session)) listed.add(session);
+        // No Studio list here (another kind of Studio): don't hold the button.
+        else if (r.status === 404) listed.add(session);
+        if (!listed.has(session)) await new Promise((ok) => setTimeout(ok, 2000));
+      }
+      listed.add(session); listing = null; drawStart();
+    })();
+  }
+  return false;
+}
+
 function drawStart() {
   const t = state.team, s = state.start, el = $("start");
   if (!t) { el.innerHTML = ""; return; }
@@ -343,14 +364,16 @@ function drawStart() {
     if (s.here && !s.doneAt) s.doneAt = Date.now();
     const took = s.here ? s.doneAt - s.at : s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
     el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big">${clock(took)}<small>to start</small></span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
-      + (session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`) + `</div>`;
+      + (session && !leadListed(session) ? `<button class="btn primary" type="button" disabled>Give the lead its first task</button><p class="meta">Studio is adding ${esc(t.name)} to Agents. It takes a few seconds.</p>`
+        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`) + `</div>`;
     return;
   }
   const waitingOnYou = (s?.seats ?? []).filter((x) => x.state === "attention");
   const notStarted = (s?.seats ?? []).filter((x) => x.state === "failed");
   if (s?.ended && waitingOnYou.length) {
-    const one = waitingOnYou.length === 1;
-    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent needs" : `${waitingOnYou.length} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
+    // Every agent that needs a look counts: those waiting on the person and those that didn't start.
+    const look = waitingOnYou.length + notStarted.length, one = look === 1;
+    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent needs" : `${look} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
       + `<ul class="problems">${waitingOnYou.map((x) => `<li>${esc(seatLabel(x.seat))}: ${esc(x.why || "It's waiting at a prompt in its terminal.")}</li>`).join("")}`
       + `${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))} didn't start${x.why ? `: ${esc(x.why)}` : "."}</li>`).join("")}</ul>`;
     return;
@@ -368,7 +391,7 @@ function drawStart() {
       + (state.ownFolder
         ? `<div><b>They'll work in a new, empty folder.</b><br><button class="link" type="button" data-act="project">Choose a project folder instead</button></div>`
         : `<label>Which project will they work on?<input type="text" id="folder" value="${esc(state.folder)}" placeholder="~/code/my-project" spellcheck="false" autocapitalize="off" autocomplete="off">`
-          + (state.folderWhy ? `<span class="err" role="alert">${esc(state.folderWhy)}</span>` : `<span class="hint">A folder on this machine. They can read and change what's in it.</span>`)
+          + (state.folderWhy ? `<span class="err" role="alert">${esc(state.folderWhy)}</span>` : `<span class="hint">A folder on this machine. They can read and change what's in it, and OpenRig adds its notes for them there (CLAUDE.md, .claude/, .codex/). What's already there stays.</span>`)
           + `</label><button class="link" type="button" data-act="own">No project yet? Use an empty folder</button>`)
       + `<div><b>${esc(headcount(t).on)}</b><br><span class="meta">They use this machine's ${esc(signIns(t))} sign-in${signIns(t).includes(" and ") ? "s" : ""}, so their work counts toward ${signIns(t).includes(" and ") ? "those plans" : "that plan"}.</span></div>`
       + `<div class="row"><button class="btn primary" type="button" data-act="go" ${ready ? "" : "disabled"}>Start the team</button><button class="btn" type="button" data-act="keep">Keep editing</button></div></div>`;

@@ -253,6 +253,10 @@ export function seatWhy(row, runtime) {
     row?.agentActivity?.reason === "provider_auth_error"
   )
     return signIn;
+  // Core's readiness words ("Readiness timeout after 30s — harness did not become interactive…") mean the agent stopped at a question
+  // in its terminal (such as Claude Code asking about a project's MCP server): said as that, with where to answer it.
+  if (/readiness timeout|did not become interactive|not yet the active pane|harness/i.test(e))
+    return "It's stopped at a question in its terminal: open it in Agents to answer it.";
   const said = e
     .split(";")[0]
     .replace(/^(Startup|Harness launch) requires attention:\s*/, "")
