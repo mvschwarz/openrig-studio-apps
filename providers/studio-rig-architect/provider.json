@@ -1,0 +1,13 @@
+{
+  "package": "@openrig/studio-rig-architect",
+  "run": {
+    "entry": "rig-architect-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": [
+    "/api/rig-architect/library",
+    "/api/rig-architect/team",
+    "/api/rig-architect/check",
+    "/api/rig-architect/start"
+  ]
+}

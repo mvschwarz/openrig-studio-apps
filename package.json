@@ -30,7 +30,8 @@
       "files",
       "content",
       "terminal",
-      "accounts"
+      "accounts",
+      "rig-architect"
     ]
   },
   "devDependencies": {
@@ -45,7 +46,9 @@
     "apps/content/",
     "apps/terminal/",
     "apps/accounts/",
+    "apps/rig-architect/",
     "providers/lib/",
+    "providers/studio-rig-architect/",
     "providers/studio-host/",
     "providers/studio-collab/lib/",
     "providers/studio-collab/README.md",

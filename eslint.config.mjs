@@ -11,6 +11,8 @@ export default [
       "**/.runtime/",
       "apps/files/vendor/marked/",
       "apps/content/vendor/codemirror-6.44.3/",
+      // Copied unchanged from OpenRig Core (its header says so), kept byte for byte so it stays easy to keep in step.
+      "apps/rig-architect/vendor/rig-architect/graph-canvas.js",
     ],
   },
   js.configs.recommended,

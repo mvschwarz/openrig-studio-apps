@@ -1,0 +1,8 @@
+{
+  "name": "@openrig/studio-rig-architect",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Rig Architect's provider: the public rig and agent specs as parts, the team on the canvas, and starting it with the person's own rig command."
+}

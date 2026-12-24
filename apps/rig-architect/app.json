@@ -1,0 +1,26 @@
+{
+  "manifest_version": 1,
+  "id": "rig-architect",
+  "name": "Rig Architect",
+  "summary": "Design a team of agents from OpenRig's public rigs on a canvas, then start it on this machine and watch its seats come up.",
+  "readme": "README.md",
+  "category": "studio",
+  "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
+  "surface": {
+    "entry": "app/rig-architect.html",
+    "path": "/surfaces/rig-architect.html",
+    "glyph": "⌗",
+    "icon": "app-architect",
+    "hint": "design a team, then start it"
+  },
+  "vendor": ["rig-architect"],
+  "calls": {
+    "/api/rig-architect/library": { "required": true },
+    "/api/rig-architect/team": { "required": true },
+    "/api/rig-architect/check": { "required": true },
+    "/api/rig-architect/start": { "required": true },
+    "/api/drive": { "required": false }
+  },
+  "provider": { "package": "@openrig/studio-rig-architect", "required": true },
+  "_drive_note": "An agent beside the app draws and changes the team through the Studio's drive channel (POST /api/drive with surface rig-architect): show-team {team, note}, use-rig {rig}, select {seat}, check. The newest op wins, so each show-team carries the whole team. Starting is never a drive op: only the person's click starts a team. skills/rig-architect teaches an agent the parts, the team shape and these ops."
+}

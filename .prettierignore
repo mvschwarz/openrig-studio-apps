@@ -6,6 +6,7 @@ package-lock.json
 # Vendored third-party files keep their published bytes.
 apps/files/vendor/marked/
 vendor/kit/icons/
+apps/rig-architect/vendor/rig-architect/graph-canvas.js
 # The HTML pages carry large inline scripts, and several tests read their structure as text.
 *.html
 # The UI kit is a pinned copy of a released kit (vendor/kit/release.json lists each file's sha256): it is never reformatted here.

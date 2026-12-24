@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rig Architect</title>
+<!-- Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+     Design a team of agents from OpenRig's public rigs on a canvas, by talking to an agent beside the app or by picking from the Library,
+     then start it on this machine and watch its seats come up. The canvas is the Agents graph (Core's own layout, vendored). -->
+<style>
+  /* Self-contained: the Studio's theme tokens where the page finds them, these values where it doesn't. */
+  :root { --c-base:var(--or-base, #121212); --c-bg:var(--or-bg, #151513); --c-text:var(--or-text, #ece9e2); --c-muted:var(--or-muted, #a19d94);
+    --c-line:var(--or-line, #2c2b28); --c-panel:var(--or-panel, #1c1b19); --c-signal:var(--or-signal, #d8a24a); --c-ok:var(--or-ok, #2f9e5b);
+    --c-warn:var(--or-wait, #d89a2b); --c-bad:var(--or-danger, #c9443a); --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+    --c-mono:var(--or-mono, ui-monospace, Menlo, monospace); color-scheme:dark; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--c-base); color:var(--c-text); font:14px/1.45 var(--c-sans); }
+  header.top { display:flex; align-items:center; gap:12px; padding:12px 16px; box-shadow:inset 0 -1px 0 var(--c-line); flex-wrap:wrap; }
+  header.top h1 { margin:0; font-size:18px; }
+  .meta { color:var(--c-muted); }
+  .tabs { display:flex; gap:4px; margin-left:auto; }
+  .btn { font:inherit; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:6px; padding:5px 12px; cursor:pointer; }
+  .btn:hover { border-color:var(--c-muted); } .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .btn[aria-pressed="true"] { border-color:var(--c-muted); background:var(--c-bg); }
+  .btn.primary { background:var(--c-ok); border-color:var(--c-ok); color:#fff; }
+  main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(260px, 320px); min-height:calc(100vh - 56px); }
+  main[hidden], section[hidden] { display:none; }
+  aside { box-shadow:inset 1px 0 0 var(--c-line); padding:14px 16px; display:flex; flex-direction:column; gap:14px; overflow:auto; max-height:calc(100vh - 56px); }
+  aside h2 { margin:0; font-size:13px; font-weight:600; color:var(--c-muted); text-transform:uppercase; letter-spacing:.06em; }
+  .note { margin:0; padding:8px 10px; border-radius:6px; background:var(--c-panel); }
+  .notes { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; color:var(--c-muted); font-size:13px; }
+  .notes li:first-child { color:var(--c-text); }
+  .problems { margin:0; padding-left:18px; color:var(--c-warn); font-size:13px; }
+  .problems li.fix { list-style:none; margin:8px 0 0 -18px; }
+  .note a, .problems a { color:inherit; text-decoration:underline; }
+  .confirm { padding:10px; border-radius:6px; box-shadow:inset 0 0 0 1px var(--c-line); display:flex; flex-direction:column; gap:8px; }
+  .confirm .row { display:flex; gap:8px; flex-wrap:wrap; }
+  /* The canvas: Core's Agents graph look (.gc-*), with a seat's start state on its node. */
+  .gc-canvas { position:relative; height:calc(100vh - 56px); overflow:hidden; background:var(--c-bg); cursor:grab; outline:none; }
+  .gc-canvas.dragging { cursor:grabbing; }
+  .gc-stage { position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
+  .gc-content { position:relative; }
+  .gc-region { position:absolute; border-radius:12px; background:color-mix(in srgb, var(--c-panel) 70%, transparent); box-shadow:inset 0 0 0 1px var(--c-line); }
+  .gc-rhead { display:flex; align-items:baseline; gap:8px; padding:12px 24px; white-space:nowrap; }
+  .gc-sub, .gc-meta { color:var(--c-muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; }
+  .gc-rhead .gc-meta { margin-left:auto; }
+  .gc-rig { position:absolute; border-radius:10px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--c-line), 0 4px 16px rgba(0,0,0,.18); }
+  .gc-edges { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
+  .gc-edges path { fill:none; stroke:color-mix(in srgb, var(--c-text) 42%, transparent); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+  .gc-pod { position:absolute; color:var(--c-muted); font:500 11px/14px var(--c-mono); letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
+  .gc-node { position:absolute; display:flex; align-items:center; gap:8px; height:30px; padding:0 10px 0 8px; border:0; border-radius:8px; background:var(--c-bg);
+    box-shadow:inset 0 0 0 1px var(--c-line); color:var(--c-text); font:inherit; font-size:13px; cursor:pointer; text-align:left; transition:box-shadow .3s; }
+  .gc-node:hover { box-shadow:inset 0 0 0 1px var(--c-muted); }
+  .gc-node.lead { box-shadow:inset 0 0 0 1.5px var(--c-signal); font-weight:600; }
+  .gc-node.selected { box-shadow:inset 0 0 0 2px var(--c-text); }
+  .gc-node.fresh { animation:fresh 2.4s ease-out; }
+  @keyframes fresh { 0% { box-shadow:inset 0 0 0 2px var(--c-signal), 0 0 0 6px color-mix(in srgb, var(--c-signal) 35%, transparent); } 100% { box-shadow:inset 0 0 0 1px var(--c-line); } }
+  .gc-node .gc-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .gc-leadtag { flex:none; color:var(--c-signal); font:500 10px/12px var(--c-mono); letter-spacing:.06em; text-transform:uppercase; }
+  .ra-rt, .ra-st { flex:none; color:var(--c-muted); font-size:11px; }
+  .ra-st { display:none; }
+  .ra-dot { flex:none; width:8px; height:8px; border-radius:50%; background:var(--c-line); }
+  .gc-node[class*="st-"] .ra-rt { display:none; } .gc-node[class*="st-"] .ra-st { display:inline; }
+  .st-waiting .ra-dot { background:var(--c-line); }
+  .st-starting .ra-dot { background:var(--c-warn); animation:pulse 1s ease-in-out infinite; }
+  .st-ready .ra-dot { background:var(--c-ok); }
+  .st-failed .ra-dot { background:var(--c-bad); }
+  .st-attention .ra-dot { background:var(--c-warn); }
+  .st-stopped .ra-dot { background:var(--c-muted); }
+  @keyframes pulse { 50% { opacity:.35; } }
+  .gc-ctl { position:absolute; z-index:5; right:12px; bottom:12px; display:flex; gap:6px; padding:6px 8px; border-radius:8px; background:color-mix(in srgb, var(--c-panel) 92%, transparent); box-shadow:inset 0 0 0 1px var(--c-line); }
+  .gc-ctl button { min-width:28px; height:28px; border:0; border-radius:6px; background:none; color:var(--c-text); cursor:pointer; font:inherit; }
+  .gc-ctl output { min-width:44px; align-self:center; text-align:center; color:var(--c-muted); font-size:12px; }
+  .ra-empty { position:absolute; inset:0; margin:auto; height:max-content; max-width:440px; padding:0 24px; text-align:center; color:var(--c-muted); }
+  /* The Library */
+  #library:not([hidden]) { padding:16px; display:grid; gap:24px; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); align-content:start; }
+  .lib h2 { margin:0 0 8px; font-size:15px; }
+  .lib ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .lib li { padding:10px 12px; border-radius:8px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--c-line); display:flex; flex-direction:column; gap:4px; }
+  .lib li .row { display:flex; align-items:center; gap:8px; }
+  .lib li b { font-weight:600; }
+  .lib li .btn { margin-left:auto; padding:3px 10px; }
+  dl.seat { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; font-size:13px; }
+  dl.seat dt { color:var(--c-muted); }
+  dl.seat dd { margin:0; }
+  @media (max-width: 760px) { main { grid-template-columns:1fr; } aside { box-shadow:inset 0 1px 0 var(--c-line); max-height:none; } .gc-canvas { height:60vh; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Rig Architect</h1>
+  <span class="meta" id="teamline">Design a team from OpenRig's public rigs, then start it here.</span>
+  <div class="tabs" role="group" aria-label="View">
+    <button class="btn" type="button" data-tab="team" aria-pressed="true">Team</button>
+    <button class="btn" type="button" data-tab="library" aria-pressed="false">Library</button>
+  </div>
+</header>
+<main id="team">
+  <div class="gc-canvas" id="canvas" tabindex="0" role="group" aria-label="The team as a diagram: its lead, its pods and their agents">
+    <div class="gc-stage" id="stage"></div>
+    <div id="empty"></div>
+    <div class="gc-ctl" role="group" aria-label="Zoom">
+      <button type="button" data-gc-zoom="out" aria-label="Zoom out">−</button><output data-gc-zoom-label>100%</output>
+      <button type="button" data-gc-zoom="in" aria-label="Zoom in">+</button><button type="button" data-gc-zoom="fit">Fit</button>
+    </div>
+  </div>
+  <aside>
+    <section id="seat" hidden><h2>Seat</h2><dl class="seat" id="seatinfo"></dl></section>
+    <section><h2>Changes</h2><ul class="notes" id="notes"><li>Waiting for a team.</li></ul></section>
+    <section id="problemsbox" hidden><h2>Before it can start</h2><ul class="problems" id="problems"></ul></section>
+    <section id="startbox"><h2>Start</h2><div id="start"></div></section>
+  </aside>
+</main>
+<section id="library" hidden aria-label="Library">
+  <div class="lib"><h2>Public rigs</h2><ul id="rigs"><li class="meta">Reading the library…</li></ul></div>
+  <div class="lib"><h2>Agents</h2><ul id="agents"></ul></div>
+</section>
+<script type="module">
+import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=944ff9a2a01bf47149b0199ab9168fab3dfc14e42b716e5c754aa1666bf4a085";
+import { canvasHtml, changeNote, applyOp, drawable, designKey, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=658214add26baaaa3f78c62b8ef1100c6f4fff5af1eb1fd920f738e4992dc79f";
+
+const SURFACE = "rig-architect";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, ok: false, why: "This Studio didn't answer." }; } };
+const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true };
+
+// ---- the team: drawn, saved for the agent beside the app, checked by OpenRig
+let checkTimer = 0;
+function setTeam(team, note) {
+  // A team that can't be drawn (a malformed op, or a saved canvas from a bad write) is said, never drawn: the page keeps working.
+  if (team && !drawable(team)) { state.notes = ["That team couldn't be drawn: its pods and seats aren't lists.", ...state.notes].slice(0, 8); draw(); return; }
+  const prev = state.team;
+  state.team = team;
+  const line = note || changeNote(prev, team, state.library?.parts ?? []);
+  if (line) state.notes = [line, ...state.notes].slice(0, 8);
+  const before = new Set((prev?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)));
+  state.fresh = new Set((team?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)).filter((k) => prev && !before.has(k)));
+  // A start belongs to the design that was started: another name or other seats is a new team (it starts as new, or by a new name).
+  if (state.start && (state.start.name !== team?.name || (state.start.team && designKey(state.start.team) !== designKey(team)))) dropStart();
+  post("/api/rig-architect/team", { team });
+  // The last team's problems aren't this team's: clear them until OpenRig has checked this one (a check can take seconds).
+  state.problems = []; state.rename = ""; state.ready = false; state.checking = !!team;
+  checkSeq++;
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(check, 400);
+  draw();
+}
+let checkSeq = 0;
+async function check() {
+  if (!state.team) return;
+  const seq = ++checkSeq, team = state.team;
+  const c = await post("/api/rig-architect/check", { team });
+  // A newer team (or a newer check) came while this one was out: its answer is about a team that's no longer drawn.
+  if (seq !== checkSeq || state.team !== team) return;
+  state.checking = false;
+  state.problems = c.ok ? c.problems ?? [] : [c.why || "OpenRig couldn't check this team just now."];
+  state.rename = c.ok && typeof c.rename === "string" ? c.rename : "";
+  state.ready = !!c.ready;
+  draw();
+}
+
+// ---- drawing
+let undoCanvas = () => {};
+// While a start is still running, a seat OpenRig briefly reads as needing the person or failed is usually still on its way up (it
+// settles in seconds); it shows Starting until the start has ended, so the canvas never flashes a failure that then fixes itself.
+function shownStates() {
+  if (!state.start || state.start.ended) return state.states;
+  return Object.fromEntries(Object.entries(state.states).map(([k, v]) => [k, v === "attention" || v === "failed" ? "starting" : v]));
+}
+function draw() {
+  const t = state.team;
+  $("teamline").textContent = t ? `${t.name}${t.summary ? ` · ${t.summary}` : ""}` : "Design a team from OpenRig's public rigs, then start it here.";
+  // With no team, the hint sits beside the stage, outside its pan and zoom, so it centers in the canvas at a readable width.
+  $("stage").innerHTML = t ? canvasHtml(t, { states: shownStates(), fresh: state.fresh, selected: state.selected }) : "";
+  $("empty").innerHTML = t || state.loading ? "" : canvasHtml(null);
+  undoCanvas(); undoCanvas = installCanvas($("canvas"));
+  $("notes").innerHTML = (state.notes.length ? state.notes : ["Waiting for a team."]).map((n) => `<li>${esc(n)}</li>`).join("");
+  drawSeat(); drawProblems(); drawStart();
+}
+// A seat as a person reads it: "build in Project" (its id, then its pod's label).
+function seatLabel(key) {
+  const [pod, id] = String(key).split(".");
+  const p = state.team?.pods?.find((x) => x.id === pod);
+  return p ? `${id} in ${p.label || p.id}` : key;
+}
+const AGENTS_LINK = `<a href="/agents" target="_top">Agents</a>`;
+function drawSeat() {
+  const s = (state.team?.pods ?? []).flatMap((p) => p.members.map((m) => ({ ...m, key: `${p.id}.${m.id}`, podLabel: p.label || p.id }))).find((m) => m.key === state.selected);
+  $("seat").hidden = !s;
+  if (!s) return;
+  const part = state.library?.parts?.find((p) => p.agent === s.agent);
+  const st = shownStates()[s.key];
+  $("seatinfo").innerHTML = [["Seat", s.id], ["Pod", s.podLabel], ["Agent", s.agent], ["Does", part?.job || "—"], ["Runs on", RUNTIME_WORD[s.runtime] ?? s.runtime],
+    ["From", s.from ? `the ${s.from} rig` : "added here"], ...(st ? [["Now", STATE_WORD[st]]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+}
+function drawProblems() {
+  // Once this team is starting, its own rig is on the machine: the list is about starting it, so it steps aside.
+  if (state.start) { $("problemsbox").hidden = true; return; }
+  $("problemsbox").hidden = !state.problems.length;
+  $("problems").innerHTML = state.problems.map((p) => `<li>${esc(p)}</li>`).join("")
+    + (state.rename ? `<li class="fix"><button class="btn" type="button" data-rename="${esc(state.rename)}">Name it ${esc(state.rename)}</button></li>` : "");
+}
+function drawStart() {
+  const t = state.team, s = state.start, el = $("start");
+  if (!t) { el.innerHTML = state.loading ? "" : `<p class="meta">A team appears here once there is one.</p>`; return; }
+  const n = t.pods.reduce((a, p) => a + p.members.length, 0);
+  if (s?.pending) { el.innerHTML = `<p class="meta">Starting ${esc(t.name)}…</p>`; return; }
+  // Stopped since it started (rig down): the same rig, with its seats, can start again.
+  if (s?.ended && s.rig === "stopped") {
+    el.innerHTML = state.confirming
+      ? `<div class="confirm"><span>Start ${esc(t.name)} again? Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
+        + `<div class="row"><button class="btn" type="button" data-act="keep">Not now</button><button class="btn primary" type="button" data-act="again">Start it again</button></div></div>`
+      : `<p class="note">${esc(t.name)} is stopped on this machine.</p><button class="btn primary" type="button" data-act="ask">Start it again</button>`;
+    return;
+  }
+  if ((s?.ended?.ok || s?.ended?.partial) && Object.values(state.states).every((x) => x === "ready")) {
+    el.innerHTML = `<p class="note">${esc(t.name)} is running on this machine: ${n} agents. It's in ${AGENTS_LINK} now, like any other rig.</p>`; return;
+  }
+  const waitingOnYou = (s?.seats ?? []).filter((x) => x.state === "attention");
+  const notStarted = (s?.seats ?? []).filter((x) => x.state === "failed");
+  if (s?.ended && waitingOnYou.length) {
+    const one = waitingOnYou.length === 1;
+    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent needs" : `${waitingOnYou.length} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
+      + `<ul class="problems">${waitingOnYou.map((x) => `<li>${esc(seatLabel(x.seat))}: ${esc(x.why || "It's waiting at a prompt in its terminal.")}</li>`).join("")}`
+      + `${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))} didn't start${x.why ? `: ${esc(x.why)}` : "."}</li>`).join("")}</ul>`;
+    return;
+  }
+  if (s?.ended && notStarted.length) {
+    const one = notStarted.length === 1;
+    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent" : `${notStarted.length} agents`} didn't start. See ${one ? "it" : "them"} in ${AGENTS_LINK}.</p>`
+      + `<ul class="problems">${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))}${x.why ? `: ${esc(x.why)}` : ""}</li>`).join("")}</ul>`;
+    return;
+  }
+  if (s?.ended && !s.ended.ok) { el.innerHTML = `<p class="note">${esc(t.name)} didn't start: ${esc(s.ended.why)}</p>`; return; }
+  if (s) { el.innerHTML = `<p class="meta">Starting ${esc(t.name)} on this machine: ${Object.values(state.states).filter((x) => x === "ready").length} of ${n} agents running.</p>`; return; }
+  if (state.confirming) {
+    el.innerHTML = `<div class="confirm"><span>Start ${esc(t.name)} on this machine? It starts ${n} agents, each signed in with this machine's own Claude or Codex, so they use that account.</span>`
+      + `<div class="row"><button class="btn" type="button" data-act="keep">Keep editing</button><button class="btn primary" type="button" data-act="go">Start the team</button></div></div>`;
+    return;
+  }
+  el.innerHTML = `<button class="btn primary" type="button" data-act="ask" ${state.ready ? "" : "disabled"}>Start it</button>`
+    + (state.ready ? "" : `<p class="meta">${state.checking ? "Checking this team…" : "It can start once the list above is clear."}</p>`);
+}
+
+// ---- starting (only ever the person's own click)
+let startTimer = 0;
+// Each start, and each team change that ends following one, moves this on; an answer that comes back for an earlier one is dropped,
+// so a late answer about the previous team never lands on this one.
+let startGen = 0;
+function dropStart() { startGen++; clearTimeout(startTimer); state.start = null; state.states = {}; }
+async function startTeam({ again = false } = {}) {
+  state.confirming = false;
+  const gen = ++startGen, team = state.team;
+  // Said at once: asking OpenRig to start takes a moment, and the person shouldn't wonder whether the click took.
+  state.start = { name: team.name, team, ended: null, pending: true };
+  draw();
+  const r = await post("/api/rig-architect/start", { team, ...(again ? { again: true } : {}) });
+  if (gen !== startGen) return;
+  if (!r.ok) { state.start = null; state.problems = r.problems?.length ? r.problems : [r.why].filter(Boolean); state.ready = false; draw(); return; }
+  state.start = { name: r.name, team, ended: null };
+  state.states = Object.fromEntries(r.seats.map((s) => [s.seat, s.state]));
+  draw(); follow();
+}
+async function follow() {
+  clearTimeout(startTimer);
+  if (!state.start) return;
+  const gen = startGen;
+  const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(state.start.name)}`);
+  if (gen !== startGen || !state.start) return;
+  // A Studio restart (a machine's first rig can bring one) answers nothing for a moment: keep asking.
+  if (p.ok) {
+    // Removed since it started: it's a new team again, to check and start as one.
+    if (p.ended && p.rig === "gone") { dropStart(); draw(); check(); return; }
+    state.states = Object.fromEntries(p.seats.map((s) => [s.seat, s.state]));
+    state.start.ended = p.ended;
+    state.start.seats = p.seats;
+    state.start.rig = p.rig;
+    draw();
+    if (p.ended && p.rig === "stopped") return;
+    if (p.ended && !p.ended.ok && !p.ended.partial) return;
+    // Up: still looked at now and then, so a seat that later stops at a prompt (a sign-in, a limit) shows here as it does in Agents.
+    const settled = p.seats.every((s) => s.state === "ready" || s.state === "failed");
+    startTimer = setTimeout(follow, p.ended ? (settled ? 10000 : 5000) : 1000);
+    return;
+  }
+  startTimer = setTimeout(follow, 1000);
+}
+
+// ---- the person's clicks
+$("stage").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-seat]");
+  if (!b) return;
+  state.selected = state.selected === b.dataset.seat ? "" : b.dataset.seat;
+  state.fresh = new Set(); draw();
+});
+$("problems").addEventListener("click", (e) => {
+  const name = e.target.closest("[data-rename]")?.dataset.rename;
+  if (!name || !state.team) return;
+  const was = state.team.name;
+  setTeam({ ...state.team, name }, `Named it ${name}: ${was} is already on this machine.`);
+});
+$("start").addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "ask") { state.confirming = true; drawStart(); }
+  else if (act === "keep") { state.confirming = false; drawStart(); }
+  else if (act === "go") startTeam();
+  else if (act === "again") startTeam({ again: true });
+});
+document.querySelector(".tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-tab]")?.dataset.tab;
+  if (!tab) return;
+  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
+  $("team").hidden = tab !== "team"; $("library").hidden = tab !== "library";
+});
+$("library").addEventListener("click", (e) => {
+  const name = e.target.closest("[data-use]")?.dataset.use;
+  const rig = state.library?.rigs?.find((r) => r.name === name);
+  if (!rig) return;
+  // A fresh design from the library, not the team already started from it (that one is in Agents).
+  dropStart(); state.confirming = false;
+  setTeam(structuredClone(rig.team), `Started from the ${rig.name} rig.`);
+  document.querySelector('[data-tab="team"]').click();
+});
+
+// ---- the library
+async function loadLibrary() {
+  const lib = await api("/api/rig-architect/library");
+  if (!lib.ok) { $("rigs").innerHTML = `<li class="meta">${esc(lib.why || "The library couldn't be read just now.")}</li>`; return; }
+  state.library = lib;
+  $("rigs").innerHTML = lib.rigs.map((r) => { const n = r.team.pods.reduce((a, p) => a + p.members.length, 0);
+    return `<li><div class="row"><b>${esc(r.name)}</b><span class="meta">${n === 1 ? "1 agent" : `${n} agents`}</span><button class="btn" type="button" data-use="${esc(r.name)}">Use this</button></div><span class="meta">${esc(r.team.summary)}</span></li>`; }).join("");
+  $("agents").innerHTML = lib.parts.map((p) => `<li><div class="row"><b>${esc(p.agent)}</b></div><span>${esc(p.job)}</span>`
+    + `<span class="meta">${p.usedIn.length ? `In ${esc([...new Set(p.usedIn.map((u) => u.rig))].join(", "))}` : "In no public rig yet"}</span></li>`).join("");
+  draw();
+}
+
+// ---- the agent beside the app: the SDK's drive channel for this surface (the newest op wins; ops from before the page loaded are skipped)
+let marker = null, applied = 0, baseline = true;
+async function poll() {
+  const q = new URLSearchParams({ surface: SURFACE, ...(marker ? { since: marker } : {}), ...(applied ? { applied: String(applied) } : {}) });
+  const r = await api(`/api/drive?${q}`);
+  if (r.ok && r.changed !== false && r.op) {
+    const gen = Number(r.op.gen) || 0;
+    if (!baseline && gen > applied) {
+      const out = applyOp(r.op, { library: state.library });
+      if (out.team) setTeam(out.team, out.note);
+      if (out.select !== undefined) { state.selected = out.select; draw(); }
+      if (out.check) check();
+      if (out.refused) { state.notes = [out.refused, ...state.notes].slice(0, 8); draw(); }
+    }
+    applied = Math.max(applied, gen);
+  }
+  if (r.ok) { marker = r.marker ?? marker; baseline = false; }
+  setTimeout(poll, r.status === 404 || r.status === 0 ? 5000 : 1000);
+}
+
+draw();
+loadLibrary();
+// The team from before, and its start if it was started from here: the page follows it again (a reload, or a Studio restart mid-start).
+// Its start is read first: a team that's starting is its own rig on the machine, and checking it before then would say its name is taken.
+api("/api/rig-architect/team").then(async (r) => {
+  if (!r.ok || !r.team || state.team) { state.loading = false; draw(); return; }
+  const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(r.team.name)}`);
+  state.loading = false;
+  if (state.team) { draw(); return; }
+  if (p.ok) {
+    // Only the same design: a canvas changed since its start (same name, other seats) is a new team, not that start.
+    if (!p.team || designKey(p.team) === designKey(r.team)) {
+      state.start = { name: r.team.name, team: p.team ?? r.team, ended: p.ended ?? null, seats: p.seats ?? [], rig: p.rig };
+      state.states = Object.fromEntries((p.seats ?? []).map((s) => [s.seat, s.state]));
+    }
+  }
+  setTeam(r.team, "The team from before.");
+  if (state.start) follow();
+});
+poll();
+</script>
+</body>
+</html>
