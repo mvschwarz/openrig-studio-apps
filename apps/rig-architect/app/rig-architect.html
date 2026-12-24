@@ -295,11 +295,17 @@ async function poll() {
 draw();
 loadLibrary();
 // The team from before, and its start if it was started from here: the page follows it again (a reload, or a Studio restart mid-start).
+// Its start is read first: a team that's starting is its own rig on the machine, and checking it before then would say its name is taken.
 api("/api/rig-architect/team").then(async (r) => {
   if (!r.ok || !r.team || state.team) return;
-  setTeam(r.team, "The team from before.");
   const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(r.team.name)}`);
-  if (p.ok && state.team?.name === r.team.name) { state.start = { name: r.team.name, ended: p.ended ?? null }; follow(); }
+  if (state.team) return;
+  if (p.ok) {
+    state.start = { name: r.team.name, ended: p.ended ?? null, seats: p.seats ?? [] };
+    state.states = Object.fromEntries((p.seats ?? []).map((s) => [s.seat, s.state]));
+  }
+  setTeam(r.team, "The team from before.");
+  if (state.start) follow();
 });
 poll();
 </script>
