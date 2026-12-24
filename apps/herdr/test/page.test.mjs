@@ -47,3 +47,31 @@ test("choosing another pane on a phone's strip lets go of the enlarged one, so t
   const strip = html.match(/\$\("strip"\)\.addEventListener\("click", [^\n]*/)[0];
   assert.match(strip, /state\.seat = b\.dataset\.show; if \(state\.focus !== state\.seat\) state\.focus = ""; draw\(\);/);
 });
+
+test("an agent's Watch stops this page's typing into that seat at once, before any read, and a late read never ends a newer Type", async () => {
+  const vm = await import("node:vm");
+  const { applyOp, rigsOf } = await import("../vendor/herdr/layout.js");
+  const seat = "team-lead@team";
+  const agents = [{ id: seat, rig: "team", state: "running", about: { thisMachine: true } }];
+  let release; const slowRead = new Promise((r) => { release = r; });
+  const calls = [], p = { pane: { seat } };
+  const c = vm.createContext({
+    SURFACE: "herdr", URLSearchParams, Number, Math, marker: null, applied: 0, baseline: false, setTimeout: () => 0,
+    state: { rigs: rigsOf(agents), agents, rig: "team", seat: "", focus: "", typing: seat },
+    live: new Map([[seat, p]]), applyOp,
+    connect: (pane, typing) => calls.push({ pane, typing }),
+    api: async () => ({ status: 200, body: { op: { op: "watch", seat, gen: 1 }, marker: "m1" } }),
+    showRig: async () => { await slowRead; },   // the same-rig layout read, slow
+  });
+  const src = [html.match(/async function driveTo\([^]*?\n\}/)?.[0] ?? "", html.match(/async function poll\(\) \{[^]*?\n\}/)[0], "this.poll = poll;"].join("\n");
+  vm.runInContext(src, c);
+  const done = c.poll();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(c.state.typing, "", "typing ends before the read finishes");
+  assert.deepEqual(calls.map((x) => x.typing), [false], "the seat's socket is back to Watch at once");
+  // The person opens Type on that seat again while the read is still out.
+  c.state.typing = seat; calls.push({ pane: p, typing: true, by: "person" });
+  release(); await done;
+  assert.equal(c.state.typing, seat, "the late read leaves the person's newer Type alone");
+  assert.equal(calls.length, 2);
+});

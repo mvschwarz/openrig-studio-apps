@@ -354,6 +354,12 @@ async function follow() {
 
 // ---- the agent beside the app: the Studio's drive channel for this surface (the newest op wins; ops from before the page loaded are skipped)
 let marker = null, applied = 0, baseline = true;
+// An op from the agent beside the app. A Watch stops this page's typing into that seat at once, before any read, so no key typed after
+// the op reaches it. The read that follows only shows the rig and never touches typing, so a Type the person opens meanwhile stays theirs.
+async function driveTo(out) {
+  if (out.seat && !out.focus && state.typing === out.seat) { state.typing = ""; const p = live.get(out.seat); if (p) connect(p, false); }
+  await showRig(out.rig, { seat: out.seat ?? "", focus: !!out.focus });
+}
 async function poll() {
   const q = new URLSearchParams({ surface: SURFACE, ...(marker ? { since: marker } : {}), ...(applied ? { applied: String(applied) } : {}) });
   const r = await api(`/api/drive?${q}`);
@@ -362,8 +368,7 @@ async function poll() {
     const gen = Number(b.op.gen) || 0;
     if (!baseline && gen > applied) {
       const out = applyOp(b.op, { rigs: state.rigs, agents: state.agents });
-      if (out.rig) await showRig(out.rig, { seat: out.seat ?? "", focus: !!out.focus });
-      if (out.seat && !out.focus && state.typing === out.seat) { const p = live.get(out.seat); if (p) { state.typing = ""; connect(p, false); } }
+      if (out.rig) await driveTo(out);
     }
     applied = Math.max(applied, gen);
   }
