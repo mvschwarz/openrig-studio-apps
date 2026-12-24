@@ -251,6 +251,14 @@ test("seatState: waiting, starting, ready, needs you and failed from rig ps's ro
     }),
     "It's stopped at a question in its terminal: open it in Agents to answer it.",
   );
+  // Core's other harness reasons keep their own first sentence (only the readiness timeout is said as a question).
+  assert.equal(
+    seatWhy({
+      latestError:
+        "Harness launch requires attention: Codex is asking to update. Press enter to continue.",
+    }),
+    "Codex is asking to update.",
+  );
   // A seat whose startup finished but whose provider then refused it: OpenRig 0.8.4 flags it and codes the reason.
   const lead = {
     sessionStatus: "running",

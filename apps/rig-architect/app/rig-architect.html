@@ -311,12 +311,13 @@ function drawProblems() {
     + (state.rename ? `<li class="fix"><button class="btn" type="button" data-rename="${esc(state.rename)}">Name it ${esc(state.rename)}</button></li>` : "");
 }
 // Studio lists a new rig's agents a few seconds (sometimes minutes) after they're up, and its agent page says "doesn't list this agent"
-// until then. The lead's button waits for the Studio's own list (the same /api/studio/agents its Agents place reads), every 2 s for 5 min.
-const listed = new Set(); let listing = null;
+// until then. The lead's button waits for the Studio's own list (the same /api/studio/agents its Agents place reads), every 2 s for 30 s;
+// after that it links anyway (a Studio whose list doesn't show this machine's rigs never would), and the page says it may take a moment.
+const listed = new Set(), slow = new Set(); let listing = null;
 function leadListed(session) {
   if (listed.has(session)) return true;
   if (!listing) {
-    const until = Date.now() + 5 * 60_000;
+    const until = Date.now() + 30_000;
     listing = (async () => {
       while (Date.now() < until && !listed.has(session)) {
         const r = await api("/api/studio/agents");
@@ -325,6 +326,7 @@ function leadListed(session) {
         else if (r.status === 404) listed.add(session);
         if (!listed.has(session)) await new Promise((ok) => setTimeout(ok, 2000));
       }
+      if (!listed.has(session)) slow.add(session);
       listed.add(session); listing = null; drawStart();
     })();
   }
@@ -365,7 +367,7 @@ function drawStart() {
     const took = s.here ? s.doneAt - s.at : s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
     el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big">${clock(took)}<small>to start</small></span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
       + (session && !leadListed(session) ? `<button class="btn primary" type="button" disabled>Give the lead its first task</button><p class="meta">Studio is adding ${esc(t.name)} to Agents. It takes a few seconds.</p>`
-        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`) + `</div>`;
+        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">${slow.has(session) ? "Studio may take a moment more to list it. If its page says so, look again shortly. " : ""}The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`) + `</div>`;
     return;
   }
   const waitingOnYou = (s?.seats ?? []).filter((x) => x.state === "attention");
@@ -391,7 +393,7 @@ function drawStart() {
       + (state.ownFolder
         ? `<div><b>They'll work in a new, empty folder.</b><br><button class="link" type="button" data-act="project">Choose a project folder instead</button></div>`
         : `<label>Which project will they work on?<input type="text" id="folder" value="${esc(state.folder)}" placeholder="~/code/my-project" spellcheck="false" autocapitalize="off" autocomplete="off">`
-          + (state.folderWhy ? `<span class="err" role="alert">${esc(state.folderWhy)}</span>` : `<span class="hint">A folder on this machine. They can read and change what's in it, and OpenRig adds its notes for them there (CLAUDE.md, .claude/, .codex/). What's already there stays.</span>`)
+          + (state.folderWhy ? `<span class="err" role="alert">${esc(state.folderWhy)}</span>` : `<span class="hint">A folder on this machine. They can read and change what's in it, and OpenRig adds its notes for them there (CLAUDE.md, AGENTS.md, .claude/, .codex/). What's already there stays.</span>`)
           + `</label><button class="link" type="button" data-act="own">No project yet? Use an empty folder</button>`)
       + `<div><b>${esc(headcount(t).on)}</b><br><span class="meta">They use this machine's ${esc(signIns(t))} sign-in${signIns(t).includes(" and ") ? "s" : ""}, so their work counts toward ${signIns(t).includes(" and ") ? "those plans" : "that plan"}.</span></div>`
       + `<div class="row"><button class="btn primary" type="button" data-act="go" ${ready ? "" : "disabled"}>Start the team</button><button class="btn" type="button" data-act="keep">Keep editing</button></div></div>`;
