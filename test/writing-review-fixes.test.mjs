@@ -28,6 +28,7 @@ test("unsaved words are kept with the version they were typed against when Calen
     P,
     current: "piece:blog/garden.md",
     editorsKey: "piece:blog/garden.md",
+    editorsFrom: null,
     editors: new Map([
       ["title", { value: "Garden" }],
       ["body", { value: "My unsaved words." }],
@@ -51,7 +52,7 @@ test("unsaved words are kept with the version they were typed against when Calen
 });
 
 test("kept words go back only at the same version; saved since, they're shown read-only and never put into the editor", () => {
-  const line = html.match(/const kept = keptDrafts\.get\(e\.key\), restore = [^\n]+/);
+  const line = html.match(/const kept = keptDrafts\.get\(e\.key\);\n  let restore = [^\n]+/);
   assert.ok(line, "the restore rule");
   const at = (keptMtime, eMtime, canWrite = true) =>
     JSON.parse(

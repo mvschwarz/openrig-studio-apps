@@ -447,13 +447,15 @@ const keptDrafts = new Map();
 function unsavedOf(i) {
   const d = {};
   if (!i?.piece || keyOf(i) !== current || keyOf(i) !== editorsKey) return d;   // the editors may still be another piece's, mid-open
-  for (const [slug, ed] of editors) if (ed.value !== (P.section(i.piece, slug)?.text ?? "")) d[slug] = ed.value;
+  // Against the words the editors were opened with, not a newer save the list has read since: only what was typed counts.
+  const from = editorsFrom?.piece ?? i.piece;
+  for (const [slug, ed] of editors) if (ed.value !== (P.section(from, slug)?.text ?? "")) d[slug] = ed.value;
   return d;
 }
 function keepDraft() {
   const i = current && editors.size ? allItems().find((x) => keyOf(x) === current) : null;
   const d = unsavedOf(i);
-  if (Object.keys(d).length) keptDrafts.set(current, { mtime: i.mtime ?? null, d });
+  if (Object.keys(d).length) keptDrafts.set(current, { mtime: (editorsFrom ? editorsFrom.mtime : i.mtime) ?? null, d });   // the version they were typed against
   else if (current === editorsKey) keptDrafts.delete(current);   // nothing unsaved now, so nothing from before to show either
 }
 function calHtml(items) {
@@ -553,10 +555,15 @@ async function openPiece(e) {
   // One whose header doesn't say its kind (a note filed with no header): say how to fix it, where the format is written down.
   if (e.bad) { $("detail").innerHTML = `<h2>${esc(e.title)}</h2><p class="notice bad">This piece can't be shown: ${esc(e.bad)}.</p>${!e.kind && typeof e.text === "string" ? `<p class="meta">${esc(NO_KIND)}</p>` : ""}<p class="meta">${esc(e.path)}</p>`; return; }
   const ps = e.src, r = P.rolesOf(e.piece), s = e.standing, canWrite = ps.canWrite;
-  const kept = keptDrafts.get(e.key), restore = kept && canWrite && kept.mtime != null && kept.mtime === e.mtime ? kept.d : null, stale = kept && !restore ? kept.d : null;
+  const kept = keptDrafts.get(e.key);
+  let restore = kept && canWrite && kept.mtime != null && kept.mtime === e.mtime ? kept.d : null, stale = kept && !restore ? kept.d : null;
   let was = null;
   if (s.stale && e.approval?.snapshot && ps.readRev) { try { const t = await ps.readRev(e.path, e.approval.snapshot); if (typeof t === "string") was = P.parsePiece(t); } catch { was = null; } }
   if (current !== e.key) return;   // another piece was chosen while this one read: never draw over it
+  // Words typed while that read ran (the editors on screen are still this piece's): taken now, so this draw keeps them. They're put back
+  // where this draw already puts words back; otherwise they're shown beside the saved words, read-only, never over a newer save.
+  const typed = unsavedOf(e);
+  if (Object.keys(typed).length) { if (restore) restore = { ...restore, ...typed }; else stale = { ...stale, ...typed }; }
   const part = (x) => {
     const before = was ? P.section(was, x.slug) : null;
     return `<div class="part"><h3>${esc(x.title)}</h3><div class="mded" data-slug="${esc(x.slug)}"></div>${stale?.[x.slug] != null
@@ -583,7 +590,7 @@ async function openPiece(e) {
   for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => actPiece(e, b.dataset.act);
   headerSave(canWrite ? () => actPiece(e, "save") : null);
   // Each writing part in the editor that reads like the page (E.createEditor); read only where this Studio can't save, looking the same.
-  editors.forEach((x) => x.destroy()); editors.clear(); editorsKey = null;
+  editors.forEach((x) => x.destroy()); editors.clear(); editorsKey = null; editorsFrom = null;
   versionsInto(e);
   const mine = ++mounts, E = await editorReady;
   if (mine !== mounts || current !== e.key) return;   // a later draw (another piece, or this one again) mounts its own
@@ -592,7 +599,7 @@ async function openPiece(e) {
     const x = [r.summary, ...r.writing].find((s) => s && s.slug === el.dataset.slug);
     if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, restore?.[x.slug] ?? x.text, { readOnly: !canWrite, label: x.title }));
   }
-  editorsKey = e.key;
+  editorsKey = e.key; editorsFrom = { piece: e.piece, mtime: e.mtime ?? null };
 }
 async function actPiece(e, what) {
   if (what === "talk") return talkTo(e.owner);
@@ -642,11 +649,13 @@ async function addNote(e) {
   // the piece is drawn once, and the words typed and not saved by then (typing while the note was written included) are kept at the
   // version the note's write made. They're put back when the piece is still at it; saved since, or the write didn't say its version,
   // they're shown beside the new words, read-only.
+  // Also taken before the write: if another piece is open by the time this one is drawn again, these are the words kept for it.
+  const before = unsavedOf(e);
   const r = await e.src.write(e.path, text, e.mtime);
   if (r.status !== 200) return afterWrite(e, r, text, "");
   const told = e.owner ? await tellOwner(e, `${me} left a note on "${e.title}"${on ? ` (on ${on})` : ""}: ${note}\nIt's in the piece's Feedback section (${e.path}); answer with an indented "- done: ..." under it.`) : "";
   await load({ listOnly: true });
-  const unsaved = unsavedOf(e);
+  const unsaved = editorsKey === e.key ? unsavedOf(e) : before;
   if (Object.keys(unsaved).length) keptDrafts.set(e.key, { mtime: Number.isFinite(r.mtime) ? r.mtime : null, d: unsaved });
   if (view === "list" && current === e.key) await open(e.key);
   said(`Note added.${told}`);
@@ -707,7 +716,7 @@ async function textAt(e, rev) {   // a version's text never changes, so a read o
 }
 let vstate = null;
 const editors = new Map();   // the open piece's writing parts: slug -> editor
-let editorsKey = null;   // whose they are: the piece they were mounted for, until the next draw takes them down
+let editorsKey = null, editorsFrom = null;   // whose they are (the piece they were mounted for) and the words and version they were opened with
 let mounts = 0;   // which draw of the piece mounts its editors (only the latest)
 async function versionsInto(e) {
   const el = $("vers"); if (!el || !e.src.versions || !e.src.readRev) return;
