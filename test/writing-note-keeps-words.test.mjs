@@ -58,9 +58,10 @@ function notePage({ answer, hooks = {} }) {
       "  path: 'blog/garden.md', title: 'Garden', kind: 'blog', owner: null, revision: 'r', standing: { tone: '', label: 'Draft', stale: !!hooks.stale },",
       "  approval: hooks.stale ? { snapshot: 'a'.repeat(40) } : null,",
       "  src: { canWrite: true, readRev: async () => { await null; hooks.onReadRev?.(editors); return file.text; },",
-      "    write: async (path, text) => { if (hooks.onWrite) hooks.onWrite({ editors, set: (k, v) => { if (k === 'current') current = v; if (k === 'editorsKey') editorsKey = v; } });",
+      "    write: async (path, text) => { if (hooks.onWrite) hooks.onWrite({ editors, keep: () => keepDraft(), set: (k, v) => { if (k === 'current') current = v; if (k === 'editorsKey') editorsKey = v; } });",
       "    else editors.get('body').value = 'Typed, and more while the note was written.';",
-      "    file.text = text; const a = answer(); if (a.mtime) file.mtime = a.mtime; return a; } } });",
+      "    file.text = text; const a = answer(); if (a.mtime) file.mtime = a.mtime;",
+      "    if (hooks.afterWrite) await hooks.afterWrite({ file, reread: () => { pieces = [entry()]; }, open: (k) => open(k) }); return a; } } });",
       "const render = ({ listOnly = false } = {}) => { if (view === 'cal') return; else if (current && !listOnly) open(current); };",
       "const load = async ({ listOnly = false } = {}) => { await null; pieces = [entry()]; render({ listOnly }); };",
       between("const keptDrafts = new Map();", "function calHtml(items) {"),
@@ -225,3 +226,50 @@ for (const typed of ["My new words.", "My new words.\n"]) {
     );
   });
 }
+
+test("a note finishing after newer typing was kept (Calendar, then another piece) keeps the newer words, at the note's version", async () => {
+  const c = notePage({
+    answer: () => ({ status: 200, mtime: 2 }),
+    hooks: {
+      onWrite: ({ editors, keep, set }) => {
+        editors.get("body").value = "Typed, then more before Calendar.";
+        keep();
+        set("current", "piece:blog/other.md");
+        set("editorsKey", "piece:blog/other.md");
+      },
+    },
+  });
+  const out = JSON.parse(JSON.stringify(await c.run()));
+  assert.deepEqual(out.keptWords, {
+    "piece:blog/garden.md": { mtime: 2, d: { body: "Typed, then more before Calendar." } },
+  });
+});
+
+test("a save answered after a newer version was opened leaves the editors' baseline at that newer version", async () => {
+  const c = notePage({
+    answer: () => ({ status: 200, mtime: 2 }),
+    hooks: {
+      onWrite: () => {},
+      afterWrite: async ({ file, reread, open }) => {
+        file.text = file.text.replace(
+          /## Body\n[^\n]*\n/,
+          "## Body\nSomeone else's newer words.\n",
+        );
+        file.mtime = 3;
+        reread();
+        await open("piece:blog/garden.md");
+      },
+    },
+  });
+  c.ctx.seed();
+  await c.ctx.open("piece:blog/garden.md");
+  c.ctx.editors.get("body").value = "My new words.";
+  await c.ctx.save();
+  assert.equal(c.ctx.editors.get("body").value, "Someone else's newer words.");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(c.ctx.unsavedOf(c.ctx.pieces[0]))),
+    {},
+    "untouched newer text isn't typing",
+  );
+  assert.doesNotMatch(c.detail.innerHTML, /Your unsaved words from before/);
+});

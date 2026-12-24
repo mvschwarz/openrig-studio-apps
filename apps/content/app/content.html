@@ -622,22 +622,24 @@ async function savePiece(e) {
   if (text === e.text) { said("Nothing had changed.", false, origin); return; }
   await afterWrite(e, await e.src.write(e.path, text, e.mtime), text, "Saved.", origin);
 }
-// A save of the open piece moves what its editors count as saved to what was written, so the words just saved never read as unsaved.
-function savedFrom(e, text, mtime) {
-  if (editorsKey === keyOf(e)) editorsFrom = { piece: P.parsePiece(text), mtime: Number.isFinite(mtime) ? mtime : null };
+// A save of the open piece moves what its editors count as saved to what was written, so the words just saved never read as unsaved;
+// only while they still show the version the save was made against (base), never over a newer version opened since.
+function savedFrom(e, text, mtime, base) {
+  if (editorsKey === keyOf(e) && editorsFrom && editorsFrom.mtime === (base ?? null)) editorsFrom = { piece: P.parsePiece(text), mtime: Number.isFinite(mtime) ? mtime : null };
 }
 // What a save did. A conflict shows what's there now against your text, and the next save is a deliberate save over what was shown.
 async function afterWrite(e, r, mine, words, origin = null) {
+  const base = e.mtime;   // the version this write was made against
   if (r.status === 200) {
     if (Number.isFinite(r.mtime)) { e.text = mine; e.mtime = r.mtime; }
-    savedFrom(e, mine, r.mtime);
+    savedFrom(e, mine, r.mtime, base);
     await reloadKeep(words, origin); return true;
   }
   const theirs = typeof r.text === "string" ? r.text : typeof r.content === "string" ? r.content : null;
   // A retried save whose first answer was lost (a slow link between machines) finds its own text already there: that's saved, not a conflict.
   if (r.status === 409 && theirs != null && r.truncated !== true && theirs.replace(/\r\n/g, "\n") === String(mine).replace(/\r\n/g, "\n")) {
     if (Number.isFinite(r.mtime)) { e.text = theirs; e.mtime = r.mtime; }
-    savedFrom(e, theirs, r.mtime);
+    savedFrom(e, theirs, r.mtime, base);
     await reloadKeep(words, origin); return true;
   }
   if (r.status === 409) {
@@ -666,7 +668,10 @@ async function addNote(e) {
   if (r.status !== 200) return afterWrite(e, r, text, "");
   const told = e.owner ? await tellOwner(e, `${me} left a note on "${e.title}"${on ? ` (on ${on})` : ""}: ${note}\nIt's in the piece's Feedback section (${e.path}); answer with an indented "- done: ..." under it.`) : "";
   await load({ listOnly: true });
-  const unsaved = editorsKey === e.key ? unsavedOf(e) : before;
+  // With the editors now another piece's: words kept meanwhile at this same version (Calendar took the writing area) are newer than
+  // those taken before the write, so they're the ones kept; else those.
+  const prior = keptDrafts.get(e.key);
+  const unsaved = editorsKey === e.key ? unsavedOf(e) : prior && prior.mtime === (e.mtime ?? null) ? prior.d : before;
   if (Object.keys(unsaved).length) keptDrafts.set(e.key, { mtime: Number.isFinite(r.mtime) ? r.mtime : null, d: unsaved });
   if (view === "list" && current === e.key) await open(e.key);
   said(`Note added.${told}`);
