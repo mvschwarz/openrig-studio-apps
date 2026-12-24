@@ -7,6 +7,9 @@
 // never as an empty list or a zero that looks like an answer.
 import { rigJson } from "../lib/local-daemon.mjs";
 
+/** `rig ps --nodes --full` slows to 5 s while a team starts (measured 12-24); the page keeps its last answer meanwhile. */
+const SLOW_READ_MS = 15_000;
+
 /** A rig name as OpenRig accepts it, so a request can never put anything else on the `rig` command line. */
 export const RIG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
@@ -18,12 +21,15 @@ const failed = (r) => ({ ok: false, reason: r.reason, detail: r.detail });
 /** The teams on this machine, the one Observatory opens first leading: running teams before stopped ones, the most recently
  *  started first, so a team someone just started is the one they see. Core's own kernel team comes after the person's own. */
 export async function teams({ run = rigJson } = {}) {
-  const r = await run(["ps", "--json"]);
+  // Both at once: the full node read (used only for when each team started) takes 2-5 s while a team is starting.
+  const [r, nodes] = await Promise.all([
+    run(["ps", "--json"], { timeout: SLOW_READ_MS }),
+    run(["ps", "--nodes", "-A", "--json", "--full"], { timeout: SLOW_READ_MS }),
+  ]);
   if (!r.ok) return failed(r);
   const list = (Array.isArray(r.value) ? r.value : []).filter(
     (x) => x && typeof x === "object" && !x.isArchived && RIG_NAME.test(String(x.name ?? "")),
   );
-  const nodes = await run(["ps", "--nodes", "-A", "--json", "--full"]);
   const started = new Map();
   if (nodes.ok && Array.isArray(nodes.value))
     for (const n of nodes.value) {
@@ -71,7 +77,9 @@ export function seatState(n) {
 export async function team(rig, { run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
-  const r = await run(["ps", "--nodes", "--rig", rig, "--json", "--full"]);
+  const r = await run(["ps", "--nodes", "--rig", rig, "--json", "--full"], {
+    timeout: SLOW_READ_MS,
+  });
   if (!r.ok) return failed(r);
   const nodes = (Array.isArray(r.value) ? r.value : []).filter((n) => n && typeof n === "object");
   const seats = nodes

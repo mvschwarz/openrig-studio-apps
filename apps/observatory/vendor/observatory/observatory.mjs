@@ -22,7 +22,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=f0b691c45f6bb381cae083db226e458ac0bd9aaa07a2734ef19949f29ce9461d";
+} from "/vendor/observatory/model.mjs?v=7bdd0a1fcf09a32bf7c9cf88a579ec46778d27af93466361dfc8f07d9f43d84b";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -262,7 +262,7 @@ function drawSeats() {
       <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(rest.join(".") || pod)}${rest.length ? `<small>${esc(pod)}</small>` : ""}</div></div>
       <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
       <div class="obs-stripcell">${stripHtml}</div>
-      <div class="obs-ov">${o.value ? `${young ? "" : `${esc(o.value)} overhead`}<small>${esc(o.note)}</small>` : ""}</div>
+      <div class="obs-ov">${o.value ? `${young ? "" : `${esc(o.value)} overhead`}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
     </div>`;
   });
   const axis = series.length

@@ -2,7 +2,7 @@
 
 Watch a team of agents work. Open it right after you start a team and it shows that team, live:
 
-- **The first line:** the team in a sentence: who's working, who's waiting for you, what's finished.
+- **The first line:** the team in a sentence: who's working, who's waiting at a prompt, what's finished.
 - **Each agent:** its state in the same words and colours as Agents (Working, Waiting at a prompt, Needs you, Idle since, Offline),
   the work it has in hand, and a strip of what its model spend went on over time.
 - **Finished:** work the team closed on the queue, with handoffs between agents counted as steps, not outcomes.

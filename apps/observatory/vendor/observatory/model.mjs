@@ -100,13 +100,13 @@ export function workingLine(seats) {
     of: agents.length,
     waiting,
     words: agents.length
-      ? `${n} of ${agents.length} working${waiting ? `, ${waiting} waiting for you` : ""}`
+      ? `${n} of ${agents.length} working${waiting ? `, ${waiting} waiting at a prompt` : ""}`
       : "No agents in this team",
     // The tile's second line adds what the number doesn't say: who's waiting, or that nobody is working.
     note: !agents.length
       ? "No agents in this team"
       : waiting
-        ? `${waiting} waiting for you`
+        ? `${waiting} waiting at a prompt`
         : n
           ? ""
           : "Nobody is working right now",
@@ -136,7 +136,7 @@ export function leadLine(team, outcomes, work) {
           : `${everyone(w.of)} are working.`
         : `${w.working} of ${w.of} agents ${w.working === 1 ? "is" : "are"} working.`,
     );
-  if (w.waiting) out.push(`${w.waiting} ${w.waiting === 1 ? "is" : "are"} waiting for you.`);
+  if (w.waiting) out.push(`${w.waiting} ${w.waiting === 1 ? "is" : "are"} waiting at a prompt.`);
   // "Nothing to do" only when both reads answered: an unread queue isn't an empty one.
   const idle = !w.working && !w.waiting && done === 0 && !!work?.ok && !work.items.length;
   if (idle)
@@ -271,7 +271,7 @@ export function outcomesLine(o) {
     ? `${n} piece${n === 1 ? "" : "s"} of work finished`
     : "Nothing finished on the queue yet";
   const steps = o.handoffs
-    ? `, ${o.handoffs} handoff${o.handoffs === 1 ? "" : "s"} between agents on the way`
+    ? `, ${o.handoffs} handoff${o.handoffs === 1 ? "" : "s"} between agents along the way`
     : "";
   return `${head}${steps}.${o.complete ? "" : " Showing the most recent; there are more."}`;
 }

@@ -443,8 +443,8 @@ test("the working line counts agents, not terminals, and says who's waiting", ()
     working: 1,
     of: 2,
     waiting: 1,
-    words: "1 of 2 working, 1 waiting for you",
-    note: "1 waiting for you",
+    words: "1 of 2 working, 1 waiting at a prompt",
+    note: "1 waiting at a prompt",
   });
   assert.equal(workingLine([]).words, "No agents in this team");
   assert.equal(
@@ -505,7 +505,7 @@ test("strips: heights relative to the busiest bucket of any seat; an empty bucke
 test("outcomes and unreadable sources in words", () => {
   assert.equal(
     outcomesLine({ ok: true, finished: [{}], handoffs: 1, complete: true }),
-    "1 piece of work finished, 1 handoff between agents on the way.",
+    "1 piece of work finished, 1 handoff between agents along the way.",
   );
   assert.equal(
     outcomesLine({ ok: true, finished: [], handoffs: 0, complete: true }),
@@ -538,7 +538,7 @@ test("the team in a sentence: who works, who waits, what's finished; idle only w
   const none = { ok: true, items: [] };
   assert.equal(
     leadLine(team(seat("working"), seat("asked", "dev.b")), done(2), none).words,
-    "1 of 2 agents is working. 1 is waiting for you. 2 pieces of work finished.",
+    "1 of 2 agents is working. 1 is waiting at a prompt. 2 pieces of work finished.",
   );
   assert.equal(
     leadLine(team(seat("working"), seat("working", "dev.b")), done(0), none).words,
