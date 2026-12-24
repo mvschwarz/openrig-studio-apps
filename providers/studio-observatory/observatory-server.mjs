@@ -11,7 +11,7 @@
 import http from "node:http";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
-import { teams, team, overhead, outcomes } from "./observatory-read.mjs";
+import { teams, team, overhead, outcomes, work } from "./observatory-read.mjs";
 
 const i = process.argv.indexOf("--port");
 const port = Number(i > -1 ? process.argv[i + 1] : 0);
@@ -61,6 +61,9 @@ const server = http.createServer(async (req, res) => {
         break;
       case "/api/observatory/team":
         body = await once(`team\n${q("rig")}`, () => team(q("rig")));
+        break;
+      case "/api/observatory/work":
+        body = await once(`work\n${q("rig")}`, () => work(q("rig")));
         break;
       case "/api/observatory/overhead":
         body = await once(

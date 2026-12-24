@@ -15,6 +15,7 @@
   "calls": {
     "/api/observatory/teams": { "required": true },
     "/api/observatory/team": { "required": true },
+    "/api/observatory/work": { "required": false },
     "/api/observatory/overhead": { "required": true },
     "/api/observatory/outcomes": { "required": true }
   },

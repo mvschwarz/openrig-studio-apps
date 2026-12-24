@@ -2,12 +2,13 @@
 
 Watch a team of agents work. Open it right after you start a team and it shows that team, live:
 
-- **Working now:** each agent's state in the same words and colours as Agents (Working, Waiting at a prompt, Needs you,
-  Idle since, Offline).
-- **Coordination overhead:** how much of the team's model spend went on coordinating (messages, the queue, replying to
-  each other) and on orientation (re-reading who they are, restoring after a restart), rather than on the work itself.
-  Per agent and for the team, with a strip per agent of what it spent its time on.
+- **The first line:** the team in a sentence: who's working, who's waiting for you, what's finished.
+- **Each agent:** its state in the same words and colours as Agents (Working, Waiting at a prompt, Needs you, Idle since, Offline),
+  the work it has in hand, and a strip of what its model spend went on over time.
 - **Finished:** work the team closed on the queue, with handoffs between agents counted as steps, not outcomes.
+- **Where the effort goes:** the split between doing the work, reading in (who it is, what it knows, restoring after a restart),
+  coordinating (messages, the queue, replying to each other) and talking with a person. Coordination overhead is reading in plus
+  coordinating.
 
 It reads; it never changes the team.
 
@@ -19,6 +20,7 @@ Everything comes from this machine's OpenRig, through its `rig` command:
 | --- | --- |
 | The teams here, newest first | `rig ps --json` |
 | Each agent's state | `rig ps --nodes --rig <team> --json --full` (Core's own arbitrated activity, as Agents reads it) |
+| The work each agent has in hand | `rig queue list --state in-progress --json` |
 | Coordination overhead | `rig telemetry overhead --rig <team> --json` |
 | What finished | `rig queue list --state done --updated-since <start> --json` |
 

@@ -6,27 +6,25 @@
 <title>Observatory</title>
 <!-- Observatory: a team you just started, live. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0. -->
 <link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
-<link rel="stylesheet" href="/vendor/observatory/observatory.css?v=a082dc085747908ad3619dd002540a0fddc4ae362ff3a2175d3907d1ea7deec3">
+<link rel="stylesheet" href="/vendor/observatory/observatory.css?v=419952d5cf6df4c9d1336a3b2a2e610b757e38d81419524e473726ee26d27673">
 </head>
 <body>
 <main>
   <header class="obs-head">
-    <h1>Observatory</h1>
-    <label class="obs-meta">Team <select id="team" aria-label="Team"><option>Reading…</option></select></label>
+    <h1><select id="team" aria-label="Team"><option>Reading…</option></select></h1>
     <span id="started" class="obs-meta"></span>
     <span id="live" class="obs-live obs-meta" role="status"><span class="dot" aria-hidden="true"></span><span id="live-words">Connecting…</span></span>
   </header>
+  <p id="lead" class="obs-lead">Reading your team…</p>
   <p id="narration" role="status" hidden></p>
-  <section class="obs-tiles" aria-label="The team now">
-    <div class="obs-tile"><h2>Working now</h2><div id="working"><p class="obs-note">Reading…</p></div></div>
-    <div class="obs-tile"><h2>Coordination overhead</h2><div id="overhead"><p class="obs-note">Reading…</p></div></div>
+  <section class="obs-seats" id="seats" aria-label="Agents"></section>
+  <section class="obs-tiles" aria-label="So far">
     <div class="obs-tile"><h2>Finished</h2><div id="outcomes"><p class="obs-note">Reading…</p></div></div>
+    <div class="obs-tile"><h2>Where the effort goes</h2><div id="overhead"><p class="obs-note">Reading…</p></div></div>
   </section>
-  <section class="obs-seats" id="seats" aria-label="Seats"><h2>Seats</h2></section>
-  <p class="obs-note">Overhead is cost, not usefulness: coordination that saves rework still counts. <span id="drive"></span></p>
 </main>
 <dialog id="method" aria-label="How it's measured"><div id="method-body"></div></dialog>
 <div id="tip" role="tooltip" hidden></div>
-<script type="module" src="/vendor/observatory/observatory.mjs?v=78689a6c2e8f35f4cabf3f4e784372fd738e97b14801f5a3871cd10a5f465727"></script>
+<script type="module" src="/vendor/observatory/observatory.mjs?v=a09a25ae545d04bd5302721cf9a13215c61229642df126fcd8961ff584bebcdd"></script>
 </body>
 </html>

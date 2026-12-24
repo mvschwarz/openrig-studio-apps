@@ -96,6 +96,37 @@ export async function team(rig, { run = rigJson } = {}) {
   return { ok: true, rig, seats, observedAt: new Date().toISOString() };
 }
 
+/** What each seat has in hand now: the newest queue row it has taken and not closed, by its title. */
+export async function work(rig, { run = rigJson } = {}) {
+  if (!RIG_NAME.test(String(rig ?? "")))
+    return { ok: false, reason: "bad-request", detail: "name a team" };
+  const r = await run([
+    "queue",
+    "list",
+    "--all-rigs",
+    "--state",
+    "in-progress",
+    "--limit",
+    "500",
+    "--json",
+  ]);
+  if (!r.ok) return failed(r);
+  const rows = Array.isArray(r.value)
+    ? r.value
+    : Array.isArray(r.value?.items)
+      ? r.value.items
+      : [];
+  const items = new Map();
+  for (const x of [...rows].sort((a, b) =>
+    String(b?.tsUpdated ?? "").localeCompare(String(a?.tsUpdated ?? "")),
+  )) {
+    const seat = String(x?.destinationSession ?? "");
+    if (!seat.endsWith(`@${rig}`) || items.has(seat) || typeof x.summary !== "string") continue;
+    items.set(seat, { seat, summary: x.summary.slice(0, 200), at: x.claimedAt ?? null });
+  }
+  return { ok: true, rig, items: [...items.values()], observedAt: new Date().toISOString() };
+}
+
 /** The team's coordination overhead, as Core reads it from its seats' transcripts (counts only). */
 export async function overhead(rig, { since, until, buckets } = {}, { run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
@@ -156,6 +187,8 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
   const r = await run([
     "queue",
     "list",
+    // Without it, a Studio started from an agent's terminal reads only that agent's own rig, and a busy team looks like it finished nothing.
+    "--all-rigs",
     "--state",
     "done",
     "--updated-since",

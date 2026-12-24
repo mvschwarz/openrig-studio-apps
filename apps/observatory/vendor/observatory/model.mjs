@@ -6,17 +6,25 @@ export const CLASSES = Object.freeze([
   {
     key: "P",
     name: "Production",
+    plain: "Doing the work",
     says: "changing files, building, testing, committing, delegating work",
   },
-  { key: "H", name: "With a person", says: "talking with a person, with no other action" },
+  {
+    key: "H",
+    name: "With a person",
+    plain: "Talking with a person",
+    says: "talking with a person, with no other action",
+  },
   {
     key: "O",
     name: "Orientation",
+    plain: "Reading in",
     says: "re-reading who it is and what it knows, restoring after a restart",
   },
   {
     key: "C",
     name: "Coordination",
+    plain: "Coordinating",
     says: "messages, the queue, reading other agents' state, replying to them",
   },
 ]);
@@ -95,6 +103,58 @@ export function workingLine(seats) {
   };
 }
 
+/**
+ * The page's first line, the team in a sentence or two: who's working, who's waiting on the person, what's finished. A team that is up
+ * with nothing to do says so (idle: true), so the page can offer the one next step.
+ */
+export function leadLine(team, outcomes, work) {
+  if (!team?.ok) return { words: "", idle: false };
+  const w = workingLine(team.seats);
+  if (!w.of) return { words: "There are no agents in this team.", idle: false };
+  const done = outcomes?.ok ? outcomes.finished.length : null;
+  const off = team.seats.filter((s) => s.runtime !== "terminal" && s.state?.kind === "offline");
+  if (off.length === w.of) return { words: "This team is stopped.", idle: false };
+  const out = [];
+  if (w.working)
+    out.push(
+      w.working === w.of
+        ? w.of === 1
+          ? "The agent is working."
+          : `All ${w.of} agents are working.`
+        : `${w.working} of ${w.of} agents ${w.working === 1 ? "is" : "are"} working.`,
+    );
+  if (w.waiting) out.push(`${w.waiting} ${w.waiting === 1 ? "is" : "are"} waiting for you.`);
+  // "Nothing to do" only when both reads answered: an unread queue isn't an empty one.
+  const idle = !w.working && !w.waiting && done === 0 && !!work?.ok && !work.items.length;
+  if (idle)
+    return {
+      words: `${w.of === 1 ? "The agent is" : `All ${w.of} agents are`} up, with nothing to do yet.`,
+      idle,
+    };
+  if (!out.length) out.push("Nobody is working right now.");
+  if (done) out.push(`${done} piece${done === 1 ? "" : "s"} of work finished.`);
+  return { words: out.join(" "), idle: false };
+}
+
+/** The team as a person reads it: its lead first, then each pod's agents, and plain terminals last. */
+export function inOrder(seats) {
+  const rank = (s) =>
+    s.runtime === "terminal" ? 2 : String(s.logicalId).endsWith(".lead") ? 0 : 1;
+  return [...(seats ?? [])].sort(
+    (a, b) => rank(a) - rank(b) || String(a.logicalId).localeCompare(String(b.logicalId)),
+  );
+}
+
+/** What a seat has in hand: the title of the newest work it has taken and not closed, or "". */
+export const doing = (seat, work) =>
+  (work?.ok && work.items.find((x) => x.seat === seat?.session)?.summary) || "";
+
+/** "Up for 4 min": how long since the team started. */
+export function upFor(startedAt, now = Date.now()) {
+  const a = ago(startedAt, now);
+  return a ? (a === "now" ? "Just started" : `Up for ${a}`) : "";
+}
+
 const UNMEASURED = Object.freeze({
   runtime_not_measured: "Not measured: a terminal, not an agent",
   no_transcript_recorded: "Not measured yet: no transcript saved for it",
@@ -132,10 +192,12 @@ export function teamHeadline(reading) {
   const young = calls < YOUNG_CALLS;
   return {
     value: pct(t.shares.overhead),
-    words: "of the team's model spend went on coordination and orientation, not the work itself",
+    words: "of the team's model spend went on coordinating and reading in, not the work itself",
     split: CLASSES.map((c) => ({ ...c, share: t.shares[c.key] })),
     note: `${calls} model call${calls === 1 ? "" : "s"} from ${t.seatsMeasured} agent${t.seatsMeasured === 1 ? "" : "s"}${t.seatsRough ? `, ${t.seatsRough} on Codex (rough)` : ""}.${
-      young ? " Early reading: with this few calls it can move by ten points or more." : ""
+      young
+        ? " Early reading: a new team reads in and splits up the job before it builds, so this usually starts high and moves a lot at first."
+        : ""
     }`,
     young,
   };
@@ -179,7 +241,7 @@ export function bucketWords(b) {
   const span = `${clock(b.from)}–${clock(b.until)}`;
   if (!b.calls) return `${span} · no model calls`;
   const top = [...b.parts].sort((x, y) => y.share - x.share)[0];
-  const name = CLASSES.find((c) => c.key === top?.key)?.name.toLowerCase() ?? "";
+  const name = CLASSES.find((c) => c.key === top?.key)?.plain.toLowerCase() ?? "";
   return `${span} · ${b.calls} call${b.calls === 1 ? "" : "s"} · mostly ${name} (${pct(top?.share)})`;
 }
 

@@ -16,6 +16,7 @@ import {
   outcomes,
   seatState,
   RIG_NAME,
+  work,
 } from "../providers/studio-observatory/observatory-read.mjs";
 import {
   stateWords,
@@ -25,6 +26,10 @@ import {
   strips,
   bucketWords,
   outcomesLine,
+  leadLine,
+  inOrder,
+  doing,
+  upFor,
   unreadable,
   YOUNG_CALLS,
 } from "../apps/observatory/vendor/observatory/model.mjs";
@@ -447,7 +452,7 @@ test("strips: heights relative to the busiest bucket of any seat; an empty bucke
   assert.equal(lead[0].height, 30 / 35);
   assert.deepEqual(impl[2].parts, []);
   assert.equal(s.get("dev.shell"), null);
-  assert.match(bucketWords(lead[0]), / · 6 calls · mostly coordination \(67%\)$/);
+  assert.match(bucketWords(lead[0]), / · 6 calls · mostly coordinating \(67%\)$/);
   assert.match(bucketWords(impl[2]), / · no model calls$/);
 });
 
@@ -473,4 +478,82 @@ test("outcomes and unreadable sources in words", () => {
     /rig command isn't available/,
   );
   assert.equal(unreadable({ ok: true }, "x"), "");
+});
+
+test("the team in a sentence: who works, who waits, what's finished; idle only when the queue was read and is empty", () => {
+  const seat = (kind, id = "dev.a", runtime = "claude-code") => ({
+    logicalId: id,
+    session: `${id.replace(".", "-")}@t`,
+    runtime,
+    state: { kind },
+  });
+  const team = (...seats) => ({ ok: true, seats });
+  const done = (n) => ({ ok: true, finished: Array(n).fill({}), handoffs: 0, complete: true });
+  const none = { ok: true, items: [] };
+  assert.equal(
+    leadLine(team(seat("working"), seat("asked", "dev.b")), done(2), none).words,
+    "1 of 2 agents is working. 1 is waiting for you. 2 pieces of work finished.",
+  );
+  assert.equal(
+    leadLine(team(seat("working"), seat("working", "dev.b")), done(0), none).words,
+    "All 2 agents are working.",
+  );
+  assert.equal(leadLine(team(seat("idle"), seat("idle", "dev.b")), done(0), none).idle, true);
+  const unread = leadLine(team(seat("idle")), done(0), { ok: false });
+  assert.equal(unread.idle, false, "an unread queue isn't an empty one");
+  assert.equal(unread.words, "Nobody is working right now.");
+  assert.equal(leadLine(team(seat("offline")), done(3), none).words, "This team is stopped.");
+  assert.equal(leadLine(null).words, "");
+});
+
+test("agents in order: the lead, then the rest, terminals last; and what each has in hand", () => {
+  const s = (logicalId, runtime = "codex") => ({ logicalId, runtime, session: `${logicalId}@t` });
+  assert.deepEqual(
+    inOrder([s("dev.shell", "terminal"), s("dev.impl"), s("orch.lead")]).map((x) => x.logicalId),
+    ["orch.lead", "dev.impl", "dev.shell"],
+  );
+  const work = { ok: true, items: [{ seat: "dev.impl@t", summary: "Build the page" }] };
+  assert.equal(doing(s("dev.impl"), work), "Build the page");
+  assert.equal(doing(s("orch.lead"), work), "");
+  assert.equal(doing(s("dev.impl"), { ok: false }), "");
+  assert.equal(
+    upFor("2026-12-24T12:00:00.000Z", Date.parse("2026-12-24T12:04:00.000Z")),
+    "Up for 4 min",
+  );
+  assert.equal(upFor(null), "");
+});
+
+test("work in hand: the newest taken row per seat of this team, and a failed read stays a reason", async () => {
+  const rows = [
+    { destinationSession: "dev-a@t", summary: "Old", tsUpdated: "2026-12-24T12:00:00.000Z" },
+    { destinationSession: "dev-a@t", summary: "New", tsUpdated: "2026-12-24T12:05:00.000Z" },
+    {
+      destinationSession: "dev-a@other",
+      summary: "Elsewhere",
+      tsUpdated: "2026-12-24T12:06:00.000Z",
+    },
+  ];
+  const w = await work("t", { run: async () => ({ ok: true, value: rows }) });
+  assert.deepEqual(
+    w.items.map((x) => [x.seat, x.summary]),
+    [["dev-a@t", "New"]],
+  );
+  const bad = await work("t", {
+    run: async () => ({ ok: false, reason: "rig-error", detail: "x" }),
+  });
+  assert.equal(bad.ok, false);
+  assert.equal((await work("--x")).reason, "bad-request");
+});
+
+test("both queue reads ask for every rig, so the answer doesn't depend on whose terminal started Studio", async () => {
+  const asked = [];
+  const run = async (args) => {
+    asked.push(args);
+    return { ok: true, value: [] };
+  };
+  await work("t", { run });
+  await outcomes("t", { since: "2026-12-24T12:00:00.000Z" }, { run });
+  const lists = asked.filter((a) => a[0] === "queue");
+  assert.equal(lists.length, 2);
+  assert.ok(lists.every((a) => a.includes("--all-rigs")));
 });
