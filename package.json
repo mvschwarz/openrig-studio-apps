@@ -31,7 +31,8 @@
       "content",
       "terminal",
       "accounts",
-      "rig-architect"
+      "rig-architect",
+      "observatory"
     ]
   },
   "devDependencies": {
@@ -47,6 +48,7 @@
     "apps/terminal/",
     "apps/accounts/",
     "apps/rig-architect/",
+    "apps/observatory/",
     "providers/lib/",
     "providers/studio-rig-architect/",
     "providers/studio-host/",
@@ -54,6 +56,7 @@
     "providers/studio-collab/README.md",
     "providers/studio-signin/",
     "providers/studio-secrets/",
+    "providers/studio-observatory/",
     "!**/test/",
     "!**/*.test.mjs",
     "!**/fixtures/",

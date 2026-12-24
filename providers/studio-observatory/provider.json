@@ -1,0 +1,14 @@
+{
+  "package": "@openrig/studio-observatory",
+  "run": {
+    "entry": "observatory-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": [
+    "/api/observatory/teams",
+    "/api/observatory/team",
+    "/api/observatory/work",
+    "/api/observatory/overhead",
+    "/api/observatory/outcomes"
+  ]
+}

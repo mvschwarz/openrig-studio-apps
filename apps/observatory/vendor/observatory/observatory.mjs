@@ -1,0 +1,593 @@
+// Observatory's page: a team you just started, live. Who's working, how much of its model spend goes on coordinating, and what it
+// finished, from this machine's OpenRig through the Observatory provider. Copyright 2026 mvschwarz. Licensed under the Apache
+// License, Version 2.0.
+//
+// It reads; it never changes the team. Every number says what it's made of, and anything it can't read says so instead of
+// drawing an empty panel or a zero. An agent can open a team, a seat or the method through the SDK's drive contract
+// (surface "observatory"), and the page reports what's on screen through focus.
+import {
+  CLASSES,
+  bucketWords,
+  callsOf,
+  clock,
+  doing,
+  focusKey,
+  focusTarget,
+  inOrder,
+  leadLine,
+  outcomesLine,
+  pct,
+  seatOverheadWords,
+  stateWords,
+  strips,
+  teamHeadline,
+  unreadable,
+  upFor,
+  workingLine,
+} from "/vendor/observatory/model.mjs?v=894542cacd53af49d21979b9e69fa6fae652b497e334bd978c4882643f13426f";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const BUCKETS = 24;
+const POLL = { team: 3000, work: 6000, overhead: 6000, outcomes: 15000, teams: 15000 };
+
+const st = {
+  teams: null,
+  rig: null,
+  team: null,
+  work: null,
+  overhead: null,
+  outcomes: null,
+  seat: null,
+  narration: "",
+  readAt: 0,
+  fixedTeam: false,
+};
+
+async function get(path) {
+  try {
+    const r = await fetch(path, { cache: "no-store" });
+    const body = await r
+      .json()
+      .catch(() => ({ ok: false, reason: "provider-error", detail: `HTTP ${r.status}` }));
+    return body && typeof body === "object" ? body : { ok: false, reason: "provider-error" };
+  } catch {
+    return {
+      ok: false,
+      reason: "provider-error",
+      detail: "the Observatory provider isn't answering",
+    };
+  }
+}
+const q = (o) =>
+  new URLSearchParams(
+    Object.entries(o).filter(([, v]) => v !== undefined && v !== null),
+  ).toString();
+// What finished is read from the overhead window's start, or, when that read failed (an older OpenRig, a timeout), from when the
+// team started: Finished doesn't wait on the overhead read.
+const since = () =>
+  st.overhead?.ok
+    ? st.overhead.window.since
+    : (st.teams?.ok ? st.teams.teams.find((t) => t.name === st.rig)?.startedAt : null) || null;
+
+// A read that fails keeps the last good answer on screen (a slow `rig` while a team starts must not blank the page); the
+// Live mark then turns to "Last read" so the person sees it's not fresh. Each read says whether it brought a fresh answer.
+const keep = (prev, r) => (r.ok || !prev?.ok ? r : prev);
+async function readTeams() {
+  const teams = await get("/api/observatory/teams");
+  if (!teams.ok && st.teams?.ok) return false;
+  st.teams = teams;
+  const names = teams.ok ? teams.teams.map((t) => t.name) : [];
+  // The team someone just started leads the list, so until the person (or an agent) picks one the page follows it: a team started
+  // while Observatory is open shows up on its own. A choice that was made stays while that team exists.
+  const next = st.fixedTeam && names.includes(st.rig) ? st.rig : (names[0] ?? null);
+  if (next !== st.rig) {
+    st.rig = next;
+    st.team = st.work = st.overhead = st.outcomes = null;
+    st.seat = null;
+    // What changed is judged within one team: another team's seats share logical ids (orch.lead) but not their history.
+    seen.clear();
+    lit.clear();
+  }
+  return teams.ok;
+}
+// Each read applies its answer only if the page still shows the team it asked about, so a slow answer never lands on another team.
+async function readTeam() {
+  const rig = st.rig;
+  if (!rig) return;
+  const r = await get(`/api/observatory/team?${q({ rig })}`);
+  if (st.rig === rig) st.team = keep(st.team, r);
+  return r.ok;
+}
+async function readWork() {
+  const rig = st.rig;
+  if (!rig) return;
+  const r = await get(`/api/observatory/work?${q({ rig })}`);
+  if (st.rig === rig) st.work = keep(st.work, r);
+  return r.ok;
+}
+async function readOverhead() {
+  const rig = st.rig;
+  if (!rig) return;
+  const r = await get(`/api/observatory/overhead?${q({ rig, buckets: BUCKETS })}`);
+  if (st.rig === rig) st.overhead = keep(st.overhead, r);
+  return r.ok;
+}
+async function readOutcomes() {
+  const rig = st.rig,
+    from = since();
+  if (!rig) return;
+  // Without a start time there is nothing to read from yet: said, not "Reading…" forever; each poll tries again.
+  if (!from) {
+    if (!st.outcomes?.ok)
+      st.outcomes = {
+        ok: false,
+        reason: "no-start",
+        detail: "when this team started isn't known yet",
+      };
+    return false;
+  }
+  const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
+  if (st.rig === rig) st.outcomes = keep(st.outcomes, r);
+  return r.ok;
+}
+
+// ---------------------------------------------------------------- drawing
+
+function drawHead() {
+  const sel = $("team");
+  const list = st.teams?.ok ? st.teams.teams : [];
+  sel.innerHTML = list.length
+    ? list
+        .map(
+          (t) =>
+            `<option value="${esc(t.name)}"${t.name === st.rig ? " selected" : ""}>${esc(t.name)}${t.running ? "" : " (stopped)"}</option>`,
+        )
+        .join("")
+    : `<option>${st.teams ? (st.teams.ok ? "No teams" : "Couldn't read teams") : "Reading…"}</option>`;
+  sel.disabled = list.length < 2;
+  const t = list.find((x) => x.name === st.rig);
+  const started = st.overhead?.ok ? st.overhead.window.since : t?.startedAt;
+  $("started").textContent = t && !t.running ? "Stopped" : upFor(started);
+  $("started").title = started ? `Started ${new Date(started).toLocaleString()}` : "";
+  const fresh = Date.now() - st.readAt < 15000;
+  $("live").className = `obs-live obs-meta${fresh ? "" : " stale"}`;
+  $("live-words").textContent = st.readAt
+    ? fresh
+      ? "Live"
+      : `Last read ${new Date(st.readAt).toLocaleTimeString()}`
+    : "Connecting…";
+}
+
+// What was on the page last time, so something that just changed can be marked once: an agent that started working, work that finished.
+const seen = new Map();
+const changed = (key, value) => {
+  const was = seen.get(key);
+  seen.set(key, value);
+  return was !== undefined && was !== value;
+};
+// The page redraws every few seconds, so a mark carries how far its glow has run (a negative delay) and plays once, to the end, across redraws.
+const GLOW_MS = 2600;
+const lit = new Map();
+const glow = (key, now, start = false) => {
+  if (start) lit.set(key, now);
+  const t = lit.get(key);
+  if (t === undefined) return "";
+  if (now - t >= GLOW_MS) {
+    lit.delete(key);
+    return "";
+  }
+  return ` just" style="animation-delay:-${now - t}ms`;
+};
+
+function drawLead() {
+  const l = leadLine(st.team, st.outcomes, st.work);
+  const lead =
+    st.team?.ok && st.team.seats.find((s) => String(s.logicalId).endsWith(".lead"))?.session;
+  $("lead").innerHTML = st.team?.ok
+    ? `${esc(l.words)}${l.idle ? ` <a href="/agents${lead ? `/${encodeURIComponent(lead)}` : ""}" target="_top">Give ${lead ? "the lead its" : "one a"} first task</a>` : ""}`
+    : st.rig || !st.teams
+      ? esc(unreadable(st.team, "your team"))
+      : st.teams.ok
+        ? `No team is running on this machine yet. Start one, and it shows up here.`
+        : esc(unreadable(st.teams, "the teams here"));
+}
+
+function drawTiles() {
+  const ov = st.overhead;
+  if (ov?.ok) {
+    const h = teamHeadline(ov);
+    $("overhead").innerHTML = h.value
+      ? `<div class="obs-split" role="img" aria-label="${esc(h.split.map((c) => `${c.plain} ${pct(c.share)}`).join(", "))}">${h.split
+          .filter((c) => c.share > 0)
+          .map((c) => `<span class="k-${c.key}" style="flex:${c.share}"></span>`)
+          .join("")}</div>
+         <ul class="obs-legend">${h.split
+           .filter((c) => c.share > 0)
+           .map(
+             (c) => `<li><b>${esc(pct(c.share))}</b><i class="k-${c.key}"></i>${esc(c.plain)}</li>`,
+           )
+           .join("")}</ul>
+         <p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""} <button class="obs-link" data-open="method">How it's measured</button></p>
+         <p class="obs-note">${esc(h.note)}</p>`
+      : `<p class="obs-note">${esc(h.words)}. ${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`;
+  } else
+    $("overhead").innerHTML =
+      `<p class="obs-problem">${esc(unreadable(ov, "coordination overhead"))}</p>`;
+
+  const o = st.outcomes;
+  if (o?.ok) {
+    const first = !seen.has("finished");
+    seen.set("finished", true);
+    $("outcomes").innerHTML =
+      (o.finished.length
+        ? `<ul class="obs-finished">${o.finished
+            .slice(0, 6)
+            .map((x) => {
+              const isNew = !first && !seen.has(`done ${x.id}`);
+              seen.set(`done ${x.id}`, true);
+              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
+            })
+            .join("")}</ul>`
+        : "") + `<p class="obs-note">${esc(outcomesLine(o))}</p>`;
+  } else
+    $("outcomes").innerHTML =
+      `<p class="${o ? "obs-problem" : "obs-note"}">${esc(o ? outcomesLine(o) : "Reading what the team finished…")}</p>`;
+}
+
+function drawSeats() {
+  const team = st.team;
+  if (!team?.ok) {
+    $("seats").innerHTML = "";
+    return;
+  }
+  const ovSeats = new Map((st.overhead?.ok ? st.overhead.seats : []).map((s) => [s.logicalId, s]));
+  const strip = st.overhead?.ok ? strips(st.overhead) : new Map();
+  const series = st.overhead?.ok ? (st.overhead.series ?? []) : [];
+  const now = Date.now();
+  // A young team's per-agent shares are nearly all reading in: the calls show, the percentages wait for a settled reading.
+  const young = st.overhead?.ok && teamHeadline(st.overhead).young;
+  const at = clock;
+  const rows = inOrder(team.seats).map((s) => {
+    const o = seatOverheadWords(ovSeats.get(s.logicalId));
+    const bars = strip.get(s.logicalId);
+    const [pod, ...rest] = String(s.logicalId).split(".");
+    const task = doing(s, st.work);
+    const plain = s.runtime === "terminal";
+    const waits = s.session && (s.state.kind === "asked" || s.state.kind === "prompt");
+    const stripHtml = bars
+      ? `<div class="obs-strip">${bars
+          .map(
+            (b, i) =>
+              `<div class="b" tabindex="0" data-tip="${esc(bucketWords(b))}" data-i="${i}" aria-label="${esc(bucketWords(b))}">${b.parts
+                .map(
+                  (p) =>
+                    `<span class="k-${p.key}" style="height:${(b.height * p.share * 100).toFixed(2)}%"></span>`,
+                )
+                .join("")}</div>`,
+          )
+          .join("")}</div>`
+      : `<span class="empty">${esc(plain ? "A terminal, not an agent" : o.note)}</span>`;
+    // Marked once when it starts working or takes up a new piece of work.
+    const started = changed(`state ${s.logicalId}`, s.state.kind) && s.state.kind === "working";
+    const tookUp = changed(`task ${s.logicalId}`, task) && !!task;
+    return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}${plain ? " plain" : ""}${glow(`seat ${s.logicalId}`, now, started || tookUp)}" data-seat="${esc(s.logicalId)}">
+      <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(rest.join(".") || pod)}${rest.length ? `<small>${esc(pod)}</small>` : ""}</div></div>
+      <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top" data-focus="agent">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
+      <div class="obs-stripcell">${stripHtml}</div>
+      <div class="obs-ov">${o.value ? `${young ? "" : `${esc(o.value)} overhead`}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
+    </div>`;
+  });
+  const axis = series.length
+    ? `<div class="obs-row obs-axisrow" aria-hidden="true"><div class="obs-key">${CLASSES.filter(
+        (c) => st.overhead.team?.shares?.[c.key] > 0,
+      )
+        .map((c) => `<span><i class="k-${c.key}"></i>${esc(c.plain)}</span>`)
+        .join(
+          "",
+        )}</div><div class="obs-axis"><span>${esc(at(series[0].from))}</span><span>${esc(at(series[series.length - 1].until))}</span></div><div></div></div>`
+    : "";
+  $("seats").innerHTML = rows.join("") + axis;
+}
+
+function drawMethod() {
+  const ov = st.overhead;
+  const body = $("method-body");
+  if (!ov?.ok) {
+    body.innerHTML = `<h2 tabindex="-1" id="method-title">How coordination overhead is measured</h2><p>${esc(unreadable(ov, "coordination overhead"))}</p>
+    <p style="margin-top:16px"><button class="or-btn small" id="close-method">Close</button></p>`;
+    $("close-method").onclick = () => closePanel();
+    return;
+  }
+  const m = ov.method;
+  body.innerHTML = `<h2 tabindex="-1" id="method-title">How coordination overhead is measured</h2>
+    <p>Every model call an agent makes is counted once, weighted by what it costs, and put in one class by what its tools did.
+    A call that only reads or thinks takes the class of the next thing it does. Overhead is coordinating plus reading in, out of everything. It counts cost, not usefulness: coordinating that saves rework still counts.</p>
+    <dl><dt>Overhead</dt><dd>${esc(m.headline)}</dd><dt>Unit</dt><dd>${esc(m.unit)}</dd><dt>Weight</dt><dd>${esc(m.weight)}</dd>
+    ${CLASSES.map((c) => `<dt><i class="k-${c.key}" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px"></i>${esc(c.plain)}</dt><dd>${esc(c.says)}</dd>`).join("")}</dl>
+    <p class="obs-note">${m.limits.map(esc).join(" ")}</p>
+    <h2 style="margin-top:18px">This reading</h2>
+    <p class="obs-note">From each agent's own transcript on this machine, since ${esc(new Date(ov.window.since).toLocaleString())}; read ${esc(new Date(ov.observedAt).toLocaleTimeString())}. Each call is classed from its tools as it is read; only counts and times are kept, and nothing an agent wrote is stored or shown.</p>
+    <table><thead><tr><th>Seat</th><th>Calls</th>${CLASSES.map((c) => `<th>${esc(c.plain)}</th>`).join("")}<th>Overhead</th></tr></thead><tbody>${ov.seats
+      .map((s) => {
+        const o = seatOverheadWords(s);
+        return s.shares
+          ? `<tr><td>${esc(s.logicalId)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
+          : `<tr><td>${esc(s.logicalId)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
+      })
+      .join("")}${
+      ov.team.shares
+        ? `<tr><td><b>Team</b></td><td>${callsOf(ov.team.tally)}</td>${CLASSES.map((c) => `<td>${pct(ov.team.shares[c.key])}</td>`).join("")}<td><b>${pct(ov.team.shares.overhead)}</b></td></tr>`
+        : ""
+    }</tbody></table>
+    <p style="margin-top:16px"><button class="or-btn small" id="close-method">Close</button></p>`;
+  $("close-method").onclick = () => closePanel();
+}
+
+function drawNarration() {
+  const n = $("narration");
+  n.hidden = !st.narration;
+  n.textContent = st.narration;
+}
+
+// Where keyboard focus was, said so it survives a redraw: an element with an id, or the nth focusable inside a seat's row (a strip
+// bucket, the agent link). The redraws replace the markup every few seconds, and without this a keyboard user is thrown out each time.
+// Each control is found again by its own key (focusKey in model.mjs), never by its position: a row that gains a link before its
+// buckets (an agent waiting at a prompt) would otherwise move focus onto a different control.
+function focusSpot() {
+  const el = document.activeElement;
+  if (!el || el === document.body) return null;
+  const row = el.closest?.(".obs-row[data-seat]");
+  return focusKey({
+    id: el.id,
+    i: el.dataset?.i,
+    focus: el.dataset?.focus,
+    seat: row?.dataset.seat,
+  });
+}
+function refocus(spot) {
+  if (!spot || (document.activeElement && document.activeElement !== document.body)) return;
+  const { id, row, within } = focusTarget(spot);
+  const el = id
+    ? document.getElementById(id)
+    : document.querySelector(`.obs-row[data-seat="${CSS.escape(row)}"]`)?.querySelector(within);
+  el?.focus({ preventScroll: true });
+}
+
+function draw() {
+  const spot = focusSpot();
+  drawHead();
+  drawLead();
+  drawTiles();
+  drawSeats();
+  drawNarration();
+  if ($("method").open) drawMethod();
+  refocus(spot);
+}
+
+// ---------------------------------------------------------------- interaction
+
+function openPanel(name) {
+  if (name === "method") {
+    drawMethod();
+    if (!$("method").open) $("method").showModal();
+    // Open at the top: showModal focuses the first control, the Close button at the end, which would scroll past the definition.
+    $("method").scrollTop = 0;
+    $("method-title")?.focus();
+  }
+  reportFocus();
+}
+function closePanel() {
+  if ($("method").open) $("method").close();
+  reportFocus();
+}
+document.addEventListener("click", (e) => {
+  const open = e.target.closest?.("[data-open]");
+  if (open) return openPanel(open.dataset.open);
+  const row = e.target.closest?.(".obs-row[data-seat]");
+  if (row) {
+    st.seat = st.seat === row.dataset.seat ? null : row.dataset.seat;
+    drawSeats();
+    reportFocus();
+  }
+});
+/** Show another team: drop the last one's answers and read the new one now. Not through refresh(), whose per-read guard would skip a
+ *  read still in flight for the old team (that answer is then dropped), leaving the new team unread until each schedule's next tick. */
+async function showTeam(rig) {
+  st.rig = rig;
+  st.fixedTeam = true;
+  st.team = st.work = st.overhead = st.outcomes = null;
+  seen.clear();
+  lit.clear();
+  st.seat = null;
+  draw();
+  // Done once its seats are read, which is all a drive op needs to check a seat; the slower reads draw as they land, and the focus is
+  // reported again once they have, so an agent sees the team's numbers too.
+  Promise.all([landed(readWork()), landed(readOverhead())])
+    .then(() => landed(readOutcomes()))
+    .then(() => st.rig === rig && reportFocus())
+    .catch(() => {});
+  await landed(readTeam());
+}
+
+$("team").addEventListener("change", async (e) => {
+  await showTeam(e.target.value);
+  draw();
+  reportFocus();
+});
+$("method").addEventListener("close", () => reportFocus());
+
+const tip = $("tip");
+function showTip(el) {
+  const words = el?.dataset?.tip;
+  if (!words) return hideTip();
+  tip.textContent = words;
+  tip.hidden = false;
+  const r = el.getBoundingClientRect();
+  tip.style.left = `${Math.min(window.innerWidth - 330, Math.max(8, r.left + r.width / 2 - 100))}px`;
+  tip.style.top = `${Math.max(8, r.top - 34)}px`;
+}
+function hideTip() {
+  tip.hidden = true;
+}
+document.addEventListener("pointerover", (e) => showTip(e.target.closest?.("[data-tip]")));
+document.addEventListener("focusin", (e) => showTip(e.target.closest?.("[data-tip]")));
+document.addEventListener("pointerout", (e) => {
+  if (!e.relatedTarget?.closest?.("[data-tip]")) hideTip();
+});
+
+// ---------------------------------------------------------------- reading on a schedule
+
+// One guard per read, not one for all: the four schedules share ticks (every 6 s and 15 s tick is also a 3 s tick), and with a
+// single guard the seat read, which fires first, made every other read skip, so overhead, outcomes and the team list were read
+// once at load and never again.
+const inFlight = new Set();
+// Each answer is drawn as it lands, so the agents show while the slower reads (outcomes waits for the overhead window) are still out:
+// on a busy machine that is seconds sooner than drawing once at the end of the whole round.
+const landed = (read) =>
+  read.then((fresh) => {
+    if (fresh === true) st.readAt = Date.now();
+    draw();
+    return fresh;
+  });
+async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]) {
+  const todo = which.filter((k) => !inFlight.has(k));
+  if (!todo.length) return;
+  for (const k of todo) inFlight.add(k);
+  const fresh = [];
+  try {
+    if (todo.includes("teams")) {
+      const was = st.rig;
+      fresh.push(await readTeams());
+      // A newly shown team is drawn empty ("Reading your team…") at once, so its name never sits over the last team's rows, and read
+      // at once rather than at each schedule's next tick.
+      if (st.rig !== was) {
+        draw();
+        for (const k of ["team", "work", "overhead", "outcomes"])
+          if (!todo.includes(k) && !inFlight.has(k)) {
+            todo.push(k);
+            inFlight.add(k);
+          }
+      }
+    }
+    fresh.push(
+      ...(await Promise.all([
+        todo.includes("team") && landed(readTeam()),
+        todo.includes("work") && landed(readWork()),
+        todo.includes("overhead") && landed(readOverhead()),
+      ])),
+    );
+    if (todo.includes("outcomes")) fresh.push(await landed(readOutcomes()));
+    if (fresh.some((x) => x === true)) st.readAt = Date.now();
+  } finally {
+    for (const k of todo) inFlight.delete(k);
+  }
+  draw();
+  // An agent beside the page sees the numbers as they change, not only after a click or an op.
+  reportFocus({ ifChanged: true });
+}
+const every = (ms, which) => setInterval(() => !document.hidden && refresh(which), ms);
+every(POLL.team, ["team"]);
+every(POLL.work, ["work"]);
+every(POLL.overhead, ["overhead"]);
+every(POLL.outcomes, ["outcomes"]);
+every(POLL.teams, ["teams"]);
+setInterval(drawHead, 5000);
+
+// ---------------------------------------------------------------- the agent beside it: drive and focus
+
+/** Apply one drive op: { open: { team?, seat?, panel? }, say? }. Unknown teams or seats say so rather than silently doing nothing. */
+async function apply(op) {
+  const open = op?.open && typeof op.open === "object" ? op.open : {};
+  if (typeof open.team === "string" && open.team !== st.rig) {
+    // The page's last list of teams answers it; the list is read again only for a team it doesn't have yet (just started).
+    const known = () => st.teams?.ok && st.teams.teams.some((t) => t.name === open.team);
+    if (!known()) await readTeams();
+    if (!known()) throw new Error(`no team "${open.team}" here`);
+    await showTeam(open.team);
+    // The person may have picked another team while the seats were read: the op is then out of date, not applied to that team.
+    if (st.rig !== open.team) throw new Error(`superseded: the page moved to ${st.rig} meanwhile`);
+  }
+  if (open.seat !== undefined) {
+    if (
+      open.seat !== null &&
+      !(st.team?.ok && st.team.seats.some((s) => s.logicalId === open.seat))
+    )
+      throw new Error(`no seat "${open.seat}" in ${st.rig}`);
+    st.seat = open.seat;
+  }
+  if (open.panel === "method") openPanel("method");
+  else if (open.panel === null) closePanel();
+  if (typeof op.say === "string") st.narration = op.say.slice(0, 400);
+  // An op that went through clears an earlier refusal; a line an agent chose to say stays until it says another.
+  else if (st.narration.startsWith("Not applied: ")) st.narration = "";
+  if (op.refresh) await refresh();
+  draw();
+  if (st.seat)
+    document
+      .querySelector(`.obs-row[data-seat="${CSS.escape(st.seat)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  reportFocus();
+}
+
+let lastFocus = "";
+function reportFocus({ ifChanged = false } = {}) {
+  const selection = [
+    st.rig && { kind: "team", id: st.rig },
+    st.seat && { kind: "seat", id: st.seat },
+  ].filter(Boolean);
+  const ov = st.overhead?.ok ? st.overhead : null;
+  const view = {
+    panel: $("method").open ? "method" : null,
+    team: st.rig,
+    seat: st.seat,
+    overhead: ov?.team.shares ? Math.round(ov.team.shares.overhead * 1000) / 1000 : null,
+    calls: ov ? callsOf(ov.team.tally) : null,
+    working: st.team?.ok ? workingLine(st.team.seats).words : null,
+    finished: st.outcomes?.ok ? st.outcomes.finished.length : null,
+    // The finished read stops at 500 rows across this machine: a count that may be short says so.
+    ...(st.outcomes?.ok && st.outcomes.complete === false ? { finishedCapped: true } : {}),
+  };
+  const body = JSON.stringify({ surface: "observatory", selection, view, by: "observatory" });
+  if (ifChanged && body === lastFocus) return;
+  lastFocus = body;
+  fetch("/api/focus", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  }).catch(() => {});
+}
+
+window.observatory = {
+  state: () => ({ team: st.rig, seat: st.seat, panel: $("method").open ? "method" : null }),
+  apply,
+  refresh,
+};
+
+(async () => {
+  // The drive channel starts listening at once, beside the first read, not after it: the SDK's first poll adopts whatever op is already
+  // there as "before this page" and never applies it, so on a busy machine (a first round of 5-10 s) an agent's op sent just after
+  // the page opened was recorded, acknowledged and then silently never applied.
+  refresh().then(reportFocus);
+  try {
+    const { driveSurface } = await import("/signal.js");
+    driveSurface({
+      surface: "observatory",
+      apply: async (op) => {
+        try {
+          await apply(op);
+        } catch (e) {
+          st.narration = `Not applied: ${e.message}`;
+          drawNarration();
+          throw e;
+        }
+      },
+    });
+  } catch {
+    // No drive channel here (an older Studio): the page works without an agent pointing at it.
+  }
+})();
