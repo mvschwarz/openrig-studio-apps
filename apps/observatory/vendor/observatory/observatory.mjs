@@ -360,8 +360,8 @@ async function showTeam(rig) {
   lit.clear();
   st.seat = null;
   draw();
-  const fresh = await Promise.all([readTeam(), readWork(), readOverhead()]);
-  fresh.push(await readOutcomes());
+  const fresh = await Promise.all([landed(readTeam()), landed(readWork()), landed(readOverhead())]);
+  fresh.push(await landed(readOutcomes()));
   if (fresh.some((x) => x === true)) st.readAt = Date.now();
 }
 
@@ -397,6 +397,14 @@ document.addEventListener("pointerout", (e) => {
 // single guard the seat read, which fires first, made every other read skip, so overhead, outcomes and the team list were read
 // once at load and never again.
 const inFlight = new Set();
+// Each answer is drawn as it lands, so the agents show while the slower reads (outcomes waits for the overhead window) are still out:
+// on a busy machine that is seconds sooner than drawing once at the end of the whole round.
+const landed = (read) =>
+  read.then((fresh) => {
+    if (fresh === true) st.readAt = Date.now();
+    draw();
+    return fresh;
+  });
 async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]) {
   const todo = which.filter((k) => !inFlight.has(k));
   if (!todo.length) return;
@@ -419,12 +427,12 @@ async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]
     }
     fresh.push(
       ...(await Promise.all([
-        todo.includes("team") && readTeam(),
-        todo.includes("work") && readWork(),
-        todo.includes("overhead") && readOverhead(),
+        todo.includes("team") && landed(readTeam()),
+        todo.includes("work") && landed(readWork()),
+        todo.includes("overhead") && landed(readOverhead()),
       ])),
     );
-    if (todo.includes("outcomes")) fresh.push(await readOutcomes());
+    if (todo.includes("outcomes")) fresh.push(await landed(readOutcomes()));
     if (fresh.some((x) => x === true)) st.readAt = Date.now();
   } finally {
     for (const k of todo) inFlight.delete(k);
