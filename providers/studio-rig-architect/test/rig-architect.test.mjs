@@ -533,3 +533,54 @@ test("a name on the machine comes with a free one to take; a stopped team starte
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("the name rule holds on the again path too; one start per name at a time; the free name fits; labels are checked", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
+  try {
+    const started = [];
+    const a = createRigArchitect({
+      rig: fakeRig().rig,
+      env: { HOME: home },
+      start: (j) => started.push(j),
+    });
+    for (const name of ["../../outside", "--help", ""])
+      assert.equal(
+        (await a.startTeam({ ...team(), name }, { again: true })).status,
+        400,
+        `again with ${JSON.stringify(name)}`,
+      );
+    // Two starts at once: one goes, the other is told it's already starting.
+    const both = await Promise.all([a.startTeam(team()), a.startTeam(team())]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [202, 409]);
+    assert.equal(started.length, 1);
+    // A start still running (its log has no end yet) holds the name; one left unended for long doesn't.
+    const log = path.join(teamsRoot({ HOME: home }), "pr-review-notes", "start.log");
+    fs.writeFileSync(log, "");
+    assert.match((await a.startTeam(team())).body.why, /already starting/);
+    const old = (Date.now() - 20 * 60_000) / 1000;
+    fs.utimesSync(log, old, old);
+    assert.equal((await a.startTeam(team())).status, 202);
+    // The free name never repeats the taken one, even at the 40-character limit, and never ends in a dash.
+    const long = "a".repeat(38) + "-b";
+    const c = await createRigArchitect({
+      rig: fakeRig({ existing: [long] }).rig,
+      env: { HOME: home },
+    }).check({ ...team(), name: long });
+    assert.notEqual(c.rename, long);
+    assert.ok(c.rename.length <= 40 && /^[a-z][a-z0-9-]*[a-z0-9]-2$/.test(c.rename), c.rename);
+    // A pod label too long, or not text, is a problem line, not a failure.
+    const t = team();
+    t.pods[0].label = "x".repeat(61);
+    assert.match(
+      teamProblems(t, new Set(["orchestrator", "independent-reviewer", "synthesizer"]))[0],
+      /label must be text of 60/,
+    );
+    t.pods[0].label = { not: "text" };
+    assert.match(
+      teamProblems(t, new Set(["orchestrator", "independent-reviewer", "synthesizer"]))[0],
+      /label must be text/,
+    );
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

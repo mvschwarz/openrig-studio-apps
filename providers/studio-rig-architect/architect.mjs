@@ -21,7 +21,15 @@ import { spawn } from "node:child_process";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
 import { rigJson } from "../lib/local-daemon.mjs";
-import { teamProblems, teamToSpec, partsFrom, rigAsTeam, seatState, seatWhy } from "./team.mjs";
+import {
+  NAME,
+  teamProblems,
+  teamToSpec,
+  partsFrom,
+  rigAsTeam,
+  seatState,
+  seatWhy,
+} from "./team.mjs";
 
 const MAX_BODY = 64 * 1024;
 const LIBRARY_MS = 60_000;
@@ -89,7 +97,7 @@ export function createRigArchitect({
     if (!rigs.ok) return { ok: false, why: "OpenRig's spec library couldn't be read just now." };
     const previews = [];
     for (const r of Array.isArray(rigs.value) ? rigs.value : []) {
-      const p = await rig(["specs", "preview", r.name, "--kind", "rig", "--json"]);
+      const p = await rig(["specs", "preview", "--kind", "rig", "--json", "--", r.name]);
       if (p.ok && Array.isArray(p.value?.pods))
         previews.push({
           ...p.value,
@@ -137,15 +145,17 @@ export function createRigArchitect({
     // name to take in one click (a second copy of a public rig needs one).
     const onMachine = await rigsOnMachine();
     if (onMachine?.has(t.name)) {
+      // The base is cut so "-<n>" still fits the 40-character name rule (and never ends in a dash): never the taken name itself.
       let n = 2;
-      while (onMachine.has(`${t.name}-${n}`) || startedHere(`${t.name}-${n}`)) n++;
+      const free = (k) => `${t.name.slice(0, 40 - `-${k}`.length).replace(/-+$/, "")}-${k}`;
+      while (onMachine.has(free(n)) || startedHere(free(n))) n++;
       return {
         ok: true,
         ready: false,
         problems: [
           `A rig called ${t.name} is already on this machine. Give this team another name.`,
         ],
-        rename: `${t.name}-${n}`.slice(0, 40),
+        rename: free(n),
       };
     }
     // Core's own plan, on a scratch copy of the file: the canvas never offers to start a team Core would refuse.
@@ -166,7 +176,38 @@ export function createRigArchitect({
     }
   }
 
+  // One start per team name at a time: a second click or call while the first is still on its way answers "already starting",
+  // so two `rig up` runs never race on the same spec and log.
+  const starting = new Set();
   async function startTeam(t, { again = false } = {}) {
+    // The name goes into a folder path and `rig up`'s arguments: the name rule holds on every path, again included.
+    if (!NAME.test(String(t?.name ?? "")))
+      return {
+        status: 400,
+        body: {
+          ok: false,
+          why: "The team's name must be lowercase letters, digits and dashes, starting with a letter (40 at most).",
+        },
+      };
+    if (starting.has(t.name))
+      return { status: 409, body: { ok: false, why: `${t.name} is already starting.` } };
+    starting.add(t.name);
+    try {
+      return await startOnce(t, { again });
+    } finally {
+      starting.delete(t.name);
+    }
+  }
+  async function startOnce(t, { again }) {
+    // A start of this name still running from an earlier answer (its `rig up` hasn't written how it ended): not a second one. A log
+    // left unended for longer than any start takes (a machine that went down mid-start) doesn't hold the name for ever.
+    const priorLog = path.join(teamsRoot(env), t.name, "start.log");
+    try {
+      if (endedOf(priorLog) === null && now() - fs.statSync(priorLog).mtimeMs < START_HELD_MS)
+        return { status: 409, body: { ok: false, why: `${t.name} is already starting.` } };
+    } catch {
+      // No log: never started from here.
+    }
     // Again: the person's own team, started from here and stopped since (`rig down`), comes back as the same rig with its seats.
     if (again) {
       const onMachine = await rigsOnMachine();
@@ -332,6 +373,8 @@ export function endedOf(logFile) {
 
 // `rig up` waits 120 s by default and then stops waiting (the launch goes on): a bigger team can take longer, so it waits longer here.
 const UP_FLAGS = ["--yes", "--json", "--timeout", "600"];
+/** How long an unended start log still means "starting" (longer than rig up's own wait above). */
+const START_HELD_MS = 15 * 60_000;
 
 /** `rig <args>` (an up) as its own process (it outlives this provider), its answer and exit code appended to the log. */
 export function startDetached({ args, log, cwd, env }) {

@@ -80,6 +80,10 @@ test("drive ops: show-team, use-rig, select and check; start is refused, so only
     note: "Added notes.",
   });
   assert.ok(applyOp({ op: "show-team" }).refused);
+  assert.ok(
+    applyOp({ op: "show-team", team: { name: "x", pods: [{ id: "a" }] } }).refused,
+    "a pod without its members list",
+  );
   const library = { rigs: [{ name: "code-review", team: team() }] };
   assert.equal(
     applyOp({ op: "use-rig", rig: "code-review" }, { library }).note,

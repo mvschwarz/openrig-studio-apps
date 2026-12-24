@@ -23,7 +23,7 @@ export const LIMITS = Object.freeze({
   summary: 300,
   label: 60,
 });
-const NAME = /^[a-z][a-z0-9-]{0,39}$/;
+export const NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const ID = /^[a-z][a-z0-9-]{0,23}$/;
 
 /** What's wrong with a team, as one-line reasons a page or an agent can act on ([] when it can be started). */
@@ -52,6 +52,8 @@ export function teamProblems(team, agents) {
       continue;
     }
     if (podIds.has(p.id)) out.push(`Two pods are called "${p.id}".`);
+    if (p.label != null && (typeof p.label !== "string" || p.label.length > LIMITS.label))
+      out.push(`The pod "${p.id}"'s label must be text of ${LIMITS.label} characters at most.`);
     podIds.add(p.id);
     const members = Array.isArray(p.members) ? p.members : [];
     if (!members.length) out.push(`The pod "${p.id}" has no seats.`);

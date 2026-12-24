@@ -117,7 +117,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=944ff9a2a01bf47149b0199ab9168fab3dfc14e42b716e5c754aa1666bf4a085";
-import { canvasHtml, changeNote, applyOp, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=39af74762629f9b8b5f3c9d79f053a52cdfd86d46973495781b032df8d8450fe";
+import { canvasHtml, changeNote, applyOp, drawable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=256d9543371b92518e0e249574eca8863ea369280bd0a5f71480ffa9c8bbcaa8";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -130,6 +130,8 @@ const state = { team: null, library: null, states: {}, fresh: new Set(), selecte
 // ---- the team: drawn, saved for the agent beside the app, checked by OpenRig
 let checkTimer = 0;
 function setTeam(team, note) {
+  // A team that can't be drawn (a malformed op, or a saved canvas from a bad write) is said, never drawn: the page keeps working.
+  if (team && !drawable(team)) { state.notes = ["That team couldn't be drawn: its pods and seats aren't lists.", ...state.notes].slice(0, 8); draw(); return; }
   const prev = state.team;
   state.team = team;
   const line = note || changeNote(prev, team, state.library?.parts ?? []);

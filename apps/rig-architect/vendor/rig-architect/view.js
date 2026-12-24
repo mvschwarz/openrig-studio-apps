@@ -123,12 +123,25 @@ export function changeNote(prev, next, parts = []) {
  *   { op: "check" }                   say what's wrong with the team now
  * Starting is never a drive op: only the person's own click starts a team. -> { team?, note?, select?, check?, refused? }
  */
+/** Shaped enough to draw: pods as a list, each with its seats as a list (the rules themselves are the provider's check). */
+export const drawable = (t) =>
+  !!t &&
+  typeof t === "object" &&
+  Array.isArray(t.pods) &&
+  t.pods.every(
+    (p) =>
+      p &&
+      typeof p === "object" &&
+      Array.isArray(p.members) &&
+      p.members.every((m) => m && typeof m === "object"),
+  );
+
 export function applyOp(op, { library = null } = {}) {
   if (!op || typeof op !== "object") return { refused: "Not an op." };
   if (op.op === "show-team")
-    return op.team && typeof op.team === "object"
+    return drawable(op.team)
       ? { team: op.team, note: typeof op.note === "string" ? op.note.slice(0, 200) : "" }
-      : { refused: "show-team needs a team." };
+      : { refused: "show-team needs a team: pods, each with its members as a list." };
   if (op.op === "use-rig") {
     const rig = library?.rigs?.find((r) => r.name === op.rig);
     return rig
