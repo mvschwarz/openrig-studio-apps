@@ -191,7 +191,8 @@ function draw() {
   requestAnimationFrame(() => { for (const p of live.values()) fit(p); });
 }
 $("pages").addEventListener("click", (e) => { const b = e.target.closest("[data-page]"); if (b) { state.page = Number(b.dataset.page); state.seat = ""; draw(); } });
-$("strip").addEventListener("click", (e) => { const b = e.target.closest("[data-show]"); if (b) { state.seat = b.dataset.show; draw(); } });
+// The strip's pane is the one shown: an enlarged pane that isn't it is let go (else draw() would hide the chosen one, and its Type end).
+$("strip").addEventListener("click", (e) => { const b = e.target.closest("[data-show]"); if (b) { state.seat = b.dataset.show; if (state.focus !== state.seat) state.focus = ""; draw(); } });
 
 // ---- one pane: the Studio's own terminal for that agent
 function agentOf(seat) { return state.agents.find((a) => a.id === seat); }

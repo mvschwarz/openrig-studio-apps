@@ -42,3 +42,8 @@ test("an address change applies its page: another rig opens on it, a page-only c
   assert.match(show, /\{ seat = "", focus = false, page = null \} = \{\}/);
   assert.match(show, /await loadLayout\(\{ page \}\);/, "showRig passes the page on; loadLayout lets a shown seat decide");
 });
+
+test("choosing another pane on a phone's strip lets go of the enlarged one, so the chosen pane is shown and can take typing", () => {
+  const strip = html.match(/\$\("strip"\)\.addEventListener\("click", [^\n]*/)[0];
+  assert.match(strip, /state\.seat = b\.dataset\.show; if \(state\.focus !== state\.seat\) state\.focus = ""; draw\(\);/);
+});
