@@ -436,7 +436,19 @@ const toggleKind = (k) => { const c = closedKinds(); c.has(k) ? c.delete(k) : c.
 const fmt = (iso) => new Date(iso).toLocaleString([], { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const whenWords = (i) => i.posted_at ? `posted ${fmt(i.posted_at)}` : i.scheduled_at ? `scheduled ${fmt(i.scheduled_at)}` : i.proposed_at ? `suggested ${fmt(i.proposed_at)}` : "";
 
+// Words typed in an open piece and not yet saved, kept when the Calendar takes the writing area (back to Calendar on a phone), with the
+// version they were typed against. They go back into the editors only when the piece is still at that version; if it was saved since
+// (by its writer, say), they're shown beside the new words, read-only, so nothing typed is lost and nothing newer is overwritten.
+const keptDrafts = new Map();
+function keepDraft() {
+  const i = current && editors.size ? allItems().find((x) => keyOf(x) === current) : null;
+  if (!i?.piece) return;
+  const d = {};
+  for (const [slug, ed] of editors) if (ed.value !== (P.section(i.piece, slug)?.text ?? "")) d[slug] = ed.value;
+  if (Object.keys(d).length) keptDrafts.set(current, { mtime: i.mtime ?? null, d });
+}
 function calHtml(items) {
+  keepDraft();
   const c = C.calendar(items, { tz: TZ });
   const entry = (it, head, sub) => `<button type="button" class="row${it.standing?.tone === "ask" || it.standing?.stale ? " ask" : ""}" data-key="${esc(keyOf(it))}"><b>${esc(head)}</b><span class="st ${esc(it.standing?.tone || "")}">${esc(it.standing?.label || "")}</span>${sub ? ` <span class="meta">${esc(sub)}</span>` : ""}</button>`;
   shownKey = null;   // the calendar has the writing area now, so reopening a piece shows its waiting mark again
@@ -532,12 +544,14 @@ async function openPiece(e) {
   // One whose header doesn't say its kind (a note filed with no header): say how to fix it, where the format is written down.
   if (e.bad) { $("detail").innerHTML = `<h2>${esc(e.title)}</h2><p class="notice bad">This piece can't be shown: ${esc(e.bad)}.</p>${!e.kind && typeof e.text === "string" ? `<p class="meta">${esc(NO_KIND)}</p>` : ""}<p class="meta">${esc(e.path)}</p>`; return; }
   const ps = e.src, r = P.rolesOf(e.piece), s = e.standing, canWrite = ps.canWrite;
+  const kept = keptDrafts.get(e.key), restore = kept && canWrite && kept.mtime != null && kept.mtime === e.mtime ? kept.d : null, stale = kept && !restore ? kept.d : null;
   let was = null;
   if (s.stale && e.approval?.snapshot && ps.readRev) { try { const t = await ps.readRev(e.path, e.approval.snapshot); if (typeof t === "string") was = P.parsePiece(t); } catch { was = null; } }
   if (current !== e.key) return;   // another piece was chosen while this one read: never draw over it
   const part = (x) => {
     const before = was ? P.section(was, x.slug) : null;
-    return `<div class="part"><h3>${esc(x.title)}</h3><div class="mded" data-slug="${esc(x.slug)}"></div>${
+    return `<div class="part"><h3>${esc(x.title)}</h3><div class="mded" data-slug="${esc(x.slug)}"></div>${stale?.[x.slug] != null
+      ? `<details class="kept" open><summary class="meta">Your unsaved words from before. This piece was saved since, so they weren't put back.</summary><pre class="loose">${esc(stale[x.slug])}</pre></details>` : ""}${
       before && before.text !== x.text ? `<p class="meta">Changed since it was approved:</p>${wordsHtml(before.text, x.text)}` : ""}</div>`;
   };
   const fb = r.feedback ? P.feedbackOf(r.feedback.text) : [];
@@ -564,9 +578,10 @@ async function openPiece(e) {
   versionsInto(e);
   const mine = ++mounts, E = await editorReady;
   if (mine !== mounts || current !== e.key) return;   // a later draw (another piece, or this one again) mounts its own
+  keptDrafts.delete(e.key);   // put back (restore) or shown (stale) now; either way it's this draw's
   for (const el of document.querySelectorAll("#detail .mded[data-slug]")) {
     const x = [r.summary, ...r.writing].find((s) => s && s.slug === el.dataset.slug);
-    if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, x.text, { readOnly: !canWrite, label: x.title }));
+    if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, restore?.[x.slug] ?? x.text, { readOnly: !canWrite, label: x.title }));
   }
 }
 async function actPiece(e, what) {
@@ -832,6 +847,7 @@ function repliesView() {
     <p class="meta keys">Keys: <b>y</b> approve · <b>e</b> fix and approve · <b>r</b> rewrite with a note · <b>s</b> skip · <b>u</b> undo the last</p></div>`);
   const sel = $("rqbatch"); if (sel) sel.onchange = () => { sitting.batch = sel.value; sitting.skipped.clear(); repliesView(); };
   const r = queue[0];
+  sitting.card = r ?? null;   // the card on screen: a key acts on exactly this one, never on a record refreshed since it was drawn
   $("detail").innerHTML = (r ? replyCard(r) : `<h2>Nothing to review in this batch</h2><p class="meta">${sitting.skipped.size ? "The ones you skipped stay waiting for a later batch." : "New replies show here when the writers ask."}</p>`)
     + `<div id="rqsaid" role="status"></div>` + digestHtml(all, today);
   wireCard(r);
@@ -873,8 +889,9 @@ document.addEventListener("keydown", (ev) => {
   if (view !== "replies" || ev.metaKey || ev.ctrlKey || ev.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName ?? "") || document.activeElement?.isContentEditable) return;   // keys off while typing (an editor included)
   if (!["y", "e", "r", "s", "u"].includes(ev.key)) return;
   ev.preventDefault();
-  const r = waitingReplies().filter((x) => batchOf(x) === sitting.batch && x.piece.header["deferred-in"] !== sitting.batch && !sitting.skipped.has(x.key))[0];
-  rqKey(ev.key, r);
+  // The card on screen (its words and its saved version): a newer save since it was drawn makes the decision's write refuse (it names
+  // the version it read), and the card is drawn again as it is now, so a key never approves words the person hasn't seen.
+  rqKey(ev.key, sitting.card);
 });
 // An edit whose words are the reply's own, unchanged, is approved as written (it counts as such in the approved-as-written figures).
 const approveEdit = (r, words) => (String(words).trim() === String(P.section(r.piece, "reply")?.text ?? "").trim() ? decide(r, "approved") : decide(r, "edited", { reply: words }));
