@@ -31,7 +31,8 @@
       "content",
       "terminal",
       "accounts",
-      "rig-architect"
+      "rig-architect",
+      "observatory"
     ]
   },
   "devDependencies": {

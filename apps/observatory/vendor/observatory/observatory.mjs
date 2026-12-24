@@ -1,0 +1,411 @@
+// Observatory's page: a team you just started, live. Who's working, how much of its model spend goes on coordinating, and what it
+// finished, from this machine's OpenRig through the Observatory provider. Copyright 2026 mvschwarz. Licensed under the Apache
+// License, Version 2.0.
+//
+// It reads; it never changes the team. Every number says what it's made of, and anything it can't read says so instead of
+// drawing an empty panel or a zero. An agent can open a team, a seat or the method through the SDK's drive contract
+// (surface "observatory"), and the page reports what's on screen through focus.
+import {
+  CLASSES,
+  bucketWords,
+  callsOf,
+  outcomesLine,
+  pct,
+  seatOverheadWords,
+  stateWords,
+  strips,
+  teamHeadline,
+  unreadable,
+  workingLine,
+} from "/vendor/observatory/model.mjs?v=f54afd753b9561eec7d91da7ef5fb86bf703e4d06c832aca5377bd9e2d384e5f";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const BUCKETS = 24;
+const POLL = { team: 3000, overhead: 6000, outcomes: 15000, teams: 15000 };
+
+const st = {
+  teams: null,
+  rig: null,
+  team: null,
+  overhead: null,
+  outcomes: null,
+  seat: null,
+  narration: "",
+  readAt: 0,
+  fixedTeam: false,
+};
+
+async function get(path) {
+  try {
+    const r = await fetch(path, { cache: "no-store" });
+    const body = await r
+      .json()
+      .catch(() => ({ ok: false, reason: "provider-error", detail: `HTTP ${r.status}` }));
+    return body && typeof body === "object" ? body : { ok: false, reason: "provider-error" };
+  } catch {
+    return {
+      ok: false,
+      reason: "provider-error",
+      detail: "the Observatory provider isn't answering",
+    };
+  }
+}
+const q = (o) =>
+  new URLSearchParams(
+    Object.entries(o).filter(([, v]) => v !== undefined && v !== null),
+  ).toString();
+const since = () => (st.overhead?.ok ? st.overhead.window.since : null);
+
+async function readTeams() {
+  st.teams = await get("/api/observatory/teams");
+  const names = st.teams.ok ? st.teams.teams.map((t) => t.name) : [];
+  // The team someone just started leads the list; a choice the person (or an agent) made stays while that team exists.
+  if (!st.rig || !names.includes(st.rig)) {
+    if (!st.fixedTeam || !names.includes(st.rig)) st.rig = names[0] ?? null;
+  }
+}
+async function readTeam() {
+  if (st.rig) st.team = await get(`/api/observatory/team?${q({ rig: st.rig })}`);
+}
+async function readOverhead() {
+  if (st.rig)
+    st.overhead = await get(`/api/observatory/overhead?${q({ rig: st.rig, buckets: BUCKETS })}`);
+}
+async function readOutcomes() {
+  if (st.rig && since())
+    st.outcomes = await get(`/api/observatory/outcomes?${q({ rig: st.rig, since: since() })}`);
+}
+
+// ---------------------------------------------------------------- drawing
+
+function drawHead() {
+  const sel = $("team");
+  const list = st.teams?.ok ? st.teams.teams : [];
+  sel.innerHTML = list.length
+    ? list
+        .map(
+          (t) =>
+            `<option value="${esc(t.name)}"${t.name === st.rig ? " selected" : ""}>${esc(t.name)}${t.running ? "" : " (stopped)"}</option>`,
+        )
+        .join("")
+    : `<option>${st.teams ? "No teams" : "Reading…"}</option>`;
+  sel.disabled = list.length < 2;
+  const t = list.find((x) => x.name === st.rig);
+  const started = st.overhead?.ok ? st.overhead.window.since : t?.startedAt;
+  $("started").textContent = started
+    ? `Started ${new Date(started).toLocaleString([], { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" })}`
+    : "";
+  const fresh = Date.now() - st.readAt < 15000;
+  $("live").className = `obs-live obs-meta${fresh ? "" : " stale"}`;
+  $("live-words").textContent = st.readAt
+    ? fresh
+      ? "Live"
+      : `Last read ${new Date(st.readAt).toLocaleTimeString()}`
+    : "Connecting…";
+}
+
+function drawTiles() {
+  // Working now
+  const team = st.team;
+  if (team?.ok) {
+    const w = workingLine(team.seats);
+    $("working").innerHTML =
+      `<div class="obs-big">${w.working}<small>of ${w.of} working</small></div><p class="obs-note">${esc(w.words)}</p>`;
+  } else
+    $("working").innerHTML = `<p class="obs-problem">${esc(unreadable(team, "who's working"))}</p>`;
+
+  // Coordination overhead
+  const ov = st.overhead;
+  if (ov?.ok) {
+    const h = teamHeadline(ov);
+    $("overhead").innerHTML = h.value
+      ? `<div class="obs-big">${esc(h.value)}<small>${esc(h.words)}</small></div>
+         <div class="obs-split" role="img" aria-label="${esc(h.split.map((c) => `${c.name} ${pct(c.share)}`).join(", "))}">${h.split
+           .filter((c) => c.share > 0)
+           .map(
+             (c) =>
+               `<span class="k-${c.key}" style="flex:${c.share}" title="${esc(`${c.name}: ${pct(c.share)}`)}"></span>`,
+           )
+           .join("")}</div>
+         <ul class="obs-legend">${h.split.map((c) => `<li><i class="k-${c.key}"></i>${esc(c.name)} ${esc(pct(c.share))}</li>`).join("")}</ul>
+         <p class="obs-note${h.young ? " young" : ""}">${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`
+      : `<div class="obs-big">–</div><p class="obs-note">${esc(h.words)}. ${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`;
+  } else
+    $("overhead").innerHTML =
+      `<p class="obs-problem">${esc(unreadable(ov, "coordination overhead"))}</p>`;
+
+  // Finished
+  const o = st.outcomes;
+  if (o?.ok) {
+    $("outcomes").innerHTML =
+      `<div class="obs-big">${o.finished.length}<small>finished</small></div><p class="obs-note">${esc(outcomesLine(o))}</p>${
+        o.finished.length
+          ? `<ul class="obs-finished">${o.finished
+              .slice(0, 4)
+              .map(
+                (x) =>
+                  `<li title="${esc(x.summary)}">${esc(x.summary || x.id)}<small>${esc(String(x.by).split("@")[0])}</small></li>`,
+              )
+              .join("")}</ul>`
+          : ""
+      }`;
+  } else
+    $("outcomes").innerHTML =
+      `<p class="${o ? "obs-problem" : "obs-note"}">${esc(o ? outcomesLine(o) : "Reading what the team finished…")}</p>`;
+}
+
+function drawSeats() {
+  const team = st.team;
+  if (!team?.ok) {
+    $("seats").innerHTML =
+      `<h2>Seats</h2><p class="obs-note" style="margin:8px 16px">${esc(unreadable(team, "the team's seats"))}</p>`;
+    return;
+  }
+  const ovSeats = new Map((st.overhead?.ok ? st.overhead.seats : []).map((s) => [s.logicalId, s]));
+  const strip = st.overhead?.ok ? strips(st.overhead) : new Map();
+  const series = st.overhead?.ok ? (st.overhead.series ?? []) : [];
+  const now = Date.now();
+  const rows = team.seats.map((s) => {
+    const o = seatOverheadWords(ovSeats.get(s.logicalId));
+    const bars = strip.get(s.logicalId);
+    const stripHtml = bars
+      ? bars
+          .map(
+            (b, i) =>
+              `<div class="b" tabindex="0" data-tip="${esc(bucketWords(b))}" data-i="${i}" aria-label="${esc(bucketWords(b))}">${b.parts
+                .map(
+                  (p) =>
+                    `<span class="k-${p.key}" style="height:${(b.height * p.share * 100).toFixed(2)}%"></span>`,
+                )
+                .join("")}</div>`,
+          )
+          .join("")
+      : `<span class="empty">${esc(o.note)}</span>`;
+    return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}" data-seat="${esc(s.logicalId)}">
+      <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(s.logicalId)}</div>
+        <div class="obs-state"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${esc(stateWords(s.state, now))}</div></div>
+      <div class="obs-stripcell"><div class="obs-strip">${stripHtml}</div></div>
+      <div class="obs-ov">${o.value ? `<b>${esc(o.value)}</b>` : ""}<small>${esc(o.value ? `coordinating · ${o.note}` : bars ? o.note : "")}</small></div>
+    </div>`;
+  });
+  const axis = series.length
+    ? `<div class="obs-row" aria-hidden="true" style="padding-top:0"><div></div><div class="obs-axis"><span>${esc(new Date(series[0].from).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span><span>model spend over time, by class</span><span>${esc(new Date(series[series.length - 1].until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span></div><div></div></div>`
+    : "";
+  $("seats").innerHTML = `<h2>Seats · ${team.seats.length}</h2>${rows.join("")}${axis}`;
+}
+
+function drawMethod() {
+  const ov = st.overhead;
+  const body = $("method-body");
+  if (!ov?.ok) {
+    body.innerHTML = `<p>${esc(unreadable(ov, "coordination overhead"))}</p>`;
+    return;
+  }
+  const m = ov.method;
+  body.innerHTML = `<h2>How coordination overhead is measured</h2>
+    <p>Every model call an agent makes is counted once, weighted by what it costs, and put in one class by what its tools did.
+    A call that only reads or thinks takes the class of the next thing it does. Overhead is coordination plus orientation, out of everything.</p>
+    <dl><dt>Overhead</dt><dd>${esc(m.headline)}</dd><dt>Unit</dt><dd>${esc(m.unit)}</dd><dt>Weight</dt><dd>${esc(m.weight)}</dd>
+    ${CLASSES.map((c) => `<dt><i class="k-${c.key}" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px"></i>${esc(c.name)}</dt><dd>${esc(c.says)}</dd>`).join("")}</dl>
+    <p class="obs-note">${m.limits.map(esc).join(" ")}</p>
+    <h2 style="margin-top:18px">This reading</h2>
+    <p class="obs-note">From each agent's own transcript on this machine, since ${esc(new Date(ov.window.since).toLocaleString())}; read ${esc(new Date(ov.observedAt).toLocaleTimeString())}. Only counts and times are read, never what was written.</p>
+    <table><thead><tr><th>Seat</th><th>Calls</th>${CLASSES.map((c) => `<th>${esc(c.name)}</th>`).join("")}<th>Overhead</th></tr></thead><tbody>${ov.seats
+      .map((s) => {
+        const o = seatOverheadWords(s);
+        return s.shares
+          ? `<tr><td>${esc(s.logicalId)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
+          : `<tr><td>${esc(s.logicalId)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
+      })
+      .join("")}${
+      ov.team.shares
+        ? `<tr><td><b>Team</b></td><td>${callsOf(ov.team.tally)}</td>${CLASSES.map((c) => `<td>${pct(ov.team.shares[c.key])}</td>`).join("")}<td><b>${pct(ov.team.shares.overhead)}</b></td></tr>`
+        : ""
+    }</tbody></table>
+    <p style="margin-top:16px"><button class="or-btn small" id="close-method">Close</button></p>`;
+  $("close-method").onclick = () => closePanel();
+}
+
+function drawNarration() {
+  const n = $("narration");
+  n.hidden = !st.narration;
+  n.textContent = st.narration;
+}
+
+function draw() {
+  drawHead();
+  drawTiles();
+  drawSeats();
+  drawNarration();
+  if ($("method").open) drawMethod();
+}
+
+// ---------------------------------------------------------------- interaction
+
+function openPanel(name) {
+  if (name === "method") {
+    drawMethod();
+    if (!$("method").open) $("method").showModal();
+  }
+  reportFocus();
+}
+function closePanel() {
+  if ($("method").open) $("method").close();
+  reportFocus();
+}
+document.addEventListener("click", (e) => {
+  const open = e.target.closest?.("[data-open]");
+  if (open) return openPanel(open.dataset.open);
+  const row = e.target.closest?.(".obs-row[data-seat]");
+  if (row) {
+    st.seat = st.seat === row.dataset.seat ? null : row.dataset.seat;
+    drawSeats();
+    reportFocus();
+  }
+});
+$("team").addEventListener("change", async (e) => {
+  st.rig = e.target.value;
+  st.fixedTeam = true;
+  st.team = st.overhead = st.outcomes = null;
+  st.seat = null;
+  draw();
+  await refresh();
+  reportFocus();
+});
+$("method").addEventListener("close", () => reportFocus());
+
+const tip = $("tip");
+function showTip(el) {
+  const words = el?.dataset?.tip;
+  if (!words) return hideTip();
+  tip.textContent = words;
+  tip.hidden = false;
+  const r = el.getBoundingClientRect();
+  tip.style.left = `${Math.min(window.innerWidth - 330, Math.max(8, r.left + r.width / 2 - 100))}px`;
+  tip.style.top = `${Math.max(8, r.top - 34)}px`;
+}
+function hideTip() {
+  tip.hidden = true;
+}
+document.addEventListener("pointerover", (e) => showTip(e.target.closest?.("[data-tip]")));
+document.addEventListener("focusin", (e) => showTip(e.target.closest?.("[data-tip]")));
+document.addEventListener("pointerout", (e) => {
+  if (!e.relatedTarget?.closest?.("[data-tip]")) hideTip();
+});
+
+// ---------------------------------------------------------------- reading on a schedule
+
+let busy = false;
+async function refresh(which = ["teams", "team", "overhead", "outcomes"]) {
+  if (busy) return;
+  busy = true;
+  try {
+    if (which.includes("teams")) await readTeams();
+    await Promise.all([
+      which.includes("team") && readTeam(),
+      which.includes("overhead") && readOverhead(),
+    ]);
+    if (which.includes("outcomes")) await readOutcomes();
+    if (st.team?.ok || st.overhead?.ok) st.readAt = Date.now();
+  } finally {
+    busy = false;
+  }
+  draw();
+}
+const every = (ms, which) => setInterval(() => !document.hidden && refresh(which), ms);
+every(POLL.team, ["team"]);
+every(POLL.overhead, ["overhead"]);
+every(POLL.outcomes, ["outcomes"]);
+every(POLL.teams, ["teams"]);
+setInterval(drawHead, 5000);
+
+// ---------------------------------------------------------------- the agent beside it: drive and focus
+
+/** Apply one drive op: { open: { team?, seat?, panel? }, say? }. Unknown teams or seats say so rather than silently doing nothing. */
+async function apply(op) {
+  const open = op?.open && typeof op.open === "object" ? op.open : {};
+  if (typeof open.team === "string" && open.team !== st.rig) {
+    await readTeams();
+    if (!st.teams?.ok || !st.teams.teams.some((t) => t.name === open.team))
+      throw new Error(`no team "${open.team}" here`);
+    st.rig = open.team;
+    st.fixedTeam = true;
+    st.team = st.overhead = st.outcomes = null;
+    st.seat = null;
+    await refresh(["team", "overhead", "outcomes"]);
+  }
+  if (open.seat !== undefined) {
+    if (
+      open.seat !== null &&
+      !(st.team?.ok && st.team.seats.some((s) => s.logicalId === open.seat))
+    )
+      throw new Error(`no seat "${open.seat}" in ${st.rig}`);
+    st.seat = open.seat;
+  }
+  if (open.panel === "method") openPanel("method");
+  else if (open.panel === null) closePanel();
+  if (typeof op.say === "string") st.narration = op.say.slice(0, 400);
+  if (op.refresh) await refresh();
+  draw();
+  if (st.seat)
+    document
+      .querySelector(`.obs-row[data-seat="${CSS.escape(st.seat)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  reportFocus();
+}
+
+function reportFocus() {
+  const selection = [
+    st.rig && { kind: "team", id: st.rig },
+    st.seat && { kind: "seat", id: st.seat },
+  ].filter(Boolean);
+  const ov = st.overhead?.ok ? st.overhead : null;
+  const view = {
+    panel: $("method").open ? "method" : null,
+    team: st.rig,
+    seat: st.seat,
+    overhead: ov?.team.shares ? Math.round(ov.team.shares.overhead * 1000) / 1000 : null,
+    calls: ov ? callsOf(ov.team.tally) : null,
+    working: st.team?.ok ? workingLine(st.team.seats).words : null,
+    finished: st.outcomes?.ok ? st.outcomes.finished.length : null,
+  };
+  fetch("/api/focus", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ surface: "observatory", selection, view, by: "observatory" }),
+  }).catch(() => {});
+}
+
+window.observatory = {
+  state: () => ({ team: st.rig, seat: st.seat, panel: $("method").open ? "method" : null }),
+  apply,
+  refresh,
+};
+
+(async () => {
+  await refresh();
+  reportFocus();
+  try {
+    const { driveSurface } = await import("/signal.js");
+    driveSurface({
+      surface: "observatory",
+      apply: async (op) => {
+        try {
+          await apply(op);
+        } catch (e) {
+          st.narration = `Not applied: ${e.message}`;
+          drawNarration();
+          throw e;
+        }
+      },
+    });
+    $("drive").textContent = "An agent can point you at a team, a seat or the method here.";
+  } catch {
+    $("drive").textContent = "";
+  }
+})();

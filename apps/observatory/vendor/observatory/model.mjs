@@ -1,0 +1,201 @@
+// Observatory's words and numbers: pure functions from the provider's answers to what the page says. No DOM here, so the
+// tests can check every sentence the page can show. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+
+/** The four classes a model call is counted in, in the order the page draws them (production first, overhead last). */
+export const CLASSES = Object.freeze([
+  {
+    key: "P",
+    name: "Production",
+    says: "changing files, building, testing, committing, delegating work",
+  },
+  { key: "H", name: "With a person", says: "talking with a person, with no other action" },
+  {
+    key: "O",
+    name: "Orientation",
+    says: "re-reading who it is and what it knows, restoring after a restart",
+  },
+  {
+    key: "C",
+    name: "Coordination",
+    says: "messages, the queue, reading other agents' state, replying to them",
+  },
+]);
+
+/** A reading this young moves a lot: below this many model calls the page says so beside the number. */
+export const YOUNG_CALLS = 100;
+
+export const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "");
+
+const ago = (iso, now) => {
+  const t = Date.parse(iso ?? "");
+  if (!Number.isFinite(t)) return "";
+  const m = Math.max(0, Math.round((now - t) / 60000));
+  return m < 1
+    ? "now"
+    : m < 60
+      ? `${m} min`
+      : m < 1440
+        ? `${Math.round(m / 60)} h`
+        : `${Math.round(m / 1440)} d`;
+};
+const clock = (iso) => {
+  const d = new Date(iso ?? "");
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+};
+
+/** A seat's state in the words Studio's Agents pages use: "Working · 2 min", "Waiting at a prompt · 1 min", "Needs you",
+ *  "Idle since 12:05", "Offline", "Running" (on, with no activity reported). */
+export function stateWords(state, now = Date.now()) {
+  const at = (w) => {
+    const a = ago(state?.at, now);
+    return a ? `${w} · ${a}` : w;
+  };
+  switch (state?.kind) {
+    case "working":
+      return at("Working");
+    case "prompt":
+      return at("Waiting at a prompt");
+    case "asked":
+      return at("Needs you");
+    case "idle": {
+      const c = clock(state.at);
+      return c ? `Idle since ${c}` : "Idle";
+    }
+    case "offline":
+      return "Offline";
+    default:
+      return "Running";
+  }
+}
+
+/** "2 of 3 working" for the team's line, counting only agent seats (a plain terminal isn't an agent). */
+export function workingLine(seats) {
+  const agents = (seats ?? []).filter((s) => s.runtime !== "terminal");
+  const n = agents.filter((s) => s.state?.kind === "working").length;
+  const waiting = agents.filter(
+    (s) => s.state?.kind === "prompt" || s.state?.kind === "asked",
+  ).length;
+  return {
+    working: n,
+    of: agents.length,
+    waiting,
+    words: agents.length
+      ? `${n} of ${agents.length} working${waiting ? `, ${waiting} waiting for you` : ""}`
+      : "No agents in this team",
+  };
+}
+
+const UNMEASURED = Object.freeze({
+  runtime_not_measured: "Not measured: a terminal, not an agent",
+  no_transcript_recorded: "Not measured yet: no model calls recorded",
+  transcript_unreadable: "Not measured: its transcript couldn't be read",
+});
+
+/** What a seat's overhead cell says: its share, or why there is none (never 0% for "no reading"). */
+export function seatOverheadWords(s) {
+  if (!s) return { value: "", note: "Not read yet" };
+  if (s.status === "measured" && s.shares) {
+    const calls = callsOf(s.tally);
+    return {
+      value: pct(s.shares.overhead),
+      note: `${calls} call${calls === 1 ? "" : "s"}${s.rough ? " · rough (Codex)" : ""}`,
+    };
+  }
+  if (s.status === "no_calls") return { value: "", note: "No model calls in this window" };
+  return { value: "", note: UNMEASURED[s.reason] ?? "Not measured" };
+}
+
+export const callsOf = (tally) =>
+  tally ? Object.values(tally.calls ?? {}).reduce((a, b) => a + (Number(b) || 0), 0) : 0;
+
+/** The team's headline, with the young-reading caution and what it's out of. Null shares: not measurable yet, said in words. */
+export function teamHeadline(reading) {
+  const t = reading?.team;
+  if (!t?.shares) {
+    return {
+      value: null,
+      words: "Not measurable yet",
+      note: "No model calls read in this window yet. It fills in as the team works.",
+    };
+  }
+  const calls = callsOf(t.tally);
+  const young = calls < YOUNG_CALLS;
+  return {
+    value: pct(t.shares.overhead),
+    words: "of the team's model spend went on coordinating",
+    split: CLASSES.map((c) => ({ ...c, share: t.shares[c.key] })),
+    note: `${calls} model call${calls === 1 ? "" : "s"} from ${t.seatsMeasured} agent${t.seatsMeasured === 1 ? "" : "s"}${t.seatsRough ? `, ${t.seatsRough} on Codex (rough)` : ""}.${
+      young ? " Early reading: with this few calls it can move by ten points or more." : ""
+    }`,
+    young,
+  };
+}
+
+/** The strip for each seat: one column per bucket, its height the bucket's cost relative to the busiest bucket of any seat, split
+ *  by class in the page's order. Empty buckets stay empty (no call then), never a zero-height bar that reads as data. */
+export function strips(reading) {
+  const seats = reading?.seats ?? [];
+  let max = 0;
+  for (const s of seats)
+    for (const b of s.series ?? []) max = Math.max(max, b.cost.P + b.cost.C + b.cost.O + b.cost.H);
+  const series = reading?.series ?? [];
+  return new Map(
+    seats.map((s) => [
+      s.logicalId,
+      s.series
+        ? s.series.map((b, i) => {
+            const total = b.cost.P + b.cost.C + b.cost.O + b.cost.H;
+            return {
+              from: series[i]?.from ?? null,
+              until: series[i]?.until ?? null,
+              calls: b.calls,
+              height: max > 0 ? total / max : 0,
+              parts:
+                total > 0
+                  ? CLASSES.map((c) => ({ key: c.key, share: b.cost[c.key] / total })).filter(
+                      (p) => p.share > 0,
+                    )
+                  : [],
+            };
+          })
+        : null,
+    ]),
+  );
+}
+
+/** One bucket's hover line: "12:04–12:06 · 7 calls · coordination 62%". */
+export function bucketWords(b) {
+  if (!b) return "";
+  const span = `${clock(b.from)}–${clock(b.until)}`;
+  if (!b.calls) return `${span} · no model calls`;
+  const top = [...b.parts].sort((x, y) => y.share - x.share)[0];
+  const name = CLASSES.find((c) => c.key === top?.key)?.name.toLowerCase() ?? "";
+  return `${span} · ${b.calls} call${b.calls === 1 ? "" : "s"} · mostly ${name} (${pct(top?.share)})`;
+}
+
+/** The outcomes line: what finished, and handoffs as steps, never as outcomes. */
+export function outcomesLine(o) {
+  if (!o) return "Reading what the team finished…";
+  if (!o.ok) return `What the team finished couldn't be read: ${o.detail ?? o.reason}.`;
+  const n = o.finished.length;
+  const head = n
+    ? `${n} piece${n === 1 ? "" : "s"} of work finished`
+    : "Nothing finished on the queue yet";
+  const steps = o.handoffs
+    ? `, ${o.handoffs} handoff${o.handoffs === 1 ? "" : "s"} between agents on the way`
+    : "";
+  return `${head}${steps}.${o.complete ? "" : " Showing the most recent; there are more."}`;
+}
+
+/** Why a source is missing, as one plain sentence for the page. */
+export function unreadable(answer, what) {
+  if (!answer) return `Reading ${what}…`;
+  if (answer.ok) return "";
+  if (answer.reason === "no-rig-cli")
+    return `OpenRig's rig command isn't available to this Studio, so ${what} can't be read.`;
+  if (answer.reason === "not-supported")
+    return `This OpenRig doesn't measure ${what} yet. Update OpenRig to see it.`;
+  return `${what[0].toUpperCase()}${what.slice(1)} couldn't be read just now${answer.detail ? ` (${answer.detail})` : ""}.`;
+}

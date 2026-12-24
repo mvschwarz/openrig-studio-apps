@@ -1,0 +1,24 @@
+{
+  "manifest_version": 1,
+  "id": "observatory",
+  "name": "Observatory",
+  "summary": "Watch a team of agents work: who's working, how much of their effort goes on coordinating, and what they finished.",
+  "category": "studio",
+  "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
+  "surface": {
+    "entry": "app/observatory.html",
+    "path": "/surfaces/observatory.html",
+    "glyph": "◉",
+    "icon": "app-observatory",
+    "hint": "a team live: who's working, coordination overhead, what's finished; the agent can drive it"
+  },
+  "calls": {
+    "/api/observatory/teams": { "required": true },
+    "/api/observatory/team": { "required": true },
+    "/api/observatory/overhead": { "required": true },
+    "/api/observatory/outcomes": { "required": true }
+  },
+  "_focus_note": "The page also posts /api/focus and polls /api/drive, which the Studio runtime itself serves, so they aren't listed in calls{}.",
+  "vendor": ["observatory", "theme16", "kit"],
+  "provider": { "package": "@openrig/studio-observatory", "required": true }
+}

@@ -1,0 +1,197 @@
+// What Observatory shows, read from this machine's OpenRig through its own `rig` command: which teams run here, each seat's
+// state now, the team's coordination overhead, and what the team finished. Pure shaping lives here so tests can drive it
+// with recorded answers; observatory-server.mjs only routes requests to it.
+// Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+//
+// Every answer says where it came from and when it was read, and anything that couldn't be read comes back as a reason,
+// never as an empty list or a zero that looks like an answer.
+import { rigJson } from "../lib/local-daemon.mjs";
+
+/** A rig name as OpenRig accepts it, so a request can never put anything else on the `rig` command line. */
+export const RIG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
+export const validIso = (v) =>
+  typeof v === "string" && ISO.test(v) && Number.isFinite(Date.parse(v));
+
+const failed = (r) => ({ ok: false, reason: r.reason, detail: r.detail });
+
+/** The teams on this machine, the one Observatory opens first leading: running teams before stopped ones, the most recently
+ *  started first, so a team someone just started is the one they see. Core's own kernel team comes after the person's own. */
+export async function teams({ run = rigJson } = {}) {
+  const r = await run(["ps", "--json"]);
+  if (!r.ok) return failed(r);
+  const list = (Array.isArray(r.value) ? r.value : []).filter(
+    (x) => x && typeof x === "object" && !x.isArchived && RIG_NAME.test(String(x.name ?? "")),
+  );
+  const nodes = await run(["ps", "--nodes", "-A", "--json", "--full"]);
+  const started = new Map();
+  if (nodes.ok && Array.isArray(nodes.value))
+    for (const n of nodes.value) {
+      const at = typeof n?.startupCompletedAt === "string" ? n.startupCompletedAt : null;
+      if (at && n.rigName && (!started.has(n.rigName) || at < started.get(n.rigName)))
+        started.set(n.rigName, at);
+    }
+  const out = list.map((x) => ({
+    name: String(x.name),
+    running: x.status === "running",
+    seats: Number(x.nodeCount) || 0,
+    startedAt: started.get(String(x.name)) ?? null,
+    kernel: x.name === "kernel",
+  }));
+  out.sort(
+    (a, b) =>
+      Number(b.running) - Number(a.running) ||
+      Number(a.kernel) - Number(b.kernel) ||
+      String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")),
+  );
+  return { ok: true, teams: out, observedAt: new Date().toISOString() };
+}
+
+/**
+ * A seat's state in the words Studio's Agents pages use, from Core's own arbitrated activity (activityState.display):
+ * kind working | prompt | asked | idle | offline | unknown, its dot class, and the time the words are about.
+ */
+export function seatState(n) {
+  const life = n?.lifecycleState;
+  if (n?.intentionallyStopped || life === "stopped" || n?.sessionStatus === "exited")
+    return { kind: "offline", cls: "offline", at: null };
+  const d = n?.activityState?.display;
+  const last = typeof n?.lastActivity === "string" ? n.lastActivity : null;
+  if (d === "needs-input") {
+    const reason = n?.activityState?.needsInput?.reason ?? null;
+    return reason === "permission_prompt"
+      ? { kind: "prompt", cls: "waiting", at: last }
+      : { kind: "asked", cls: "waiting", at: last };
+  }
+  if (d === "working") return { kind: "working", cls: "working", at: last };
+  if (d === "idle") return { kind: "idle", cls: "idle", at: last };
+  return { kind: "unknown", cls: "unknown", at: null };
+}
+
+/** One team's seats now: who's working, from the same node read Studio's Agents use. */
+export async function team(rig, { run = rigJson } = {}) {
+  if (!RIG_NAME.test(String(rig ?? "")))
+    return { ok: false, reason: "bad-request", detail: "name a team" };
+  const r = await run(["ps", "--nodes", "--rig", rig, "--json", "--full"]);
+  if (!r.ok) return failed(r);
+  const nodes = (Array.isArray(r.value) ? r.value : []).filter((n) => n && typeof n === "object");
+  const seats = nodes
+    .map((n) => {
+      const logicalId = String(n.logicalId ?? "");
+      return {
+        logicalId,
+        pod: logicalId.includes(".") ? logicalId.split(".")[0] : null,
+        session: typeof n.canonicalSessionName === "string" ? n.canonicalSessionName : null,
+        runtime: typeof n.runtime === "string" ? n.runtime : null,
+        model: typeof n.modelObservation?.model === "string" ? n.modelObservation.model : null,
+        state: seatState(n),
+        work: {
+          assigned: Number(n.assignedWorkCount) || 0,
+          pending: Number(n.pendingWorkCount) || 0,
+        },
+        startedAt: typeof n.startupCompletedAt === "string" ? n.startupCompletedAt : null,
+      };
+    })
+    .sort((a, b) => a.logicalId.localeCompare(b.logicalId));
+  return { ok: true, rig, seats, observedAt: new Date().toISOString() };
+}
+
+/** The team's coordination overhead, as Core reads it from its seats' transcripts (counts only). */
+export async function overhead(rig, { since, until, buckets } = {}, { run = rigJson } = {}) {
+  if (!RIG_NAME.test(String(rig ?? "")))
+    return { ok: false, reason: "bad-request", detail: "name a team" };
+  const args = ["telemetry", "overhead", "--rig", rig, "--json"];
+  if (since !== undefined) {
+    if (!validIso(since))
+      return { ok: false, reason: "bad-request", detail: "since must be an ISO UTC time" };
+    args.push("--since", since);
+  }
+  if (until !== undefined) {
+    if (!validIso(until))
+      return { ok: false, reason: "bad-request", detail: "until must be an ISO UTC time" };
+    args.push("--until", until);
+  }
+  if (buckets !== undefined) {
+    const b = Number(buckets);
+    if (!Number.isInteger(b) || b < 1 || b > 96)
+      return { ok: false, reason: "bad-request", detail: "buckets must be 1 to 96" };
+    args.push("--buckets", String(b));
+  }
+  const r = await run(args, { timeout: 15000 });
+  if (!r.ok) {
+    // An OpenRig from before this read answers "unknown command": say that plainly rather than as a failure of the team.
+    return r.detail?.includes("telemetry")
+      ? {
+          ok: false,
+          reason: "not-supported",
+          detail: "this OpenRig doesn't measure coordination overhead yet; update OpenRig",
+        }
+      : failed(r);
+  }
+  if (!r.value || typeof r.value !== "object" || !r.value.team)
+    return { ok: false, reason: "rig-error", detail: r.value?.error ?? "no reading" };
+  return { ok: true, ...r.value };
+}
+
+/** The closes that finish a work item, the same rule as Studio's "Work shipped": a terminal close only. */
+export const FINISHED_CLOSES = new Set(["no-follow-on"]);
+
+/**
+ * What the team finished since it started: queue rows closed done with a terminal close, owned by one of its agent seats, and
+ * not raised by OpenRig itself. Handoffs (a close that passes the work on) are steps, counted on their own.
+ */
+export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
+  if (!RIG_NAME.test(String(rig ?? "")))
+    return { ok: false, reason: "bad-request", detail: "name a team" };
+  if (!validIso(since))
+    return { ok: false, reason: "bad-request", detail: "since must be an ISO UTC time" };
+  const nodes = await run(["ps", "--nodes", "--rig", rig, "--json"]);
+  if (!nodes.ok) return failed(nodes);
+  const agents = new Set(
+    (Array.isArray(nodes.value) ? nodes.value : [])
+      .filter((n) => n && n.runtime !== "terminal" && typeof n.canonicalSessionName === "string")
+      .map((n) => n.canonicalSessionName),
+  );
+  const LIMIT = 500;
+  const r = await run([
+    "queue",
+    "list",
+    "--state",
+    "done",
+    "--updated-since",
+    since,
+    "--limit",
+    String(LIMIT),
+    "--json",
+  ]);
+  if (!r.ok) return failed(r);
+  const rows = Array.isArray(r.value)
+    ? r.value
+    : Array.isArray(r.value?.items)
+      ? r.value.items
+      : [];
+  const mine = rows.filter(
+    (x) => x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? "")),
+  );
+  const finished = mine
+    .filter((x) => FINISHED_CLOSES.has(String(x.closureReason ?? "")))
+    .map((x) => ({
+      id: String(x.qitemId ?? ""),
+      summary: typeof x.summary === "string" ? x.summary.slice(0, 200) : "",
+      by: x.destinationSession,
+      at: x.tsUpdated ?? null,
+    }))
+    .sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+  const handoffs = mine.filter(
+    (x) => x.handedOffTo || String(x.closureReason ?? "").startsWith("handed"),
+  ).length;
+  return {
+    ok: true,
+    rig,
+    since,
+    finished,
+    handoffs,
+    complete: rows.length < LIMIT,
+    observedAt: new Date().toISOString(),
+  };
+}

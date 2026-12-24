@@ -1,0 +1,470 @@
+// Observatory: the provider's reads from a recorded OpenRig, its answers over real HTTP (with a stand-in `rig` on PATH), and
+// every sentence the page builds from them. The point of each check is that a missing or failed source is said in words and
+// never drawn as an empty list or a zero. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  teams,
+  team,
+  overhead,
+  outcomes,
+  seatState,
+  RIG_NAME,
+} from "../providers/studio-observatory/observatory-read.mjs";
+import {
+  stateWords,
+  workingLine,
+  seatOverheadWords,
+  teamHeadline,
+  strips,
+  bucketWords,
+  outcomesLine,
+  unreadable,
+  YOUNG_CALLS,
+} from "../apps/observatory/vendor/observatory/model.mjs";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// ---------------------------------------------------------------- a recorded OpenRig
+
+const NODE = (logicalId, runtime, extra = {}) => ({
+  rigName: "cafe",
+  logicalId,
+  canonicalSessionName: `${logicalId.replace(".", "-")}@cafe`,
+  runtime,
+  lifecycleState: "running",
+  sessionStatus: "running",
+  lastActivity: "2026-12-24T12:05:00.000Z",
+  startupCompletedAt: "2026-12-24T12:04:20.000Z",
+  assignedWorkCount: 0,
+  pendingWorkCount: 0,
+  ...extra,
+});
+const NODES = [
+  NODE("orch.lead", "claude-code", {
+    activityState: { display: "working", needsInput: { count: 0, reason: null } },
+  }),
+  NODE("dev.impl", "claude-code", {
+    activityState: {
+      display: "needs-input",
+      needsInput: { count: 1, reason: "permission_prompt" },
+    },
+  }),
+  NODE("dev.shell", "terminal", { activityState: null }),
+];
+const tally = (calls, cost) => ({
+  calls,
+  weight: { cost },
+  turns: 1,
+  firstCallAt: null,
+  lastCallAt: null,
+});
+const OVERHEAD = {
+  rig: { id: "r1", name: "cafe" },
+  window: { since: "2026-12-24T12:04:18.000Z", until: null },
+  observedAt: "2026-12-24T12:07:00.000Z",
+  method: {
+    headline: "(C + O) / (P + C + O + H)",
+    unit: "one model call",
+    weight: "w",
+    classes: {},
+    carry: "c",
+    limits: ["l1"],
+  },
+  team: {
+    tally: tally({ P: 4, C: 11, O: 5, H: 0 }, { P: 30, C: 50, O: 20, H: 0 }),
+    shares: { total: 100, P: 0.3, C: 0.5, O: 0.2, H: 0, overhead: 0.7 },
+    seatsMeasured: 2,
+    seatsRough: 0,
+  },
+  series: [
+    {
+      from: "2026-12-24T12:04:18.000Z",
+      until: "2026-12-24T12:05:18.000Z",
+      calls: 12,
+      shares: null,
+    },
+    { from: "2026-12-24T12:05:18.000Z", until: "2026-12-24T12:06:18.000Z", calls: 8, shares: null },
+    { from: "2026-12-24T12:06:18.000Z", until: "2026-12-24T12:07:00.000Z", calls: 0, shares: null },
+  ],
+  seats: [
+    {
+      logicalId: "dev.impl",
+      status: "measured",
+      reason: null,
+      rough: false,
+      tally: tally({ P: 4, C: 4, O: 2, H: 0 }, {}),
+      shares: { total: 60, P: 0.4, C: 0.4, O: 0.2, H: 0, overhead: 0.6 },
+      series: [
+        { calls: 6, cost: { P: 10, C: 10, O: 5, H: 0 } },
+        { calls: 4, cost: { P: 20, C: 10, O: 5, H: 0 } },
+        { calls: 0, cost: { P: 0, C: 0, O: 0, H: 0 } },
+      ],
+    },
+    {
+      logicalId: "dev.shell",
+      status: "unknown",
+      reason: "runtime_not_measured",
+      rough: false,
+      tally: null,
+      shares: null,
+      series: null,
+    },
+    {
+      logicalId: "orch.lead",
+      status: "measured",
+      reason: null,
+      rough: false,
+      tally: tally({ P: 0, C: 7, O: 3, H: 0 }, {}),
+      shares: { total: 40, P: 0, C: 0.75, O: 0.25, H: 0, overhead: 1 },
+      series: [
+        { calls: 6, cost: { P: 0, C: 20, O: 10, H: 0 } },
+        { calls: 4, cost: { P: 0, C: 10, O: 0, H: 0 } },
+        { calls: 0, cost: { P: 0, C: 0, O: 0, H: 0 } },
+      ],
+    },
+  ],
+  coverage: { seats: 3, measured: 2, noCalls: 0, unknown: 1 },
+};
+const DONE = [
+  {
+    qitemId: "q1",
+    summary: "Menu page",
+    sourceSession: "orch-lead@cafe",
+    destinationSession: "dev-impl@cafe",
+    closureReason: "no-follow-on",
+    tsUpdated: "2026-12-24T12:06:00Z",
+  },
+  {
+    qitemId: "q2",
+    summary: "Passed on",
+    sourceSession: "orch-lead@cafe",
+    destinationSession: "dev-impl@cafe",
+    closureReason: "handed_off_to",
+    handedOffTo: "orch-lead@cafe",
+    tsUpdated: "2026-12-24T12:05:00Z",
+  },
+  {
+    qitemId: "q3",
+    summary: "Core's own sweep",
+    sourceSession: "daemon@cafe",
+    destinationSession: "dev-impl@cafe",
+    closureReason: "no-follow-on",
+    tsUpdated: "2026-12-24T12:05:30Z",
+  },
+  {
+    qitemId: "q4",
+    summary: "Another team's",
+    sourceSession: "a@other",
+    destinationSession: "b@other",
+    closureReason: "no-follow-on",
+    tsUpdated: "2026-12-24T12:05:40Z",
+  },
+];
+const PS = [
+  { name: "kernel", status: "running", nodeCount: 4, isArchived: false },
+  { name: "cafe", status: "running", nodeCount: 3, isArchived: false },
+  { name: "old", status: "stopped", nodeCount: 2, isArchived: false },
+];
+
+/** A stand-in for local-daemon.mjs's rigJson: answers by the command, and records what was asked. */
+function recorded(overrides = {}) {
+  const asked = [];
+  const run = async (args) => {
+    asked.push(args);
+    const key = args.slice(0, 2).join(" ");
+    if (overrides[key]) return overrides[key](args);
+    if (key === "ps --json") return { ok: true, value: PS };
+    if (key === "ps --nodes" && args.includes("-A"))
+      return {
+        ok: true,
+        value: [
+          ...NODES,
+          {
+            ...NODE("advisor.lead", "claude-code"),
+            rigName: "kernel",
+            startupCompletedAt: "2026-12-24T12:04:10.000Z",
+          },
+        ],
+      };
+    if (key === "ps --nodes") return { ok: true, value: NODES };
+    if (key === "telemetry overhead") return { ok: true, value: OVERHEAD };
+    if (key === "queue list") return { ok: true, value: DONE };
+    return { ok: false, reason: "rig-error", detail: `unexpected ${key}` };
+  };
+  return { run, asked };
+}
+
+// ---------------------------------------------------------------- the provider's reads
+
+test("teams: running before stopped, the person's newest team before Core's kernel", async () => {
+  const r = await teams(recorded());
+  assert.equal(r.ok, true);
+  assert.deepEqual(
+    r.teams.map((t) => t.name),
+    ["cafe", "kernel", "old"],
+  );
+  assert.equal(r.teams[0].startedAt, "2026-12-24T12:04:20.000Z");
+});
+
+test("team: each seat's state in Agents' terms, from Core's own arbitrated activity", async () => {
+  const r = await team("cafe", recorded());
+  assert.equal(r.ok, true);
+  const by = Object.fromEntries(r.seats.map((s) => [s.logicalId, s.state.kind]));
+  assert.deepEqual(by, { "orch.lead": "working", "dev.impl": "prompt", "dev.shell": "unknown" });
+  assert.equal(seatState({ intentionallyStopped: true }).kind, "offline");
+  assert.equal(
+    seatState({
+      lifecycleState: "running",
+      activityState: { display: "needs-input", needsInput: { reason: "question" } },
+    }).kind,
+    "asked",
+  );
+  assert.equal(
+    seatState({ lifecycleState: "running", activityState: { display: "idle" } }).cls,
+    "idle",
+  );
+});
+
+test("a team name is checked before it reaches the rig command line", async () => {
+  const rec = recorded();
+  for (const bad of ["", "-x", "a b", "a;rm", "x".repeat(70), undefined]) {
+    assert.equal((await team(bad, rec)).reason, "bad-request");
+    assert.equal((await overhead(bad, {}, rec)).reason, "bad-request");
+    assert.equal(RIG_NAME.test(String(bad ?? "")), false);
+  }
+  assert.equal(rec.asked.length, 0);
+  assert.equal((await overhead("cafe", { since: "yesterday" }, rec)).reason, "bad-request");
+  assert.equal((await overhead("cafe", { buckets: "200" }, rec)).reason, "bad-request");
+});
+
+test("overhead: passes the window and buckets through, and says plainly when OpenRig is too old", async () => {
+  const rec = recorded();
+  const r = await overhead("cafe", { since: "2026-12-24T12:00:00Z", buckets: "24" }, rec);
+  assert.equal(r.ok, true);
+  assert.deepEqual(rec.asked[0], [
+    "telemetry",
+    "overhead",
+    "--rig",
+    "cafe",
+    "--json",
+    "--since",
+    "2026-12-24T12:00:00Z",
+    "--buckets",
+    "24",
+  ]);
+  const old = await overhead(
+    "cafe",
+    {},
+    recorded({
+      "telemetry overhead": async () => ({
+        ok: false,
+        reason: "rig-error",
+        detail: "rig telemetry failed with 1",
+      }),
+    }),
+  );
+  assert.equal(old.reason, "not-supported");
+});
+
+test("outcomes: only terminal closes by the team's agents count; handoffs are steps; Core's own rows and other teams' don't count", async () => {
+  const r = await outcomes("cafe", { since: "2026-12-24T12:04:18Z" }, recorded());
+  assert.equal(r.ok, true);
+  assert.deepEqual(
+    r.finished.map((x) => x.id),
+    ["q1"],
+  );
+  assert.equal(r.handoffs, 1);
+  assert.equal(r.complete, true);
+});
+
+test("a failed read comes back as a reason, never as an empty success", async () => {
+  const down = recorded({
+    "ps --nodes": async () => ({
+      ok: false,
+      reason: "no-rig-cli",
+      detail: "the rig command isn't installed on this machine",
+    }),
+  });
+  assert.deepEqual(await team("cafe", down), {
+    ok: false,
+    reason: "no-rig-cli",
+    detail: "the rig command isn't installed on this machine",
+  });
+  assert.equal((await outcomes("cafe", { since: "2026-12-24T12:04:18Z" }, down)).ok, false);
+});
+
+// ---------------------------------------------------------------- the provider over HTTP, with a stand-in rig on PATH
+
+const freePort = () =>
+  new Promise((r) => {
+    const s = net.createServer().listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => r(p));
+    });
+  });
+
+test("the provider answers its four verbs over HTTP from the rig command, and refuses anything else", async (t) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "obs-rig-"));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const answers = JSON.stringify({ ps: PS, nodes: NODES, overhead: OVERHEAD, done: DONE });
+  fs.writeFileSync(path.join(bin, "answers.json"), answers);
+  fs.writeFileSync(
+    path.join(bin, "rig"),
+    `#!${process.execPath}\nconst a=require(${JSON.stringify(path.join(bin, "answers.json"))});const v=process.argv.slice(2);` +
+      `const k=v.slice(0,2).join(" ");process.stdout.write(JSON.stringify(k==="ps --json"?a.ps:k==="ps --nodes"?a.nodes:k==="telemetry overhead"?a.overhead:k==="queue list"?a.done:null));`,
+    { mode: 0o755 },
+  );
+  const port = await freePort();
+  const child = spawn(
+    process.execPath,
+    [
+      path.join(ROOT, "providers/studio-observatory/observatory-server.mjs"),
+      "--port",
+      String(port),
+    ],
+    {
+      stdio: "ignore",
+      env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    },
+  );
+  t.after(() => child.kill());
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100; i++) {
+    try {
+      await fetch(`${base}/api/observatory/teams`);
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  const teamsAnswer = await (await fetch(`${base}/api/observatory/teams`)).json();
+  assert.equal(teamsAnswer.ok, true);
+  assert.equal(teamsAnswer.teams.length, 3);
+  const t1 = await fetch(`${base}/api/observatory/team?rig=cafe`);
+  assert.equal(t1.status, 200);
+  assert.equal(t1.headers.get("cache-control"), "no-store");
+  assert.equal((await t1.json()).seats.length, 3);
+  assert.equal(
+    (await (await fetch(`${base}/api/observatory/overhead?rig=cafe&buckets=3`)).json()).team.shares
+      .overhead,
+    0.7,
+  );
+  assert.deepEqual(
+    (
+      await (
+        await fetch(`${base}/api/observatory/outcomes?rig=cafe&since=2026-12-24T12:04:18Z`)
+      ).json()
+    ).finished.map((x) => x.id),
+    ["q1"],
+  );
+  assert.equal((await fetch(`${base}/api/observatory/team?rig=a%3Brm`)).status, 400);
+  assert.equal((await fetch(`${base}/api/observatory/nope`)).status, 404);
+  assert.equal((await fetch(`${base}/api/observatory/teams`, { method: "POST" })).status, 405);
+});
+
+// ---------------------------------------------------------------- what the page says
+
+test("state words match Studio's Agents pages", () => {
+  const now = Date.parse("2026-12-24T12:07:00.000Z");
+  assert.equal(
+    stateWords({ kind: "working", at: "2026-12-24T12:05:00.000Z" }, now),
+    "Working · 2 min",
+  );
+  assert.equal(
+    stateWords({ kind: "prompt", at: "2026-12-24T12:06:00.000Z" }, now),
+    "Waiting at a prompt · 1 min",
+  );
+  assert.equal(stateWords({ kind: "asked", at: null }, now), "Needs you");
+  assert.match(stateWords({ kind: "idle", at: "2026-12-24T12:05:00.000Z" }, now), /^Idle since /);
+  assert.equal(stateWords({ kind: "offline" }, now), "Offline");
+  assert.equal(stateWords({ kind: "unknown" }, now), "Running");
+});
+
+test("the working line counts agents, not terminals, and says who's waiting", () => {
+  const seats = [
+    { runtime: "claude-code", state: { kind: "working" } },
+    { runtime: "claude-code", state: { kind: "prompt" } },
+    { runtime: "terminal", state: { kind: "unknown" } },
+  ];
+  assert.deepEqual(workingLine(seats), {
+    working: 1,
+    of: 2,
+    waiting: 1,
+    words: "1 of 2 working, 1 waiting for you",
+  });
+  assert.equal(workingLine([]).words, "No agents in this team");
+});
+
+test("a seat without a reading says why, never 0%", () => {
+  assert.deepEqual(seatOverheadWords(OVERHEAD.seats[1]), {
+    value: "",
+    note: "Not measured: a terminal, not an agent",
+  });
+  assert.equal(
+    seatOverheadWords({ status: "unknown", reason: "no_transcript_recorded" }).note,
+    "Not measured yet: no model calls recorded",
+  );
+  assert.equal(seatOverheadWords({ status: "no_calls" }).note, "No model calls in this window");
+  assert.deepEqual(seatOverheadWords(OVERHEAD.seats[0]), { value: "60%", note: "10 calls" });
+  assert.equal(
+    seatOverheadWords({ ...OVERHEAD.seats[0], rough: true }).note,
+    "10 calls · rough (Codex)",
+  );
+});
+
+test("the headline: the share, what it's out of, and an early-reading caution for a young team", () => {
+  const h = teamHeadline(OVERHEAD);
+  assert.equal(h.value, "70%");
+  assert.equal(h.young, true);
+  assert.match(h.note, /^20 model calls from 2 agents\. Early reading/);
+  const grown = teamHeadline({
+    ...OVERHEAD,
+    team: { ...OVERHEAD.team, tally: tally({ P: YOUNG_CALLS, C: 0, O: 0, H: 0 }, {}) },
+  });
+  assert.equal(grown.young, false);
+  assert.deepEqual(teamHeadline({ team: { shares: null } }).value, null);
+  assert.equal(teamHeadline({ team: { shares: null } }).words, "Not measurable yet");
+});
+
+test("strips: heights relative to the busiest bucket of any seat; an empty bucket stays empty", () => {
+  const s = strips(OVERHEAD);
+  const impl = s.get("dev.impl"),
+    lead = s.get("orch.lead");
+  assert.equal(impl[1].height, 1);
+  assert.equal(lead[0].height, 30 / 35);
+  assert.deepEqual(impl[2].parts, []);
+  assert.equal(s.get("dev.shell"), null);
+  assert.match(bucketWords(lead[0]), / · 6 calls · mostly coordination \(67%\)$/);
+  assert.match(bucketWords(impl[2]), / · no model calls$/);
+});
+
+test("outcomes and unreadable sources in words", () => {
+  assert.equal(
+    outcomesLine({ ok: true, finished: [{}], handoffs: 1, complete: true }),
+    "1 piece of work finished, 1 handoff between agents on the way.",
+  );
+  assert.equal(
+    outcomesLine({ ok: true, finished: [], handoffs: 0, complete: true }),
+    "Nothing finished on the queue yet.",
+  );
+  assert.match(
+    outcomesLine({ ok: false, reason: "rig-error", detail: "x" }),
+    /couldn't be read: x\.$/,
+  );
+  assert.match(
+    unreadable({ ok: false, reason: "not-supported" }, "coordination overhead"),
+    /Update OpenRig/,
+  );
+  assert.match(
+    unreadable({ ok: false, reason: "no-rig-cli" }, "who's working"),
+    /rig command isn't available/,
+  );
+  assert.equal(unreadable({ ok: true }, "x"), "");
+});
