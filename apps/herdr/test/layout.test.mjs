@@ -14,6 +14,7 @@ import {
   hashOf,
   changedSeats,
   applyOp,
+  paneNext,
 } from "../vendor/herdr/layout.js";
 
 const pane = (seat) => ({
@@ -214,4 +215,27 @@ test("drive ops show and focus; an unknown rig or agent is refused, and typing i
     /Only the person types/,
   );
   assert.match(applyOp(null).refused, /Not an op/);
+});
+
+test("paneNext: a typing pane whose agent stopped goes back to Watch; a pane left without a terminal reconnects when its agent runs again", () => {
+  assert.equal(paneNext({ typing: true, live: true, running: false }), "quit");
+  assert.equal(paneNext({ typing: true, live: false, running: false }), "quit");
+  assert.equal(paneNext({ typing: false, live: false, running: true }), "restart");
+  assert.equal(paneNext({ typing: true, live: true, running: true }), "");
+  assert.equal(paneNext({ typing: false, live: true, running: true }), "");
+  assert.equal(
+    paneNext({ typing: false, live: false, running: false }),
+    "",
+    "a stopped agent's pane just waits",
+  );
+  assert.equal(paneNext(), "");
+});
+
+test("the words for a stopped agent and a plain terminal seat say what happened, never 'not on this machine'", () => {
+  assert.equal(
+    W.quit("pm-lead"),
+    "pm-lead stopped, so typing stopped. Its terminal is back to Watch.",
+  );
+  assert.match(W.plain("operator-human"), /^operator-human is a plain terminal, not an agent/);
+  assert.doesNotMatch(W.plain("x"), /isn't on this machine/);
 });

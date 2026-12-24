@@ -73,7 +73,7 @@
 <p id="absent" role="status"></p>
 <script src="/vendor/herdr/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"></script>
 <script type="module">
-import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp } from "/vendor/herdr/layout.js?v=c1c22cc36907b7e16486a234e96d4b8ba70f4fd5095bbf10e0480c5022102619";
+import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp, paneNext } from "/vendor/herdr/layout.js?v=2e52faf3b04958ac40ff66e93c93b266a85f8e455ab4fd00658e028f0e40c634";
 import { termConnection } from "/vendor/herdr/term-socket.js?v=63212a93f6201c2736b9326e9251045e841d1670194aa6bbcabad91f0cb583f3";
 
 const SURFACE = "herdr";
@@ -197,9 +197,11 @@ function mountPane(n) {
     + `<a href="/agents/${encodeURIComponent(n.seat)}" target="_top">${esc(W.open)}</a></div>`
     + (n.remote ? `<div class="remote">${esc(W.remote)}</div>` : `<div class="term"></div>`)
     + `<div class="note" role="status" hidden></div></div>`;
-  const p = { el, term: null, conn: null, info: null, pane: n, ro: null, name };
+  const p = { el, term: null, conn: null, info: null, pane: n, ro: null, name, dead: false };
   live.set(n.seat, p);
-  if (!n.remote) start(p);
+  // A seat in Core's plan that isn't one of this Studio's agents (a plain terminal seat): say what it is, never "not on this machine".
+  if (!a && !n.remote) note(p, esc(W.plain(name)));
+  else if (!n.remote) start(p);
   return el;
 }
 
@@ -210,7 +212,7 @@ async function start(p) {
   p.info = r.body ?? {};
   // A Studio that answers but streams no terminal here (no live terminals): say that, not "another machine".
   if (r.status === 200 && !p.info.ws) { note(p, esc(W.noLive(p.name))); return; }
-  if (r.status !== 200 || !p.info.ws) { note(p, esc(r.body?.why || W.noTerminals)); return; }
+  if (r.status !== 200 || !p.info.ws) { p.dead = r.status !== 200; note(p, esc(r.body?.why || W.noTerminals)); return; }
   const g = p.info.geometry, cols = Number(g?.cols) || 90, rows = Number(g?.rows) || 30;
   // Global from xterm.js (vendored, loaded before this module).
   p.term = new window.Terminal({ cols, rows, disableStdin: true, convertEol: false, cursorBlink: false, cursorStyle: "block", scrollback: 2000,
@@ -250,6 +252,7 @@ function connect(p, typing) {
     term: p.term, typing,
     onState: (s, info) => {
       if (live.get(p.pane.seat) !== p) return;
+      p.dead = s !== "open" && s !== "connecting";
       if (s === "open") { note(p, ""); return; }
       if (s === "connecting") { note(p, esc(W.connecting)); return; }
       note(p, `<span>${esc(info?.everOpened ? W.down(p.name) : W.never(p.name))}</span><button class="btn" type="button" data-reconnect>${esc(W.reconnect)}</button>`);
@@ -297,14 +300,25 @@ addEventListener("hashchange", followHash);
 try { if (window.parent !== window) window.parent.addEventListener("hashchange", () => { history.replaceState(null, "", "#"); followHash(); }); } catch { /* another origin: only the frame's own address */ }
 matchMedia("(max-width: 760px)").addEventListener?.("change", () => draw());
 
-// Core's plan follows the rig: a seat that starts or stops joins or leaves the grid; the others keep their live terminals.
+// Core's plan follows the rig: a seat that starts or stops joins or leaves the grid; the others keep their live terminals. A typing pane
+// whose agent stopped goes back to Watch and says so (the Studio's socket refuses its keys anyway); a pane left without a terminal
+// whose agent runs again is drawn again, so it reconnects without a reload.
 async function follow() {
-  if (!document.hidden && state.rig) {
+  if (!document.hidden) {
     const r = await api("/api/studio/agents");
-    if (Array.isArray(r.body?.agents)) { state.agents = r.body.agents; state.rigs = rigsOf(state.agents); drawRigs(); }
-    await loadLayout();
+    if (Array.isArray(r.body?.agents)) {
+      state.agents = r.body.agents; state.rigs = rigsOf(state.agents); drawRigs();
+      for (const [seat, p] of [...live]) {
+        if (p.pane.remote || !agentOf(seat)) continue;
+        const next = paneNext({ typing: state.typing === seat, live: !p.dead, running: agentOf(seat).state === "running" });
+        if (next === "quit") { state.typing = ""; connect(p, false); note(p, esc(W.quit(p.name))); }
+        else if (next === "restart") drop(seat);
+      }
+      if (!state.rig && state.rigs.length) { state.rig = state.rigs[0].rig; }
+    }
+    if (state.rig) await loadLayout();
   }
-  setTimeout(follow, 10_000);
+  setTimeout(follow, 5_000);
 }
 
 // ---- the agent beside the app: the Studio's drive channel for this surface (the newest op wins; ops from before the page loaded are skipped)
@@ -327,7 +341,7 @@ async function poll() {
 }
 
 await begin();
-setTimeout(follow, 10_000);
+setTimeout(follow, 5_000);
 poll();
 </script>
 </body>

@@ -28,6 +28,9 @@ export const W = Object.freeze({
   never: (name) => `${name}'s terminal didn't open.`,
   reconnect: "Reconnect",
   watching: (name) => `You're watching ${name}. Choose Type to type into it.`,
+  quit: (name) => `${name} stopped, so typing stopped. Its terminal is back to Watch.`,
+  plain: (name) =>
+    `${name} is a plain terminal, not an agent, so this Studio doesn't open it here.`,
   // Why a pane can't take typing, said where Type would be.
   typeOff: {
     gone: (name) => `${name} is at its shell, so this Studio doesn't type into it.`,
@@ -40,6 +43,14 @@ export const W = Object.freeze({
   teamLine: "Your agents' terminals in Herdr, on this machine.",
   nothing: "This Studio doesn't offer agents' terminals yet.",
 });
+
+/** What to do with a pane now that the Studio's agent list was read again: "quit" when it was typing and its agent no longer runs (back to
+ *  Watch, saying why), "restart" when it has no live terminal and its agent runs again (draw it again, so it reconnects), else "". */
+export function paneNext({ typing = false, live = false, running = false } = {}) {
+  if (typing && !running) return "quit";
+  if (!live && running) return "restart";
+  return "";
+}
 
 /** The rigs this machine runs, as Herdr names its workspaces (by rig name), each with how many agents and how many are running. */
 export function rigsOf(agents) {
