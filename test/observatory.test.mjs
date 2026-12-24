@@ -453,6 +453,11 @@ test("a seat without a reading says why, never 0%", () => {
     "Not measured yet: no transcript saved for it",
   );
   assert.equal(seatOverheadWords({ status: "no_calls" }).note, "No model calls in this window");
+  // Measured from some transcripts only: the share stays, and the note says what's missing from it.
+  assert.equal(
+    seatOverheadWords({ ...OVERHEAD.seats[0], transcripts: { read: 1, unreadable: 1 } }).note,
+    "10 calls · 1 transcript couldn't be read",
+  );
   assert.deepEqual(seatOverheadWords(OVERHEAD.seats[0]), { value: "60%", note: "10 calls" });
   assert.equal(
     seatOverheadWords({ ...OVERHEAD.seats[0], rough: true }).note,

@@ -175,9 +175,13 @@ export function seatOverheadWords(s) {
   if (!s) return { value: "", note: "Not read yet" };
   if (s.status === "measured" && s.shares) {
     const calls = callsOf(s.tally);
+    // A share read from some of the seat's transcripts says so: the missing ones aren't in it.
+    const missing = Number(s.transcripts?.unreadable) || 0;
     return {
       value: pct(s.shares.overhead),
-      note: `${calls} call${calls === 1 ? "" : "s"}${s.rough ? " · rough (Codex)" : ""}`,
+      note: `${calls} call${calls === 1 ? "" : "s"}${s.rough ? " · rough (Codex)" : ""}${
+        missing ? ` · ${missing} transcript${missing === 1 ? "" : "s"} couldn't be read` : ""
+      }`,
     };
   }
   if (s.status === "no_calls") return { value: "", note: "No model calls in this window" };
