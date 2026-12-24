@@ -291,7 +291,7 @@ test("overhead: passes the window and buckets through, and says plainly when Ope
     }),
   );
   assert.equal(old.reason, "not-supported");
-  // Every other failure says what it was, never "update OpenRig" (review-r1, 12-24): a timeout, and the daemon's own answer.
+  // Every other failure says what it was, never "update OpenRig": a timeout, and the daemon's own answer.
   const fail = (r) => overhead("cafe", {}, recorded({ "telemetry overhead": async () => r }));
   const slow = await fail({
     ok: false,
