@@ -46,7 +46,8 @@ const ago = (iso, now) => {
         ? `${Math.round(m / 60)} h`
         : `${Math.round(m / 1440)} d`;
 };
-const clock = (iso) => {
+/** A clock time as Studio's Agents pages write it: "1:05 PM". */
+export const clock = (iso) => {
   const d = new Date(iso ?? "");
   return Number.isNaN(d.getTime())
     ? ""

@@ -32,6 +32,7 @@ import {
   upFor,
   unreadable,
   YOUNG_CALLS,
+  clock,
 } from "../apps/observatory/vendor/observatory/model.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -418,6 +419,10 @@ test("state words match Studio's Agents pages", () => {
     "Idle since 23 Dec",
   );
   assert.equal(stateWords({ kind: "idle", at: null }, now), "Idle");
+  // The strip's axis uses the same clock as Agents (no leading zero), never a second format.
+  const one = new Date(2026, 11, 24, 13, 5).toISOString();
+  assert.equal(clock(one), new Date(one).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+  assert.equal(clock("not a time"), "");
   assert.equal(stateWords({ kind: "offline" }, now), "Offline");
   assert.equal(stateWords({ kind: "unknown" }, now), "Running");
 });

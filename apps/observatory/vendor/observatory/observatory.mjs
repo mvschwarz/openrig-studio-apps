@@ -9,6 +9,7 @@ import {
   CLASSES,
   bucketWords,
   callsOf,
+  clock,
   doing,
   inOrder,
   leadLine,
@@ -66,8 +67,12 @@ const q = (o) =>
   ).toString();
 const since = () => (st.overhead?.ok ? st.overhead.window.since : null);
 
+// A read that fails keeps the last good answer on screen (a slow `rig` while a team starts must not blank the page); the
+// Live mark then turns to "Last read" so the person sees it's not fresh. Each read says whether it brought a fresh answer.
+const keep = (prev, r) => (r.ok || !prev?.ok ? r : prev);
 async function readTeams() {
   const teams = await get("/api/observatory/teams");
+  if (!teams.ok && st.teams?.ok) return false;
   st.teams = teams;
   const names = teams.ok ? teams.teams.map((t) => t.name) : [];
   // The team someone just started leads the list, so until the person (or an agent) picks one the page follows it: a team started
@@ -78,31 +83,36 @@ async function readTeams() {
     st.team = st.work = st.overhead = st.outcomes = null;
     st.seat = null;
   }
+  return teams.ok;
 }
 // Each read applies its answer only if the page still shows the team it asked about, so a slow answer never lands on another team.
 async function readTeam() {
   const rig = st.rig;
   if (!rig) return;
   const r = await get(`/api/observatory/team?${q({ rig })}`);
-  if (st.rig === rig) st.team = r;
+  if (st.rig === rig) st.team = keep(st.team, r);
+  return r.ok;
 }
 async function readWork() {
   const rig = st.rig;
   if (!rig) return;
   const r = await get(`/api/observatory/work?${q({ rig })}`);
-  if (st.rig === rig) st.work = r;
+  if (st.rig === rig) st.work = keep(st.work, r);
+  return r.ok;
 }
 async function readOverhead() {
   const rig = st.rig;
   if (!rig) return;
   const r = await get(`/api/observatory/overhead?${q({ rig, buckets: BUCKETS })}`);
-  if (st.rig === rig) st.overhead = r;
+  if (st.rig === rig) st.overhead = keep(st.overhead, r);
+  return r.ok;
 }
 async function readOutcomes() {
   const rig = st.rig, from = since();
   if (!rig || !from) return;
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
-  if (st.rig === rig) st.outcomes = r;
+  if (st.rig === rig) st.outcomes = keep(st.outcomes, r);
+  return r.ok;
 }
 
 // ---------------------------------------------------------------- drawing
@@ -117,7 +127,7 @@ function drawHead() {
             `<option value="${esc(t.name)}"${t.name === st.rig ? " selected" : ""}>${esc(t.name)}${t.running ? "" : " (stopped)"}</option>`,
         )
         .join("")
-    : `<option>${st.teams ? "No teams" : "Reading…"}</option>`;
+    : `<option>${st.teams ? (st.teams.ok ? "No teams" : "Couldn't read teams") : "Reading…"}</option>`;
   sel.disabled = list.length < 2;
   const t = list.find((x) => x.name === st.rig);
   const started = st.overhead?.ok ? st.overhead.window.since : t?.startedAt;
@@ -220,7 +230,7 @@ function drawSeats() {
   const now = Date.now();
   // A young team's per-agent shares are nearly all reading in: the calls show, the percentages wait for a settled reading.
   const young = st.overhead?.ok && teamHeadline(st.overhead).young;
-  const at = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const at = clock;
   const rows = inOrder(team.seats).map((s) => {
     const o = seatOverheadWords(ovSeats.get(s.logicalId));
     const bars = strip.get(s.logicalId);
@@ -378,10 +388,11 @@ async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]
   const todo = which.filter((k) => !inFlight.has(k));
   if (!todo.length) return;
   for (const k of todo) inFlight.add(k);
+  const fresh = [];
   try {
     if (todo.includes("teams")) {
       const was = st.rig;
-      await readTeams();
+      fresh.push(await readTeams());
       // A newly shown team is read at once rather than at each schedule's next tick.
       if (st.rig !== was)
         for (const k of ["team", "work", "overhead", "outcomes"])
@@ -390,13 +401,15 @@ async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]
             inFlight.add(k);
           }
     }
-    await Promise.all([
-      todo.includes("team") && readTeam(),
-      todo.includes("work") && readWork(),
-      todo.includes("overhead") && readOverhead(),
-    ]);
-    if (todo.includes("outcomes")) await readOutcomes();
-    if (st.team?.ok || st.overhead?.ok) st.readAt = Date.now();
+    fresh.push(
+      ...(await Promise.all([
+        todo.includes("team") && readTeam(),
+        todo.includes("work") && readWork(),
+        todo.includes("overhead") && readOverhead(),
+      ])),
+    );
+    if (todo.includes("outcomes")) fresh.push(await readOutcomes());
+    if (fresh.some((x) => x === true)) st.readAt = Date.now();
   } finally {
     for (const k of todo) inFlight.delete(k);
   }
