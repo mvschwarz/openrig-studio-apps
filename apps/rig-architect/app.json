@@ -13,7 +13,7 @@
     "icon": "app-architect",
     "hint": "design a team, then start it"
   },
-  "vendor": ["rig-architect"],
+  "vendor": ["rig-architect", "theme16", "kit"],
   "calls": {
     "/api/rig-architect/library": { "required": true },
     "/api/rig-architect/team": { "required": true },

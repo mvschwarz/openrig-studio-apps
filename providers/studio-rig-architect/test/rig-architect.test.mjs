@@ -26,6 +26,8 @@ import {
   endedOf,
   teamsRoot,
   startDetached,
+  workFolder,
+  emptyFolder,
 } from "../architect.mjs";
 
 const LIB = "/opt/openrig/daemon/specs";
@@ -242,6 +244,22 @@ test("seatState: waiting, starting, ready, needs you and failed from rig ps's ro
     }),
     "It isn't signed in to Claude on this machine.",
   );
+  // Core's readiness timeout: the agent stopped at a question in its terminal (Claude Code asking about a project's MCP server).
+  assert.equal(
+    seatWhy({
+      latestError:
+        "Readiness timeout after 30s — harness did not become interactive: Claude did not report an explicit failure, but it is not yet the active pane process.",
+    }),
+    "It's stopped at a question in its terminal: open it in Agents to answer it.",
+  );
+  // Core's other harness reasons keep their own first sentence (only the readiness timeout is said as a question).
+  assert.equal(
+    seatWhy({
+      latestError:
+        "Harness launch requires attention: Codex is asking to update. Press enter to continue.",
+    }),
+    "Codex is asking to update.",
+  );
   // A seat whose startup finished but whose provider then refused it: OpenRig 0.8.4 flags it and codes the reason.
   const lead = {
     sessionStatus: "running",
@@ -444,8 +462,18 @@ test("the routes: JSON in and out, a team kept for the agent, bad bodies and unk
     assert.equal((await j("/api/rig-architect/check", { team: team() })).body.ready, true);
     assert.equal((await j("/api/rig-architect/check", { nope: 1 })).status, 400);
     assert.equal((await j("/api/rig-architect/start", { team: team() })).status, 202);
+    // No project folder: a new, empty one of its own, not the folder holding the spec, saved team and start log.
+    const own = path.join(home, ".openrig", "rig-architect", "pr-review-notes");
+    assert.deepEqual(fs.readdirSync(path.join(own, "project")), []);
+    assert.ok(
+      fs
+        .readFileSync(path.join(own, "rig.yaml"), "utf8")
+        .includes(`cwd: "${path.join(own, "project")}"`),
+    );
     assert.equal((await j("/api/rig-architect/start?name=Bad")).status, 400);
-    assert.equal((await j("/api/rig-architect/start?name=pr-review-notes")).status, 200);
+    const followed = await j("/api/rig-architect/start?name=pr-review-notes");
+    assert.equal(followed.status, 200);
+    assert.equal(followed.body.folder, "~/.openrig/rig-architect/pr-review-notes/project");
     assert.equal((await j("/api/rig-architect/elsewhere")).status, 404);
   } finally {
     server.close();
@@ -648,5 +676,70 @@ test("again starts only the design that was started; progress says which design 
     assert.match(endedOf(log).why, /couldn't run/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the project folder: a full path or ~ to a folder that exists; it becomes every seat's folder in the spec, and none keeps the team's own", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-folder-"));
+  fs.mkdirSync(path.join(home, "code"));
+  fs.writeFileSync(path.join(home, "file"), "");
+  const env = { HOME: home };
+  assert.deepEqual(workFolder("", env), { ok: true, dir: "" });
+  assert.deepEqual(workFolder(" ~/code ", env), {
+    ok: true,
+    dir: fs.realpathSync(path.join(home, "code")),
+  });
+  // The folder that was checked, links resolved: "link/../code" through a link elsewhere is that elsewhere's sibling, said as such.
+  fs.mkdirSync(path.join(home, "far", "deep"), { recursive: true });
+  fs.mkdirSync(path.join(home, "far", "code"));
+  fs.symlinkSync(path.join(home, "far", "deep"), path.join(home, "link"));
+  assert.equal(
+    workFolder("~/link/../code", env).dir,
+    fs.realpathSync(path.join(home, "far", "code")),
+  );
+  assert.match(workFolder("code", env).why, /full path/);
+  assert.match(workFolder("~/nope", env).why, /no folder at ~\/nope/);
+  assert.match(workFolder("~/file", env).why, /no folder/);
+  const team = {
+    name: "t",
+    pods: [{ id: "a", members: [{ id: "x", agent: "qa", runtime: "codex" }] }],
+  };
+  assert.match(teamToSpec(team, new Map([["qa", "/s"]]), "/p/my app"), /cwd: "\/p\/my app"/);
+  assert.match(teamToSpec(team, new Map([["qa", "/s"]])), /cwd: "\."/);
+});
+
+test("a line of any kind OpenRig takes passes, can_observe included (its public factory and pm rigs use it); another kind is said", () => {
+  const team = (kind) => ({
+    name: "t",
+    pods: [
+      {
+        id: "a",
+        members: [
+          { id: "x", agent: "qa", runtime: "codex" },
+          { id: "y", agent: "qa", runtime: "codex" },
+        ],
+      },
+    ],
+    edges: [{ from: "a.x", to: "a.y", kind }],
+  });
+  assert.deepEqual(teamProblems(team("can_observe"), new Set(["qa"])), []);
+  assert.match(teamProblems(team("reviews"), new Set(["qa"]))[0], /kind is one of/);
+});
+
+test("the team's own folder is new and empty: an earlier team's files under the same name are never reused or removed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ra-empty-"));
+  try {
+    assert.equal(emptyFolder(dir), path.join(dir, "project"));
+    assert.equal(emptyFolder(dir), path.join(dir, "project"), "still empty: the same folder");
+    fs.writeFileSync(path.join(dir, "project", "notes.md"), "an earlier team's work");
+    assert.equal(emptyFolder(dir), path.join(dir, "project-2"));
+    assert.deepEqual(fs.readdirSync(path.join(dir, "project-2")), []);
+    assert.equal(
+      fs.readFileSync(path.join(dir, "project", "notes.md"), "utf8"),
+      "an earlier team's work",
+      "kept",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
