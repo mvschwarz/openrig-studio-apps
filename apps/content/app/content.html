@@ -446,7 +446,7 @@ const keptDrafts = new Map();
 /** The open piece's editor words that differ from its saved sections, by section: what would be lost if the piece were drawn again. */
 function unsavedOf(i) {
   const d = {};
-  if (!i?.piece || keyOf(i) !== current) return d;
+  if (!i?.piece || keyOf(i) !== current || keyOf(i) !== editorsKey) return d;   // the editors may still be another piece's, mid-open
   for (const [slug, ed] of editors) if (ed.value !== (P.section(i.piece, slug)?.text ?? "")) d[slug] = ed.value;
   return d;
 }
@@ -454,6 +454,7 @@ function keepDraft() {
   const i = current && editors.size ? allItems().find((x) => keyOf(x) === current) : null;
   const d = unsavedOf(i);
   if (Object.keys(d).length) keptDrafts.set(current, { mtime: i.mtime ?? null, d });
+  else if (current === editorsKey) keptDrafts.delete(current);   // nothing unsaved now, so nothing from before to show either
 }
 function calHtml(items) {
   keepDraft();
@@ -582,7 +583,7 @@ async function openPiece(e) {
   for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => actPiece(e, b.dataset.act);
   headerSave(canWrite ? () => actPiece(e, "save") : null);
   // Each writing part in the editor that reads like the page (E.createEditor); read only where this Studio can't save, looking the same.
-  editors.forEach((x) => x.destroy()); editors.clear();
+  editors.forEach((x) => x.destroy()); editors.clear(); editorsKey = null;
   versionsInto(e);
   const mine = ++mounts, E = await editorReady;
   if (mine !== mounts || current !== e.key) return;   // a later draw (another piece, or this one again) mounts its own
@@ -591,6 +592,7 @@ async function openPiece(e) {
     const x = [r.summary, ...r.writing].find((s) => s && s.slug === el.dataset.slug);
     if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, restore?.[x.slug] ?? x.text, { readOnly: !canWrite, label: x.title }));
   }
+  editorsKey = e.key;
 }
 async function actPiece(e, what) {
   if (what === "talk") return talkTo(e.owner);
@@ -636,14 +638,18 @@ async function addNote(e) {
   const me = (await api("/api/studio/info")).person?.name || "Someone";
   const at = `${new Date().toISOString().slice(0, 16)}Z`;   // UTC, as every time in a piece is: the owner reads it wherever it runs
   const text = P.addFeedback(e.text, { at, who: me, on, note });
-  // The note is written onto the saved text; the editors' unsaved words are kept against the version the note's write makes, so the
-  // reload puts them back (or shows them beside newer words, if someone else saved in between). Adding a note never drops typing.
-  const unsaved = unsavedOf(e);
+  // The note is written onto the saved text, never the editors' words. Adding a note never drops typing: the list is read again, then
+  // the piece is drawn once, and the words typed and not saved by then (typing while the note was written included) are kept at the
+  // version the note's write made. They're put back when the piece is still at it; saved since, or the write didn't say its version,
+  // they're shown beside the new words, read-only.
   const r = await e.src.write(e.path, text, e.mtime);
   if (r.status !== 200) return afterWrite(e, r, text, "");
-  if (Object.keys(unsaved).length && Number.isFinite(r.mtime)) keptDrafts.set(e.key, { mtime: r.mtime, d: unsaved });
   const told = e.owner ? await tellOwner(e, `${me} left a note on "${e.title}"${on ? ` (on ${on})` : ""}: ${note}\nIt's in the piece's Feedback section (${e.path}); answer with an indented "- done: ..." under it.`) : "";
-  await reloadKeep(`Note added.${told}`);
+  await load({ listOnly: true });
+  const unsaved = unsavedOf(e);
+  if (Object.keys(unsaved).length) keptDrafts.set(e.key, { mtime: Number.isFinite(r.mtime) ? r.mtime : null, d: unsaved });
+  if (view === "list" && current === e.key) await open(e.key);
+  said(`Note added.${told}`);
 }
 // A roster that lists agents but shows none of their addresses (this viewer isn't the signed-in owner): say that, not "isn't listed".
 const hidden = (roster) => { const all = (roster?.groups || []).flatMap((g) => g.agents || []); return all.length > 0 && all.every((x) => !x.seat && !x.session); };
@@ -701,6 +707,7 @@ async function textAt(e, rev) {   // a version's text never changes, so a read o
 }
 let vstate = null;
 const editors = new Map();   // the open piece's writing parts: slug -> editor
+let editorsKey = null;   // whose they are: the piece they were mounted for, until the next draw takes them down
 let mounts = 0;   // which draw of the piece mounts its editors (only the latest)
 async function versionsInto(e) {
   const el = $("vers"); if (!el || !e.src.versions || !e.src.readRev) return;
