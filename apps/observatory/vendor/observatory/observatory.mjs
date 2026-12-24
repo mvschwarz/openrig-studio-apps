@@ -347,15 +347,24 @@ document.addEventListener("click", (e) => {
     reportFocus();
   }
 });
-$("team").addEventListener("change", async (e) => {
-  st.rig = e.target.value;
+/** Show another team: drop the last one's answers and read the new one now. Not through refresh(), whose per-read guard would skip a
+ *  read still in flight for the old team (that answer is then dropped), leaving the new team unread until each schedule's next tick. */
+async function showTeam(rig) {
+  st.rig = rig;
   st.fixedTeam = true;
   st.team = st.work = st.overhead = st.outcomes = null;
   seen.clear();
   lit.clear();
   st.seat = null;
   draw();
-  await refresh();
+  const fresh = await Promise.all([readTeam(), readWork(), readOverhead()]);
+  fresh.push(await readOutcomes());
+  if (fresh.some((x) => x === true)) st.readAt = Date.now();
+}
+
+$("team").addEventListener("change", async (e) => {
+  await showTeam(e.target.value);
+  draw();
   reportFocus();
 });
 $("method").addEventListener("close", () => reportFocus());
@@ -433,13 +442,7 @@ async function apply(op) {
     await readTeams();
     if (!st.teams?.ok || !st.teams.teams.some((t) => t.name === open.team))
       throw new Error(`no team "${open.team}" here`);
-    st.rig = open.team;
-    st.fixedTeam = true;
-    st.team = st.work = st.overhead = st.outcomes = null;
-    seen.clear();
-    lit.clear();
-    st.seat = null;
-    await refresh(["team", "work", "overhead", "outcomes"]);
+    await showTeam(open.team);
   }
   if (open.seat !== undefined) {
     if (
