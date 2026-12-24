@@ -1,0 +1,459 @@
+// Rig Architect's provider: the team rules, the spec it writes, the parts from the library, a seat's state while it starts, and the
+// routes, against a fake `rig` command shaped like OpenRig 0.8.4's JSON. Copyright 2026 mvschwarz. Licensed under the Apache License,
+// Version 2.0.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import net from "node:net";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  teamProblems,
+  teamToSpec,
+  partsFrom,
+  rigAsTeam,
+  seatState,
+  seatWhy,
+  memberDir,
+  oneLine,
+} from "../team.mjs";
+import { createRigArchitect, createServer, endedOf, teamsRoot } from "../architect.mjs";
+
+const LIB = "/opt/openrig/daemon/specs";
+const agentRows = [
+  {
+    name: "orchestrator",
+    kind: "agent",
+    summary: "Orchestrator lead — coordinates agents, monitors progress, bridges communication",
+    resolvedSourcePath: `${LIB}/agents/orchestration/orchestrator/agent.yaml`,
+  },
+  {
+    name: "independent-reviewer",
+    kind: "agent",
+    summary: "Independent code reviewer — analyzes code and writes findings",
+    resolvedSourcePath: `${LIB}/agents/review/independent-reviewer/agent.yaml`,
+  },
+  {
+    name: "synthesizer",
+    kind: "agent",
+    summary: "Research synthesizer — consolidates findings into actionable summaries",
+    resolvedSourcePath: `${LIB}/agents/research/synthesizer/agent.yaml`,
+  },
+  {
+    name: "shared",
+    kind: "agent",
+    summary: "Shared builtin OpenRig resources",
+    resolvedSourcePath: `${LIB}/agents/shared/agent.yaml`,
+  },
+];
+const codeReview = {
+  name: "code-review",
+  summary: "Dual independent reviewers with an orchestrator. More words.",
+  file: `${LIB}/rigs/focused/code-review/rig.yaml`,
+  pods: [
+    {
+      id: "orch",
+      label: "Orchestration",
+      members: [
+        {
+          id: "lead",
+          agentRef: "local:../../../agents/orchestration/orchestrator",
+          runtime: "claude-code",
+        },
+      ],
+    },
+    {
+      id: "review",
+      label: "Review Team",
+      members: [
+        {
+          id: "r1",
+          agentRef: "local:../../../agents/review/independent-reviewer",
+          runtime: "claude-code",
+        },
+        {
+          id: "r2",
+          agentRef: "local:../../../agents/review/independent-reviewer",
+          runtime: "codex",
+        },
+      ],
+    },
+  ],
+  edges: [{ from: "orch.lead", to: "review.r1", kind: "delegates_to" }],
+};
+const team = () => ({
+  name: "pr-review-notes",
+  summary: "Reviews pull requests.",
+  pods: [
+    {
+      id: "orch",
+      label: "Lead",
+      members: [{ id: "lead", agent: "orchestrator", runtime: "claude-code", from: "code-review" }],
+    },
+    {
+      id: "review",
+      label: "Review",
+      members: [
+        { id: "r1", agent: "independent-reviewer", runtime: "codex", from: "code-review" },
+        { id: "notes", agent: "synthesizer", runtime: "claude-code" },
+      ],
+    },
+  ],
+  edges: [{ from: "orch.lead", to: "review.r1", kind: "delegates_to" }],
+});
+const known = new Set(["orchestrator", "independent-reviewer", "synthesizer"]);
+
+test("teamProblems: a good team has none; each broken rule is one plain line", () => {
+  assert.deepEqual(teamProblems(team(), known), []);
+  const t = team();
+  t.name = "Bad Name";
+  t.pods[1].members.push({ id: "r1", agent: "nobody", runtime: "gemini" });
+  t.edges.push({ from: "x.y", to: "orch.lead", kind: "likes" });
+  const p = teamProblems(t, known).join("\n");
+  for (const want of [
+    "team's name",
+    'Two seats are called "review.r1"',
+    'doesn\'t have ("nobody")',
+    "runs on claude-code or codex",
+    "isn't in the team",
+    "kind is one of",
+  ])
+    assert.ok(p.includes(want), `${want} in:\n${p}`);
+  assert.deepEqual(teamProblems(null, known), ["There is no team yet."]);
+  assert.ok(teamProblems({ name: "x", pods: [] }, known).includes("The team has no pods."));
+});
+
+test("teamToSpec: RigSpec 0.2 with each agent's folder as path:, cwd and profile, and text that can't change the file's shape", () => {
+  const dirs = new Map(
+    agentRows.map((a) => [a.name, a.resolvedSourcePath.replace(/\/agent\.yaml$/, "")]),
+  );
+  const t = team();
+  t.summary = 'line one\nname: "evil"';
+  const y = teamToSpec(t, dirs);
+  assert.match(
+    y,
+    /^version: "0\.2"\nname: "pr-review-notes"\nsummary: "line one\\nname: \\"evil\\""\n/,
+  );
+  assert.ok(y.includes(`agent_ref: "path:${LIB}/agents/review/independent-reviewer"`));
+  assert.ok(
+    y.includes('runtime: "codex"') && y.includes('cwd: "."') && y.includes('profile: "default"'),
+  );
+  assert.match(
+    y,
+    /edges:\n {2}- from: "orch\.lead"\n {4}to: "review\.r1"\n {4}kind: "delegates_to"\n$/,
+  );
+  assert.match(teamToSpec({ ...t, edges: [] }, dirs), /edges: \[\]\n$/);
+});
+
+test("memberDir resolves a rig member's agent the way Core does; oneLine takes a spec's first sentence without its lead", () => {
+  assert.equal(
+    memberDir(
+      "local:../../../agents/review/independent-reviewer",
+      `${LIB}/rigs/focused/code-review/rig.yaml`,
+    ),
+    `${LIB}/agents/review/independent-reviewer`,
+  );
+  assert.equal(memberDir("path:/x/y/", "/ignored"), "/x/y");
+  assert.equal(memberDir("other:z", "/a/b.yaml"), "");
+  assert.equal(
+    oneLine("Orchestrator lead — coordinates agents, monitors progress"),
+    "Coordinates agents, monitors progress",
+  );
+  assert.equal(oneLine("Owns the what. And more."), "Owns the what.");
+});
+
+test("partsFrom: every agent but the shared pack, with its job, folder and the rigs using it, most used first; rigAsTeam draws a rig", () => {
+  const parts = partsFrom(agentRows, [codeReview]);
+  assert.deepEqual(
+    parts.map((p) => p.agent),
+    ["independent-reviewer", "orchestrator", "synthesizer"],
+  );
+  assert.equal(parts[0].job, "Analyzes code and writes findings");
+  assert.deepEqual(
+    parts[0].usedIn.map((u) => u.seat),
+    ["review.r1", "review.r2"],
+  );
+  assert.equal(parts[2].usedIn.length, 0);
+  const t = rigAsTeam(codeReview, parts);
+  assert.equal(t.name, "code-review");
+  assert.equal(t.summary, "Dual independent reviewers with an orchestrator.");
+  assert.deepEqual(
+    t.pods[1].members.map((m) => [m.id, m.agent, m.runtime, m.from]),
+    [
+      ["r1", "independent-reviewer", "claude-code", "code-review"],
+      ["r2", "independent-reviewer", "codex", "code-review"],
+    ],
+  );
+  assert.deepEqual(teamProblems(t, known), [], "a public rig drawn as a team can start as it is");
+});
+
+test("seatState: waiting, starting, ready, needs you and failed from rig ps's row, and why a seat needs the person", () => {
+  assert.equal(seatState(undefined), "waiting");
+  assert.equal(seatState({ sessionStatus: "running", startupStatus: "pending" }), "starting");
+  assert.equal(seatState({ sessionStatus: "running", startupStatus: "ready" }), "ready");
+  assert.equal(seatState({ sessionStatus: "running", startupStatus: "failed" }), "failed");
+  assert.equal(seatState({ sessionStatus: "exited", startupStatus: "pending" }), "failed");
+  // OpenRig 0.8.4's row for a seat whose provider isn't signed in: up, waiting on the person, and why.
+  const needs = {
+    sessionStatus: "running",
+    startupStatus: "attention_required",
+    needsAttention: true,
+    latestError:
+      "Startup requires attention: Codex needs you to sign in or configure provider credentials. Open this seat's terminal and complete Codex's sign-in prompt.; After resolving it in review-r2@release-notes-team, run: rig seat continue 'review-r2@release-notes-team'",
+  };
+  assert.equal(seatState(needs), "attention");
+  assert.equal(
+    seatWhy(needs),
+    "Codex needs you to sign in or configure provider credentials. Open this seat's terminal and complete Codex's sign-in prompt.",
+  );
+  assert.equal(
+    seatWhy({
+      latestError:
+        "Claude is running but cannot continue until the user logs in.; The seat hasn't read its startup context.",
+    }),
+    "Claude is running but cannot continue until the user logs in.",
+  );
+  // A seat whose startup finished but whose provider then refused it: OpenRig 0.8.4 flags it and codes the reason.
+  const lead = {
+    sessionStatus: "running",
+    startupStatus: "ready",
+    needsAttention: true,
+    agentActivity: { state: "unknown", reason: "provider_auth_error" },
+  };
+  assert.equal(seatState(lead), "attention", "as the Studio's Agents shows it");
+  assert.equal(seatWhy(lead, "claude-code"), "It isn't signed in to Claude on this machine.");
+  assert.equal(seatWhy(lead, "codex"), "It isn't signed in to Codex on this machine.");
+  assert.equal(seatWhy({}), "");
+});
+
+/** A fake `rig` command: the library, a plan, rig ps, recording every call. */
+function fakeRig({ planErrors = [], existing = [], nodes = [] } = {}) {
+  const calls = [];
+  const rig = async (args) => {
+    calls.push(args.join(" "));
+    const [a, b] = args;
+    if (a === "specs" && b === "ls")
+      return {
+        ok: true,
+        value: args.includes("agent")
+          ? agentRows
+          : [
+              {
+                id: "cr",
+                name: "code-review",
+                resolvedSourcePath: codeReview.file,
+                sourceType: "builtin",
+              },
+            ],
+      };
+    if (a === "specs" && b === "preview")
+      return { ok: true, value: { ...codeReview, file: undefined } };
+    if (a === "up") return { ok: true, value: { status: "planned", errors: planErrors } };
+    if (a === "ps" && args.includes("--nodes")) return { ok: true, value: nodes };
+    if (a === "ps") return { ok: true, value: existing.map((name) => ({ name })) };
+    return { ok: false, reason: "rig-error" };
+  };
+  return { rig, calls };
+}
+
+test("check: our rules first, then Core's own plan on a scratch copy; start saves the spec, starts it as its own process, and follows it", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
+  try {
+    const f = fakeRig(),
+      started = [];
+    const a = createRigArchitect({
+      rig: f.rig,
+      env: { HOME: home },
+      start: (job) => started.push(job),
+    });
+    assert.deepEqual(await a.check(team()), { ok: true, ready: true, problems: [] });
+    assert.ok(
+      f.calls.some((c) => /^up \/.*rig\.yaml --plan --json$/.test(c)),
+      "Core's plan ran on a file",
+    );
+    const bad = await a.check({ ...team(), name: "No" });
+    assert.equal(bad.ready, false);
+    assert.ok(bad.problems[0].includes("name"));
+    const s = await a.startTeam(team());
+    assert.equal(s.status, 202);
+    assert.deepEqual(
+      s.body.seats.map((x) => x.seat),
+      ["orch.lead", "review.r1", "review.notes"],
+    );
+    const dir = path.join(teamsRoot({ HOME: home }), "pr-review-notes");
+    assert.equal(started[0].file, path.join(dir, "rig.yaml"));
+    assert.ok(fs.readFileSync(started[0].file, "utf8").startsWith('version: "0.2"'));
+    // Following it: rig ps's rows become each seat's state; the log's last line says how `rig up` ended.
+    const f2 = fakeRig({
+      nodes: [
+        {
+          logicalId: "orch.lead",
+          sessionStatus: "running",
+          startupStatus: "ready",
+          canonicalSessionName: "orch-lead@pr-review-notes",
+        },
+        { logicalId: "review.r1", sessionStatus: "running", startupStatus: "pending" },
+      ],
+    });
+    const b = createRigArchitect({ rig: f2.rig, env: { HOME: home } });
+    let p = await b.progress("pr-review-notes");
+    assert.deepEqual(
+      p.body.seats.map((x) => x.state),
+      ["ready", "starting", "waiting"],
+    );
+    assert.equal(p.body.ended, null);
+    fs.writeFileSync(path.join(dir, "start.log"), '{"status":"completed","errors":[]}\nEXIT 0\n');
+    p = await b.progress("pr-review-notes");
+    assert.deepEqual(p.body.ended, { ok: true });
+    assert.equal((await b.progress("nothing-here")).status, 404);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("start refuses a team Core's plan refuses, and a name already on this machine; nothing starts", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
+  try {
+    const started = [];
+    const a = createRigArchitect({
+      rig: fakeRig({ planErrors: ["pods[0].members[0].cwd: required"] }).rig,
+      env: { HOME: home },
+      start: (j) => started.push(j),
+    });
+    const r = await a.startTeam(team());
+    assert.equal(r.status, 409);
+    assert.deepEqual(r.body.problems, ["pods[0].members[0].cwd: required"]);
+    const b = createRigArchitect({
+      rig: fakeRig({ existing: ["pr-review-notes"] }).rig,
+      env: { HOME: home },
+      start: (j) => started.push(j),
+    });
+    const c2 = await b.check(team());
+    assert.equal(c2.ready, false, "check says so first, so Start isn't offered");
+    assert.match(c2.problems[0], /already on this machine/);
+    const r2 = await b.startTeam(team());
+    assert.equal(r2.status, 409);
+    assert.match(r2.body.problems[0], /already on this machine/);
+    assert.equal(started.length, 0);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("endedOf: running, done, failed with the reason rig up gave, and partial when some seats wait on the person", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ra-log-")),
+    f = path.join(dir, "start.log");
+  try {
+    assert.equal(endedOf(f), null, "no log yet");
+    fs.writeFileSync(f, "partial output");
+    assert.equal(endedOf(f), null, "still running");
+    fs.writeFileSync(f, '{"status":"failed","errors":["tmux is not installed"]}\nEXIT 1\n');
+    assert.deepEqual(endedOf(f), { ok: false, why: "tmux is not installed" });
+    // OpenRig 0.8.4's answer when some seats wait on the person: status partial, error an object whose fact is the sentence.
+    fs.writeFileSync(
+      f,
+      JSON.stringify({
+        status: "partial",
+        errors: ["Claude is running but cannot continue until the user logs in."],
+        error: {
+          fact: "2 nodes require attention before becoming interactive.",
+          consequence: "The rig is created.",
+        },
+      }) + "\nEXIT 1\n",
+    );
+    assert.deepEqual(endedOf(f), {
+      ok: false,
+      partial: true,
+      why: "2 nodes require attention before becoming interactive.",
+    });
+    fs.writeFileSync(f, "not json\nEXIT 2\n");
+    assert.deepEqual(endedOf(f), { ok: false, why: "OpenRig couldn't start this team." });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the routes: JSON in and out, a team kept for the agent, bad bodies and unknown verbs refused", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
+  const server = createServer(
+    createRigArchitect({ rig: fakeRig().rig, env: { HOME: home }, start: () => {} }),
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const j = (p, body) =>
+    fetch(
+      base + p,
+      body === undefined
+        ? {}
+        : {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          },
+    ).then(async (r) => ({ status: r.status, body: await r.json() }));
+  try {
+    const lib = await j("/api/rig-architect/library");
+    assert.equal(lib.status, 200);
+    assert.deepEqual(
+      lib.body.rigs.map((r) => r.name),
+      ["code-review"],
+    );
+    assert.deepEqual((await j("/api/rig-architect/team")).body, { ok: true, team: null });
+    assert.equal((await j("/api/rig-architect/team", { team: team() })).status, 200);
+    assert.equal((await j("/api/rig-architect/team")).body.team.name, "pr-review-notes");
+    assert.equal((await j("/api/rig-architect/check", { team: team() })).body.ready, true);
+    assert.equal((await j("/api/rig-architect/check", { nope: 1 })).status, 400);
+    assert.equal((await j("/api/rig-architect/start", { team: team() })).status, 202);
+    assert.equal((await j("/api/rig-architect/start?name=Bad")).status, 400);
+    assert.equal((await j("/api/rig-architect/start?name=pr-review-notes")).status, 200);
+    assert.equal((await j("/api/rig-architect/elsewhere")).status, 404);
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the entry listens when it's reached through a link, as a Studio release's current/ folder reaches it", async (t) => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ra-link-")));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  fs.symlinkSync(path.join(here, "..", ".."), path.join(tmp, "current"));
+  const port = await new Promise((r) => {
+    const s = net.createServer().listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => r(p));
+    });
+  });
+  const entry = path.join(tmp, "current", "studio-rig-architect", "rig-architect-server.mjs");
+  const child = spawn(process.execPath, [entry, "--port", String(port)], {
+    env: { PATH: path.dirname(process.execPath), HOME: tmp },
+    stdio: "ignore",
+  });
+  t.after(() => child.kill());
+  let status = null;
+  for (let i = 0; i < 100 && status === null; i++) {
+    status = await fetch(`http://127.0.0.1:${port}/api/rig-architect/team`)
+      .then((r) => r.status)
+      .catch(() => null);
+    if (status === null) await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(status, 200, "it answers");
+  assert.equal(child.exitCode, null, "and keeps running");
+});
+
+test("the canvas's team is kept on disk (0600), so a restarted provider still has it", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
+  try {
+    const a = createRigArchitect({ rig: fakeRig().rig, env: { HOME: home } });
+    assert.equal(a.getTeam(), null);
+    a.setTeam(team());
+    const file = path.join(teamsRoot({ HOME: home }), "canvas.json");
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const b = createRigArchitect({ rig: fakeRig().rig, env: { HOME: home } });
+    assert.equal(b.getTeam().name, "pr-review-notes");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

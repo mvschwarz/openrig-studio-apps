@@ -1,0 +1,351 @@
+// Rig Architect's provider, its logic (rig-architect-server.mjs runs it): the public rig and agent specs as parts, the team on
+// the canvas, and starting that team on this machine.
+// Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+//
+// It reaches OpenRig only through the person's own `rig` command (../lib/local-daemon.mjs), so it sees the library and rigs they see
+// in their terminal. Routes (all JSON, answered only to this Studio: ../lib/admit.mjs):
+//   GET  /api/rig-architect/library        the public rigs (each drawable as a team) and the parts (agent specs, their one-line jobs)
+//   GET  /api/rig-architect/team           the team the canvas shows now (an agent beside the app reads it before changing it)
+//   POST /api/rig-architect/team {team}    the page saves the canvas's team here as it changes
+//   POST /api/rig-architect/check {team}   what's wrong with it, by our rules and by Core's own plan (`rig up --plan`); nothing starts
+//   POST /api/rig-architect/start {team}   saves it as a rig spec and starts it (`rig up --yes`) as its own process; answers at once
+//   GET  /api/rig-architect/start?name=    each seat's state while it starts (waiting, starting, ready, failed) and how the start ended
+// A start runs as its own process because Core answers `rig up` only once every seat is up, and starting a machine's first rig can
+// restart the Studio and this provider with it: the start goes on, and the page asks again.
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { checked } from "../lib/admit.mjs";
+import { refuse } from "../lib/owner-check.mjs";
+import { rigJson } from "../lib/local-daemon.mjs";
+import { teamProblems, teamToSpec, partsFrom, rigAsTeam, seatState, seatWhy } from "./team.mjs";
+
+const MAX_BODY = 64 * 1024;
+const LIBRARY_MS = 60_000;
+/** Where started teams' specs and start logs live: <home>/.openrig/rig-architect/<name>/. */
+export const teamsRoot = (env = process.env) =>
+  path.join(env.OPENRIG_HOME || path.join(env.HOME || os.homedir(), ".openrig"), "rig-architect");
+
+const send = (res, status, body) => {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+};
+const readJson = (req) =>
+  new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        req.destroy();
+        resolve({ tooBig: true });
+      } else chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        resolve({ value: JSON.parse(Buffer.concat(chunks).toString("utf8") || "null") });
+      } catch {
+        resolve({ bad: true });
+      }
+    });
+    req.on("error", () => resolve({ bad: true }));
+  });
+
+/** The provider's state and its calls out, made injectable for the tests. */
+export function createRigArchitect({
+  rig = rigJson,
+  env = process.env,
+  now = () => Date.now(),
+  start = startDetached,
+} = {}) {
+  // The canvas's team is kept on disk, so a reload, another app and back, or a Studio restart finds it again.
+  const canvasFile = path.join(teamsRoot(env), "canvas.json");
+  let library = null,
+    libraryAt = 0,
+    team = null;
+  try {
+    team = JSON.parse(fs.readFileSync(canvasFile, "utf8")).team ?? null;
+  } catch {
+    team = null;
+  }
+
+  async function readLibrary() {
+    if (library && now() - libraryAt < LIBRARY_MS) return library;
+    const [agents, rigs] = await Promise.all([
+      rig(["specs", "ls", "--kind", "agent", "--json"]),
+      rig(["specs", "ls", "--kind", "rig", "--json"]),
+    ]);
+    if (!agents.ok)
+      return {
+        ok: false,
+        why:
+          agents.reason === "no-rig-cli"
+            ? "OpenRig's rig command isn't installed where this Studio runs."
+            : "OpenRig's spec library couldn't be read just now.",
+      };
+    if (!rigs.ok) return { ok: false, why: "OpenRig's spec library couldn't be read just now." };
+    const previews = [];
+    for (const r of Array.isArray(rigs.value) ? rigs.value : []) {
+      const p = await rig(["specs", "preview", r.name, "--kind", "rig", "--json"]);
+      if (p.ok && Array.isArray(p.value?.pods))
+        previews.push({
+          ...p.value,
+          file: r.resolvedSourcePath || r.sourcePath,
+          source: r.sourceType,
+        });
+    }
+    const parts = partsFrom(Array.isArray(agents.value) ? agents.value : [], previews);
+    library = {
+      ok: true,
+      parts,
+      rigs: previews.map((p) => ({
+        name: p.name,
+        summary: p.summary,
+        source: p.source,
+        team: rigAsTeam(p, parts),
+      })),
+    };
+    libraryAt = now();
+    return library;
+  }
+  const agentDirs = (lib) => new Map(lib.parts.map((p) => [p.agent, p.dir]));
+
+  async function check(t) {
+    const lib = await readLibrary();
+    if (!lib.ok) return { ok: false, why: lib.why };
+    const problems = teamProblems(t, new Set(lib.parts.map((p) => p.agent)));
+    if (problems.length) return { ok: true, ready: false, problems };
+    // A rig of that name, running or stopped, would make `rig up` refuse: said here, so Start isn't offered for it.
+    const onMachine = await rig(["ps", "--json"]);
+    if (
+      onMachine.ok &&
+      Array.isArray(onMachine.value) &&
+      onMachine.value.some((r) => (r.name ?? r.rigName) === t.name)
+    )
+      return {
+        ok: true,
+        ready: false,
+        problems: [
+          `A rig called ${t.name} is already on this machine. Give this team another name.`,
+        ],
+      };
+    // Core's own plan, on a scratch copy of the file: the canvas never offers to start a team Core would refuse.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rig-architect-check-"));
+    try {
+      const file = path.join(dir, "rig.yaml");
+      fs.writeFileSync(file, teamToSpec(t, agentDirs(lib)), { mode: 0o600 });
+      const plan = await rig(["up", file, "--plan", "--json"], { timeout: 30_000 });
+      if (!plan.ok)
+        return { ok: true, ready: false, problems: ["OpenRig couldn't check this team just now."] };
+      const errors = [
+        ...(plan.value?.errors ?? []),
+        ...(plan.value?.error ? [plan.value.error] : []),
+      ].map(String);
+      return { ok: true, ready: errors.length === 0, problems: errors };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  async function startTeam(t) {
+    const checkedTeam = await check(t);
+    if (!checkedTeam.ok) return { status: 503, body: { ok: false, why: checkedTeam.why } };
+    if (!checkedTeam.ready)
+      return {
+        status: 409,
+        body: { ok: false, why: "This team can't start yet.", problems: checkedTeam.problems },
+      };
+    const lib = await readLibrary();
+    const dir = path.join(teamsRoot(env), t.name);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, "rig.yaml"),
+      log = path.join(dir, "start.log");
+    fs.writeFileSync(file, teamToSpec(t, agentDirs(lib)), { mode: 0o600 });
+    fs.writeFileSync(
+      path.join(dir, "team.json"),
+      JSON.stringify({ team: t, startedAt: new Date(now()).toISOString() }),
+      { mode: 0o600 },
+    );
+    start({ file, log, cwd: dir, env });
+    return {
+      status: 202,
+      body: {
+        ok: true,
+        name: t.name,
+        seats: seatsOf(t).map((s) => ({ seat: s, state: "waiting" })),
+      },
+    };
+  }
+
+  async function progress(name) {
+    const dir = path.join(teamsRoot(env), name);
+    let saved;
+    try {
+      saved = JSON.parse(fs.readFileSync(path.join(dir, "team.json"), "utf8"));
+    } catch {
+      return {
+        status: 404,
+        body: { ok: false, why: "No team by that name was started from here." },
+      };
+    }
+    const ps = await rig(["ps", "--nodes", "--rig", name, "--json"]);
+    const rows = ps.ok && Array.isArray(ps.value) ? ps.value : [];
+    const byId = new Map(rows.map((r) => [r.logicalId, r]));
+    const runtimeOf = new Map(
+      (saved.team?.pods ?? []).flatMap((p) =>
+        (p.members ?? []).map((m) => [`${p.id}.${m.id}`, m.runtime]),
+      ),
+    );
+    const seats = seatsOf(saved.team).map((s) => {
+      const row = byId.get(s),
+        state = seatState(row);
+      return {
+        seat: s,
+        state,
+        session: row?.canonicalSessionName ?? null,
+        ...(state === "attention" || state === "failed"
+          ? { why: seatWhy(row, runtimeOf.get(s)) }
+          : {}),
+      };
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        name,
+        seats,
+        ended: endedOf(path.join(dir, "start.log")),
+        startedAt: saved.startedAt,
+      },
+    };
+  }
+
+  return {
+    readLibrary,
+    check,
+    startTeam,
+    progress,
+    getTeam: () => team,
+    setTeam: (t) => {
+      team = t;
+      try {
+        fs.mkdirSync(path.dirname(canvasFile), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(`${canvasFile}.tmp`, JSON.stringify({ team: t }), { mode: 0o600 });
+        fs.renameSync(`${canvasFile}.tmp`, canvasFile);
+      } catch {
+        // Not kept on disk this time: the canvas still has it, and the next change tries again.
+      }
+    },
+  };
+}
+
+const seatsOf = (t) =>
+  (t?.pods ?? []).flatMap((p) => (p.members ?? []).map((m) => `${p.id}.${m.id}`));
+
+/** How the start process ended, from its log: null while it runs; { ok } or { ok: false, why } once `rig up` answered. */
+export function endedOf(logFile) {
+  let text;
+  try {
+    text = fs.readFileSync(logFile, "utf8");
+  } catch {
+    return null;
+  }
+  const done = text.match(/\nEXIT (\d+)\s*$/);
+  if (!done) return null;
+  const json = text.slice(0, done.index).trim();
+  let answer = null;
+  try {
+    answer = JSON.parse(json.slice(json.indexOf("{")));
+  } catch {
+    /* not JSON: the exit code says enough */
+  }
+  if (done[1] === "0" && (!answer || answer.status !== "failed")) return { ok: true };
+  // OpenRig's error is a sentence, or { fact, consequence, … } whose fact is the sentence.
+  const e = answer?.error;
+  const why =
+    (typeof e === "string" ? e : typeof e?.fact === "string" ? e.fact : null) ??
+    (answer?.errors ?? []).find((x) => typeof x === "string") ??
+    "OpenRig couldn't start this team.";
+  // partial: the rig is up and some seats wait on the person; it isn't a team that didn't start.
+  return {
+    ok: false,
+    ...(answer?.status === "partial" ? { partial: true } : {}),
+    why: why.slice(0, 300),
+  };
+}
+
+/** `rig up <file> --yes --json` as its own process (it outlives this provider), its answer and exit code appended to the log. */
+export function startDetached({ file, log, cwd, env }) {
+  const out = fs.openSync(log, "w", 0o600);
+  const child = spawn(
+    "/bin/sh",
+    ["-c", 'rig up "$1" --yes --json; printf "\\nEXIT %s\\n" "$?"', "rig-architect-start", file],
+    {
+      cwd,
+      env,
+      detached: true,
+      stdio: ["ignore", out, out],
+    },
+  );
+  child.unref();
+  fs.closeSync(out);
+}
+
+export function createServer(architect = createRigArchitect()) {
+  return http.createServer(async (req, res) => {
+    const owner = await checked(req);
+    if (!owner.ok) return refuse(res, owner.why);
+    let url;
+    try {
+      url = new URL(req.url, "http://x");
+    } catch {
+      res.writeHead(400);
+      return res.end();
+    }
+    const route = `${req.method} ${url.pathname}`;
+    try {
+      if (route === "GET /api/rig-architect/library") {
+        const lib = await architect.readLibrary();
+        return send(res, lib.ok ? 200 : 503, lib);
+      }
+      if (route === "GET /api/rig-architect/team")
+        return send(res, 200, { ok: true, team: architect.getTeam() });
+      if (route === "GET /api/rig-architect/start") {
+        const name = url.searchParams.get("name") ?? "";
+        if (!/^[a-z][a-z0-9-]{0,39}$/.test(name))
+          return send(res, 400, { ok: false, why: "Name the team." });
+        const p = await architect.progress(name);
+        return send(res, p.status, p.body);
+      }
+      if (
+        [
+          "POST /api/rig-architect/team",
+          "POST /api/rig-architect/check",
+          "POST /api/rig-architect/start",
+        ].includes(route)
+      ) {
+        const body = await readJson(req);
+        if (body.tooBig)
+          return send(res, 413, { ok: false, why: "That team is too large to send." });
+        if (body.bad || !body.value || typeof body.value.team !== "object")
+          return send(res, 400, { ok: false, why: "Send { team }." });
+        const t = body.value.team;
+        if (url.pathname.endsWith("/team")) {
+          architect.setTeam(t);
+          return send(res, 200, { ok: true });
+        }
+        if (url.pathname.endsWith("/check")) {
+          const c = await architect.check(t);
+          return send(res, c.ok ? 200 : 503, c);
+        }
+        const s = await architect.startTeam(t);
+        return send(res, s.status, s.body);
+      }
+      return send(res, 404, { ok: false, why: "unknown verb" });
+    } catch {
+      return send(res, 500, { ok: false, why: "Rig Architect couldn't do that just now." });
+    }
+  });
+}

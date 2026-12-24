@@ -39,6 +39,7 @@ export function refuse(res, why) {
 const PROVIDERS = [
   ["studio-host", "host-server.mjs", (root) => ["--root", root], "/api/files/roots", 200],
   ["studio-hello", "hello-server.mjs", () => [], "/api/hello?name=x", 200],
+  ["studio-rig-architect", "rig-architect-server.mjs", () => [], "/api/rig-architect/team", 200],
 ];
 
 for (const [pkg, file, args, route, admitted] of PROVIDERS)

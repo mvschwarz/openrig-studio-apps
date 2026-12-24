@@ -35,11 +35,13 @@ test("the public set is exactly these apps and providers", () => {
     "content",
     "files",
     "hello",
+    "rig-architect",
     "terminal",
   ]);
   assert.deepEqual(PROVIDERS.map((p) => p.name).sort(), [
     "studio-hello",
     "studio-host",
+    "studio-rig-architect",
     "studio-secrets",
     "studio-signin",
   ]);
