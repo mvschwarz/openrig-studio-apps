@@ -149,7 +149,7 @@ function drawTiles() {
               .slice(0, 4)
               .map(
                 (x) =>
-                  `<li title="${esc(x.summary)}">${esc(x.summary || x.id)}<small>${esc(String(x.by).split("@")[0])}</small></li>`,
+                  `<li title="${esc(x.summary)}"><span>${esc(x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`,
               )
               .join("")}</ul>`
           : ""
@@ -194,7 +194,7 @@ function drawSeats() {
     </div>`;
   });
   const axis = series.length
-    ? `<div class="obs-row" aria-hidden="true" style="padding-top:0"><div></div><div class="obs-axis"><span>${esc(new Date(series[0].from).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span><span>model spend over time, by class</span><span>${esc(new Date(series[series.length - 1].until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span></div><div class="obs-axis" style="justify-content:flex-end">overhead</div></div>`
+    ? `<div class="obs-row obs-axisrow" aria-hidden="true" style="padding-top:0"><div></div><div class="obs-axis"><span>${esc(new Date(series[0].from).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span><span>model spend over time, by class</span><span>${esc(new Date(series[series.length - 1].until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span></div><div class="obs-axis" style="justify-content:flex-end">overhead</div></div>`
     : "";
   $("seats").innerHTML = `<h2>Seats · ${team.seats.length}</h2>${rows.join("")}${axis}`;
 }
@@ -207,7 +207,7 @@ function drawMethod() {
     return;
   }
   const m = ov.method;
-  body.innerHTML = `<h2>How coordination overhead is measured</h2>
+  body.innerHTML = `<h2 tabindex="-1" id="method-title">How coordination overhead is measured</h2>
     <p>Every model call an agent makes is counted once, weighted by what it costs, and put in one class by what its tools did.
     A call that only reads or thinks takes the class of the next thing it does. Overhead is coordination plus orientation, out of everything.</p>
     <dl><dt>Overhead</dt><dd>${esc(m.headline)}</dd><dt>Unit</dt><dd>${esc(m.unit)}</dd><dt>Weight</dt><dd>${esc(m.weight)}</dd>
@@ -251,6 +251,9 @@ function openPanel(name) {
   if (name === "method") {
     drawMethod();
     if (!$("method").open) $("method").showModal();
+    // Open at the top: showModal focuses the first control, the Close button at the end, which would scroll past the definition.
+    $("method").scrollTop = 0;
+    $("method-title")?.focus();
   }
   reportFocus();
 }

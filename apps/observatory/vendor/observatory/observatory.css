@@ -281,11 +281,20 @@ main {
   font-size: var(--or-meta-size, 13px);
 }
 .obs-finished li {
+  display: flex;
+  gap: 6px;
   padding: 4px 0;
   border-top: 1px solid var(--or-line, #26281f);
+}
+.obs-finished li span {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.obs-finished li small {
+  flex: none;
 }
 .obs-finished li small {
   color: var(--or-muted, #8d8a82);
@@ -314,6 +323,8 @@ main {
 }
 dialog {
   max-width: 640px;
+  max-height: calc(100vh - 48px);
+  overflow: auto;
   border: 1px solid var(--or-line, #3d3d36);
   border-radius: 8px;
   background: var(--or-panel, #191b18);
@@ -325,6 +336,7 @@ dialog::backdrop {
 }
 dialog h2 {
   margin-top: 0;
+  outline: none;
   font-size: 18px;
   font-weight: 500;
 }
@@ -365,5 +377,12 @@ dialog td:first-child {
   .obs-row .obs-stripcell {
     grid-column: 1 / -1;
     grid-row: 2;
+  }
+  .obs-axisrow {
+    grid-template-columns: 1fr;
+  }
+  .obs-axisrow > div:not(.obs-axis),
+  .obs-axisrow > .obs-axis:last-child {
+    display: none;
   }
 }
