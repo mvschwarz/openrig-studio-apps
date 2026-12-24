@@ -28,6 +28,9 @@ export async function teams({ run = rigJson } = {}) {
     run(["ps", "--nodes", "-A", "--json", "--full"], { timeout: SLOW_READ_MS }),
   ]);
   if (!r.ok) return failed(r);
+  // The start times order the teams and pick the one the page follows: without them the order would be wrong, and the page would
+  // jump to another team. A failed node read is a failed read (the page keeps its last good list).
+  if (!nodes.ok) return failed(nodes);
   const list = (Array.isArray(r.value) ? r.value : []).filter(
     (x) => x && typeof x === "object" && !x.isArchived && RIG_NAME.test(String(x.name ?? "")),
   );
@@ -108,8 +111,9 @@ export async function team(rig, { run = rigJson } = {}) {
 export async function work(rig, { run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
+  const LIMIT = 500;
   const r = await run(
-    ["queue", "list", "--all-rigs", "--state", "in-progress", "--limit", "500", "--json"],
+    ["queue", "list", "--all-rigs", "--state", "in-progress", "--limit", String(LIMIT), "--json"],
     { timeout: SLOW_READ_MS },
   );
   if (!r.ok) return failed(r);
@@ -126,7 +130,14 @@ export async function work(rig, { run = rigJson } = {}) {
     if (!seat.endsWith(`@${rig}`) || items.has(seat) || typeof x.summary !== "string") continue;
     items.set(seat, { seat, summary: x.summary.slice(0, 200), at: x.claimedAt ?? null });
   }
-  return { ok: true, rig, items: [...items.values()], observedAt: new Date().toISOString() };
+  // The cap is across every team on this machine, so a busy machine reaches it: a capped read may miss this team's rows.
+  return {
+    ok: true,
+    rig,
+    items: [...items.values()],
+    capped: rows.length >= LIMIT,
+    observedAt: new Date().toISOString(),
+  };
 }
 
 /** The team's coordination overhead, as Core reads it from its seats' transcripts (counts only). */

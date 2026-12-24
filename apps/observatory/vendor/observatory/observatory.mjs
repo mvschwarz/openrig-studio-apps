@@ -22,7 +22,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=f139f46a3123e5051e17f51d6030ef1a46839fe3e270ce818e3f0ac15ae4e2e5";
+} from "/vendor/observatory/model.mjs?v=38ed76c7b1c7e9d8bde6425b2cad8782017f58e101f391a69a3cace90d1551f9";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -118,7 +118,17 @@ async function readOverhead() {
 async function readOutcomes() {
   const rig = st.rig,
     from = since();
-  if (!rig || !from) return;
+  if (!rig) return;
+  // Without a start time there is nothing to read from yet: said, not "Reading…" forever; each poll tries again.
+  if (!from) {
+    if (!st.outcomes?.ok)
+      st.outcomes = {
+        ok: false,
+        reason: "no-start",
+        detail: "when this team started isn't known yet",
+      };
+    return false;
+  }
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
   if (st.rig === rig) st.outcomes = keep(st.outcomes, r);
   return r.ok;
@@ -286,7 +296,9 @@ function drawMethod() {
   const ov = st.overhead;
   const body = $("method-body");
   if (!ov?.ok) {
-    body.innerHTML = `<p>${esc(unreadable(ov, "coordination overhead"))}</p>`;
+    body.innerHTML = `<h2 tabindex="-1" id="method-title">How coordination overhead is measured</h2><p>${esc(unreadable(ov, "coordination overhead"))}</p>
+    <p style="margin-top:16px"><button class="or-btn small" id="close-method">Close</button></p>`;
+    $("close-method").onclick = () => closePanel();
     return;
   }
   const m = ov.method;
@@ -320,13 +332,36 @@ function drawNarration() {
   n.textContent = st.narration;
 }
 
+// Where keyboard focus was, said so it survives a redraw: an element with an id, or the nth focusable inside a seat's row (a strip
+// bucket, the agent link). The redraws replace the markup every few seconds, and without this a keyboard user is thrown out each time.
+const FOCUSABLE = "a[href], button, select, [tabindex]";
+function focusSpot() {
+  const el = document.activeElement;
+  if (!el || el === document.body) return null;
+  if (el.id) return { id: el.id };
+  const row = el.closest?.(".obs-row[data-seat]");
+  if (row) return { seat: row.dataset.seat, n: [...row.querySelectorAll(FOCUSABLE)].indexOf(el) };
+  return null;
+}
+function refocus(spot) {
+  if (!spot || (document.activeElement && document.activeElement !== document.body)) return;
+  const el = spot.id
+    ? document.getElementById(spot.id)
+    : document
+        .querySelector(`.obs-row[data-seat="${CSS.escape(spot.seat)}"]`)
+        ?.querySelectorAll(FOCUSABLE)[spot.n];
+  el?.focus({ preventScroll: true });
+}
+
 function draw() {
+  const spot = focusSpot();
   drawHead();
   drawLead();
   drawTiles();
   drawSeats();
   drawNarration();
   if ($("method").open) drawMethod();
+  refocus(spot);
 }
 
 // ---------------------------------------------------------------- interaction
@@ -447,6 +482,8 @@ async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]
     for (const k of todo) inFlight.delete(k);
   }
   draw();
+  // An agent beside the page sees the numbers as they change, not only after a click or an op.
+  reportFocus({ ifChanged: true });
 }
 const every = (ms, which) => setInterval(() => !document.hidden && refresh(which), ms);
 every(POLL.team, ["team"]);
@@ -467,6 +504,8 @@ async function apply(op) {
     if (!known()) await readTeams();
     if (!known()) throw new Error(`no team "${open.team}" here`);
     await showTeam(open.team);
+    // The person may have picked another team while the seats were read: the op is then out of date, not applied to that team.
+    if (st.rig !== open.team) throw new Error(`superseded: the page moved to ${st.rig} meanwhile`);
   }
   if (open.seat !== undefined) {
     if (
@@ -490,7 +529,8 @@ async function apply(op) {
   reportFocus();
 }
 
-function reportFocus() {
+let lastFocus = "";
+function reportFocus({ ifChanged = false } = {}) {
   const selection = [
     st.rig && { kind: "team", id: st.rig },
     st.seat && { kind: "seat", id: st.seat },
@@ -504,11 +544,16 @@ function reportFocus() {
     calls: ov ? callsOf(ov.team.tally) : null,
     working: st.team?.ok ? workingLine(st.team.seats).words : null,
     finished: st.outcomes?.ok ? st.outcomes.finished.length : null,
+    // The finished read stops at 500 rows across this machine: a count that may be short says so.
+    ...(st.outcomes?.ok && st.outcomes.complete === false ? { finishedCapped: true } : {}),
   };
+  const body = JSON.stringify({ surface: "observatory", selection, view, by: "observatory" });
+  if (ifChanged && body === lastFocus) return;
+  lastFocus = body;
   fetch("/api/focus", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ surface: "observatory", selection, view, by: "observatory" }),
+    body,
   }).catch(() => {});
 }
 

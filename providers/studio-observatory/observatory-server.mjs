@@ -53,6 +53,8 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method !== "GET") return send(res, 405, { ok: false, error: "GET only" });
   const q = (k) => url.searchParams.get(k) ?? undefined;
+  // Cache keys from the parsed values, so an absent rig and a rig literally named "undefined" never share an answer.
+  const key = (...parts) => JSON.stringify(parts.map((p) => p ?? null));
   let body;
   try {
     switch (url.pathname) {
@@ -60,19 +62,18 @@ const server = http.createServer(async (req, res) => {
         body = await once("teams", () => teams());
         break;
       case "/api/observatory/team":
-        body = await once(`team\n${q("rig")}`, () => team(q("rig")));
+        body = await once(key("team", q("rig")), () => team(q("rig")));
         break;
       case "/api/observatory/work":
-        body = await once(`work\n${q("rig")}`, () => work(q("rig")));
+        body = await once(key("work", q("rig")), () => work(q("rig")));
         break;
       case "/api/observatory/overhead":
-        body = await once(
-          `overhead\n${q("rig")}\n${q("since")}\n${q("until")}\n${q("buckets")}`,
-          () => overhead(q("rig"), { since: q("since"), until: q("until"), buckets: q("buckets") }),
+        body = await once(key("overhead", q("rig"), q("since"), q("until"), q("buckets")), () =>
+          overhead(q("rig"), { since: q("since"), until: q("until"), buckets: q("buckets") }),
         );
         break;
       case "/api/observatory/outcomes":
-        body = await once(`outcomes\n${q("rig")}\n${q("since")}`, () =>
+        body = await once(key("outcomes", q("rig"), q("since")), () =>
           outcomes(q("rig"), { since: q("since") }),
         );
         break;

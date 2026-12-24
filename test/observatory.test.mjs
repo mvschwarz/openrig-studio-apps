@@ -686,3 +686,78 @@ test("every rig read has room for a team that's starting (15 s), not the 6 s def
   assert.ok(asked.length >= 7);
   for (const a of asked) assert.ok(a.timeout >= 15000, `${a.args}: ${a.timeout}`);
 });
+
+test("work handed to an agent and not taken up is something to do: never 'nothing to do yet', and the line says so", () => {
+  const seat = (kind, id, work) => ({
+    logicalId: id,
+    session: `${id.replace(".", "-")}@t`,
+    runtime: "claude-code",
+    state: { kind },
+    work,
+  });
+  const team = (...seats) => ({ ok: true, seats });
+  const done = { ok: true, finished: [], handoffs: 0, complete: true };
+  const none = { ok: true, items: [] };
+  const l = leadLine(
+    team(
+      seat("idle", "dev.a", { assigned: 0, pending: 1 }),
+      seat("idle", "dev.b", { assigned: 0, pending: 0 }),
+    ),
+    done,
+    none,
+  );
+  assert.equal(l.idle, false);
+  assert.match(l.words, /1 agent has work waiting\./);
+  assert.equal(
+    leadLine(team(seat("idle", "dev.a", { assigned: 0, pending: 0 })), done, none).idle,
+    true,
+  );
+});
+
+test("a capped read is never 'nothing to do yet': not the work read, not the finished read", () => {
+  const team = {
+    ok: true,
+    seats: [
+      {
+        logicalId: "dev.a",
+        session: "dev-a@t",
+        runtime: "claude-code",
+        state: { kind: "idle" },
+        work: { assigned: 0, pending: 0 },
+      },
+    ],
+  };
+  const done = (complete) => ({ ok: true, finished: [], handoffs: 0, complete });
+  assert.equal(leadLine(team, done(true), { ok: true, items: [], capped: true }).idle, false);
+  assert.equal(leadLine(team, done(false), { ok: true, items: [] }).idle, false);
+  assert.equal(leadLine(team, done(true), { ok: true, items: [] }).idle, true);
+});
+
+test("work: a read at the 500-row cap says it's capped", async () => {
+  const rows = Array.from({ length: 500 }, (_, i) => ({
+    destinationSession: `x-${i}@other`,
+    summary: "s",
+    tsUpdated: "2026-12-24T12:00:00Z",
+  }));
+  assert.equal((await work("t", { run: async () => ({ ok: true, value: rows }) })).capped, true);
+  assert.equal(
+    (await work("t", { run: async () => ({ ok: true, value: rows.slice(0, 3) }) })).capped,
+    false,
+  );
+});
+
+test("teams: a failed node read is a failed read, so the page keeps its known order and doesn't jump to another team", async () => {
+  const run = async (args) =>
+    args.includes("--nodes")
+      ? { ok: false, reason: "rig-error", detail: "timed out" }
+      : { ok: true, value: [{ name: "cafe", status: "running", nodeCount: 2 }] };
+  const r = await teams({ run });
+  assert.equal(r.ok, false);
+});
+
+test("Finished with no start time says it's waiting for one, not 'Reading…'", () => {
+  assert.equal(
+    outcomesLine({ ok: false, reason: "no-start" }),
+    "Waiting to learn when this team started; what it finished shows from then.",
+  );
+});

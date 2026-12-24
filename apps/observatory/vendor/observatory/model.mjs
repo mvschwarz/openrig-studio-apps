@@ -138,8 +138,22 @@ export function leadLine(team, outcomes, work) {
     );
   if (w.waiting)
     out.push(`${w.waiting} ${w.waiting === 1 ? "agent is" : "agents are"} waiting at a prompt.`);
-  // "Nothing to do" only when both reads answered: an unread queue isn't an empty one.
-  const idle = !w.working && !w.waiting && done === 0 && !!work?.ok && !work.items.length;
+  // Work handed to an agent and not taken up yet is something to do, even with nobody working.
+  const queued = team.seats.filter(
+    (s) => s.runtime !== "terminal" && ((s.work?.pending || 0) > 0 || (s.work?.assigned || 0) > 0),
+  ).length;
+  if (queued && !w.working)
+    out.push(`${queued} ${queued === 1 ? "agent has" : "agents have"} work waiting.`);
+  // "Nothing to do" only when every read answered in full: an unread or capped queue isn't an empty one.
+  const idle =
+    !w.working &&
+    !w.waiting &&
+    !queued &&
+    done === 0 &&
+    outcomes?.complete !== false &&
+    !!work?.ok &&
+    !work.capped &&
+    !work.items.length;
   if (idle)
     return {
       words: `${w.of === 1 ? "The agent is" : `${everyone(w.of)} are`} up, with nothing to do yet.`,
@@ -266,6 +280,8 @@ export function bucketWords(b) {
 /** The outcomes line: what finished, and handoffs as steps, never as outcomes. */
 export function outcomesLine(o) {
   if (!o) return "Reading what the team finished…";
+  if (!o.ok && o.reason === "no-start")
+    return "Waiting to learn when this team started; what it finished shows from then.";
   if (!o.ok) return `What the team finished couldn't be read: ${o.detail ?? o.reason}.`;
   const n = o.finished.length;
   const head = n
