@@ -310,7 +310,8 @@ async function follow() {
       state.agents = r.body.agents; state.rigs = rigsOf(state.agents); drawRigs();
       for (const [seat, p] of [...live]) {
         if (p.pane.remote || !agentOf(seat)) continue;
-        const next = paneNext({ typing: state.typing === seat, live: !p.dead, running: agentOf(seat).state === "running" });
+        // Running by the Studio's own gate (capabilities.terminal is the `available` its typing socket checks), never one state word.
+        const next = paneNext({ typing: state.typing === seat, live: !p.dead, running: !!agentOf(seat).capabilities?.terminal });
         if (next === "quit") { state.typing = ""; connect(p, false); note(p, esc(W.quit(p.name))); }
         else if (next === "restart") drop(seat);
       }
