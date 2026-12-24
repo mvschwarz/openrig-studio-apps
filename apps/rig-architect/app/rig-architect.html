@@ -174,6 +174,8 @@ function setTeam(team, note) {
   const prev = state.team;
   state.team = team;
   const line = note || changeNote(prev, team);
+  // Another team (another name) has its own changes: the last team's aren't listed under it.
+  if (prev && team && prev.name !== team.name) state.notes = [];
   state.said = team ? line : "";
   if (line) state.notes = [line, ...state.notes].slice(0, 8);
   const before = new Set((prev?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)));
@@ -199,6 +201,16 @@ async function check() {
   state.problems = c.ok ? c.problems ?? [] : [c.why || "OpenRig couldn't check this team just now."];
   state.rename = c.ok && typeof c.rename === "string" ? c.rename : "";
   state.ready = !!c.ready;
+  // The name is taken by this very team, started from here and stopped since: it's the same rig, to start again (as after a reload).
+  if (state.rename && !state.start) {
+    const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(team.name)}`);
+    if (seq !== checkSeq || state.team !== team || state.start) return;
+    if (p.ok && p.ended && p.rig === "stopped" && (!p.team || designKey(p.team) === designKey(team))) {
+      state.start = { name: team.name, team: p.team ?? team, ended: p.ended, seats: p.seats ?? [], rig: p.rig, at: Date.parse(p.startedAt) || Date.now(), startedAt: p.startedAt, endedAt: p.endedAt, folder: p.folder };
+      state.states = Object.fromEntries((p.seats ?? []).map((x) => [x.seat, x.state]));
+      state.problems = []; state.rename = "";
+    }
+  }
   draw();
 }
 
@@ -208,7 +220,8 @@ let undoCanvas = () => {};
 // settles in seconds); it shows Starting until the start has ended, so the canvas never flashes a failure that then fixes itself.
 function shownStates() {
   if (!state.start || state.start.ended) return state.states;
-  return Object.fromEntries(Object.entries(state.states).map(([k, v]) => [k, v === "attention" || v === "failed" ? "starting" : v]));
+  // "stopped" too: while a new rig is imported OpenRig reads it as stopped for a moment, before its seats launch.
+  return Object.fromEntries(Object.entries(state.states).map(([k, v]) => [k, v === "attention" || v === "failed" || v === "stopped" ? "starting" : v]));
 }
 const seats = () => (state.team?.pods ?? []).flatMap((p) => p.members.map((m) => ({ ...m, key: `${p.id}.${m.id}`, podLabel: p.label || p.id })));
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -303,7 +316,11 @@ function drawStart() {
   const all = seats(), n = all.length, shown = shownStates();
   const bar = `<div class="bar" aria-hidden="true">${all.map((x) => `<i class="${esc(shown[x.key] ?? "")}"></i>`).join("")}</div>`;
   const up = Object.values(state.states).filter((x) => x === "ready").length;
-  if (s && !s.ended) {
+  // OpenRig's start can end a moment before its last agent is up: until every agent is running (or needs the person, or didn't start),
+  // it's still the start the person is watching, never the design's own Start button again.
+  const settling = !!s?.ended && (s.ended.ok || s.ended.partial) && s.rig !== "stopped"
+    && Object.values(state.states).some((x) => x !== "ready" && x !== "attention" && x !== "failed" && x !== "stopped");
+  if (s && (!s.ended || settling)) {
     // The clock ticks on its own (tick): redrawing this block each second would restart its bar.
     const html = `<div class="ask"><h2>Starting your team</h2><span class="big" data-clock>${clock(Date.now() - s.at)}</span>${bar}<p class="meta">${up} of ${n} running</p></div>`;
     const key = `${up}|${all.map((x) => shown[x.key]).join()}`;
@@ -321,7 +338,10 @@ function drawStart() {
   }
   if ((s?.ended?.ok || s?.ended?.partial) && Object.values(state.states).every((x) => x === "ready")) {
     const lead = all.find((x) => x.id === "lead"), session = lead && (s.seats ?? []).find((x) => x.seat === lead.key)?.session;
-    const took = s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
+    // Started on this page: the clock the person watched, from their click to the last agent running. Picked up after a reload: OpenRig's
+    // own start and end (its check before the start, and the agents' last seconds, aren't in it).
+    if (s.here && !s.doneAt) s.doneAt = Date.now();
+    const took = s.here ? s.doneAt - s.at : s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
     el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big">${clock(took)}<small>to start</small></span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
       + (session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`) + `</div>`;
     return;
@@ -370,7 +390,7 @@ async function startTeam({ again = false } = {}) {
   const folder = state.ownFolder ? "" : state.folder.trim();
   state.folderWhy = "";
   // Said at once: asking OpenRig to start takes a moment, and the person shouldn't wonder whether the click took.
-  state.start = { name: team.name, team, ended: null, at: Date.now() };
+  state.start = { name: team.name, team, ended: null, at: Date.now(), here: true };
   state.states = Object.fromEntries(seats().map((x) => [x.key, "waiting"]));
   state.selected = "";
   draw();
@@ -380,7 +400,7 @@ async function startTeam({ again = false } = {}) {
   if (!r.ok && r.field === "folder") { state.start = null; state.states = {}; state.confirming = true; state.folderWhy = r.why; draw(); return; }
   if (!r.ok) { state.start = null; state.states = {}; state.problems = r.problems?.length ? r.problems : [r.why].filter(Boolean); state.ready = false; draw(); return; }
   if (folder) try { localStorage.setItem(FOLDER_KEY, folder); } catch { /* not kept */ }
-  state.start = { name: r.name, team, ended: null, at: state.start.at };
+  state.start = { name: r.name, team, ended: null, at: state.start.at, here: true };
   state.states = Object.fromEntries(r.seats.map((s) => [s.seat, s.state]));
   draw(); follow();
 }

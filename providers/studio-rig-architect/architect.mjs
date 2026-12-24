@@ -263,10 +263,13 @@ export function createRigArchitect({
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, "rig.yaml"),
       log = path.join(dir, "start.log");
-    fs.writeFileSync(file, teamToSpec(t, agentDirs(lib), place.dir || "."), { mode: 0o600 });
+    // No project folder: a new, empty one of its own, beside (not among) the spec, saved team and start log this app reads.
+    const work = place.dir || path.join(dir, "project");
+    if (!place.dir) fs.mkdirSync(work, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, teamToSpec(t, agentDirs(lib), work), { mode: 0o600 });
     fs.writeFileSync(
       path.join(dir, "team.json"),
-      JSON.stringify({ team: t, folder: place.dir, startedAt: new Date(now()).toISOString() }),
+      JSON.stringify({ team: t, folder: work, startedAt: new Date(now()).toISOString() }),
       { mode: 0o600 },
     );
     start({ args: ["up", file, ...UP_FLAGS], log, cwd: dir, env });

@@ -445,8 +445,18 @@ test("the routes: JSON in and out, a team kept for the agent, bad bodies and unk
     assert.equal((await j("/api/rig-architect/check", { team: team() })).body.ready, true);
     assert.equal((await j("/api/rig-architect/check", { nope: 1 })).status, 400);
     assert.equal((await j("/api/rig-architect/start", { team: team() })).status, 202);
+    // No project folder: a new, empty one of its own, not the folder holding the spec, saved team and start log.
+    const own = path.join(home, ".openrig", "rig-architect", "pr-review-notes");
+    assert.deepEqual(fs.readdirSync(path.join(own, "project")), []);
+    assert.ok(
+      fs
+        .readFileSync(path.join(own, "rig.yaml"), "utf8")
+        .includes(`cwd: "${path.join(own, "project")}"`),
+    );
     assert.equal((await j("/api/rig-architect/start?name=Bad")).status, 400);
-    assert.equal((await j("/api/rig-architect/start?name=pr-review-notes")).status, 200);
+    const followed = await j("/api/rig-architect/start?name=pr-review-notes");
+    assert.equal(followed.status, 200);
+    assert.equal(followed.body.folder, "~/.openrig/rig-architect/pr-review-notes/project");
     assert.equal((await j("/api/rig-architect/elsewhere")).status, 404);
   } finally {
     server.close();
