@@ -107,16 +107,10 @@ export async function team(rig, { run = rigJson } = {}) {
 export async function work(rig, { run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
-  const r = await run([
-    "queue",
-    "list",
-    "--all-rigs",
-    "--state",
-    "in-progress",
-    "--limit",
-    "500",
-    "--json",
-  ], { timeout: SLOW_READ_MS });
+  const r = await run(
+    ["queue", "list", "--all-rigs", "--state", "in-progress", "--limit", "500", "--json"],
+    { timeout: SLOW_READ_MS },
+  );
   if (!r.ok) return failed(r);
   const rows = Array.isArray(r.value)
     ? r.value
