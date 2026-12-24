@@ -313,29 +313,30 @@ function drawProblems() {
 // Studio lists a new rig's agents a few seconds (sometimes minutes) after they're up, and its agent page says "doesn't list this agent"
 // until then. The lead's button waits for the Studio's own list (the same /api/studio/agents its Agents place reads), every 2 s for 30 s;
 // after that it links anyway (a Studio whose list doesn't show this machine's rigs never would), and the page says it may take a moment.
-const listed = new Set(), slow = new Set(); let listing = null;
+const listed = new Set(), slow = new Set(), listing = new Map();
 function leadListed(session) {
   if (listed.has(session)) return true;
-  if (!listing) {
+  if (!listing.has(session)) {
     const until = Date.now() + 30_000;
-    listing = (async () => {
+    listing.set(session, (async () => {
       while (Date.now() < until && !listed.has(session)) {
-        const r = await api("/api/studio/agents");
+        // Each read is bounded by the time left, so a Studio that never answers can't hold the button past the 30 s.
+        const r = await api("/api/studio/agents", { signal: AbortSignal.timeout(Math.max(1000, until - Date.now())) });
         if (Array.isArray(r.agents) && r.agents.some((a) => a?.id === session)) listed.add(session);
         // No Studio list here (another kind of Studio): don't hold the button.
         else if (r.status === 404) listed.add(session);
         if (!listed.has(session)) await new Promise((ok) => setTimeout(ok, 2000));
       }
       if (!listed.has(session)) slow.add(session);
-      listed.add(session); listing = null; drawStart();
-    })();
+      listed.add(session); listing.delete(session); drawStart();
+    })());
   }
   return false;
 }
 
 function drawStart() {
   const t = state.team, s = state.start, el = $("start");
-  if (!t) { el.innerHTML = ""; return; }
+  if (!t) { el.innerHTML = ""; delete el.dataset.key; return; }
   const all = seats(), n = all.length, shown = shownStates();
   const bar = `<div class="bar" aria-hidden="true">${all.map((x) => `<i class="${esc(shown[x.key] ?? "")}"></i>`).join("")}</div>`;
   const up = Object.values(state.states).filter((x) => x === "ready").length;

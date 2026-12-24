@@ -264,8 +264,7 @@ export function createRigArchitect({
     const file = path.join(dir, "rig.yaml"),
       log = path.join(dir, "start.log");
     // No project folder: a new, empty one of its own, beside (not among) the spec, saved team and start log this app reads.
-    const work = place.dir || path.join(dir, "project");
-    if (!place.dir) fs.mkdirSync(work, { recursive: true, mode: 0o700 });
+    const work = place.dir || emptyFolder(dir);
     fs.writeFileSync(file, teamToSpec(t, agentDirs(lib), work), { mode: 0o600 });
     fs.writeFileSync(
       path.join(dir, "team.json"),
@@ -367,11 +366,32 @@ export function workFolder(typed, env = process.env) {
   if (!path.isAbsolute(full))
     return { ok: false, why: "Give the folder's full path, starting with / or ~." };
   try {
-    if (fs.statSync(full).isDirectory()) return { ok: true, dir: path.normalize(full) };
+    // The folder that was checked, its links resolved by the system as stat resolves them (Node's JS realpath collapses ".." as text
+    // first): "a/link/../b" names the folder stat found, not the one the text spells.
+    if (fs.statSync(full).isDirectory()) return { ok: true, dir: fs.realpathSync.native(full) };
   } catch {
     // Said below: it isn't there, or this Studio can't see it.
   }
   return { ok: false, why: `There's no folder at ${said} on this machine.` };
+}
+
+/** The team's own new folder when no project was chosen: <dir>/project, or project-2, -3… when an earlier team of that name left
+ *  files there (the agents' work is never reused or removed). Made empty, 0700. */
+export function emptyFolder(dir) {
+  for (let n = 1; n < 1000; n++) {
+    const p = path.join(dir, n === 1 ? "project" : `project-${n}`);
+    try {
+      fs.mkdirSync(p, { mode: 0o700 });
+      return p;
+    } catch {
+      try {
+        if (fs.statSync(p).isDirectory() && fs.readdirSync(p).length === 0) return p;
+      } catch {
+        // Not readable as a folder: the next name.
+      }
+    }
+  }
+  throw new Error("No empty folder could be made for this team.");
 }
 
 /** A folder as a person writes it: their home is "~". */

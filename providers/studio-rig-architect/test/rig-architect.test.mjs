@@ -27,6 +27,7 @@ import {
   teamsRoot,
   startDetached,
   workFolder,
+  emptyFolder,
 } from "../architect.mjs";
 
 const LIB = "/opt/openrig/daemon/specs";
@@ -684,7 +685,18 @@ test("the project folder: a full path or ~ to a folder that exists; it becomes e
   fs.writeFileSync(path.join(home, "file"), "");
   const env = { HOME: home };
   assert.deepEqual(workFolder("", env), { ok: true, dir: "" });
-  assert.deepEqual(workFolder(" ~/code ", env), { ok: true, dir: path.join(home, "code") });
+  assert.deepEqual(workFolder(" ~/code ", env), {
+    ok: true,
+    dir: fs.realpathSync(path.join(home, "code")),
+  });
+  // The folder that was checked, links resolved: "link/../code" through a link elsewhere is that elsewhere's sibling, said as such.
+  fs.mkdirSync(path.join(home, "far", "deep"), { recursive: true });
+  fs.mkdirSync(path.join(home, "far", "code"));
+  fs.symlinkSync(path.join(home, "far", "deep"), path.join(home, "link"));
+  assert.equal(
+    workFolder("~/link/../code", env).dir,
+    fs.realpathSync(path.join(home, "far", "code")),
+  );
   assert.match(workFolder("code", env).why, /full path/);
   assert.match(workFolder("~/nope", env).why, /no folder at ~\/nope/);
   assert.match(workFolder("~/file", env).why, /no folder/);
@@ -712,4 +724,22 @@ test("a line of any kind OpenRig takes passes, can_observe included (its public 
   });
   assert.deepEqual(teamProblems(team("can_observe"), new Set(["qa"])), []);
   assert.match(teamProblems(team("reviews"), new Set(["qa"]))[0], /kind is one of/);
+});
+
+test("the team's own folder is new and empty: an earlier team's files under the same name are never reused or removed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ra-empty-"));
+  try {
+    assert.equal(emptyFolder(dir), path.join(dir, "project"));
+    assert.equal(emptyFolder(dir), path.join(dir, "project"), "still empty: the same folder");
+    fs.writeFileSync(path.join(dir, "project", "notes.md"), "an earlier team's work");
+    assert.equal(emptyFolder(dir), path.join(dir, "project-2"));
+    assert.deepEqual(fs.readdirSync(path.join(dir, "project-2")), []);
+    assert.equal(
+      fs.readFileSync(path.join(dir, "project", "notes.md"), "utf8"),
+      "an earlier team's work",
+      "kept",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
