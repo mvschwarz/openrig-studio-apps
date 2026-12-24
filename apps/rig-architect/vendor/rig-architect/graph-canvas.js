@@ -1,5 +1,6 @@
-// Copied unchanged from OpenRig Core, packages/studio/web/places/agents/graph-canvas.mjs (Apache License, Version 2.0), so a team
-// drawn here looks like the Agents graph. Keep it in step with Core when that file changes.
+// Copied from OpenRig Core, packages/studio/web/places/agents/graph-canvas.mjs (Apache License, Version 2.0), so a team drawn here
+// looks like the Agents graph. One change: the first view's zoom floor is 0.2, not Core's 0.55, so a big team fits a phone's width
+// whole. Keep it in step with Core when that file changes, and keep that change.
 // @ts-check
 // Agents' Graph as a network diagram: the layout, the rigs and how their agents connect, which agent is the lead, and a canvas to zoom
 // and drag around. Each machine is a region on one canvas; each rig is a small diagram inside it: its lead at the top, its pods as columns
