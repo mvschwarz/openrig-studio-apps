@@ -53,7 +53,7 @@ function notePage({ answer, hooks = {} }) {
       "const wordsHtml = () => '', blocksHtml = () => '', needsA = () => '', needsLink = () => ({}), plainEditor = null;",
       "const said = (t) => told.push(t), headerSaid = () => {}, ownsView = () => true, draftState = () => null;",
       "const keyOf = (i) => i.key, allItems = () => pieces;",
-      "const afterWrite = async () => false, tellOwner = async () => '';",
+      "const tellOwner = async () => '', writeView = (item) => ({ item, key: keyOf(item), title: item.title, node: null, draft: null });",
       "const entry = () => ({ key: 'piece:blog/garden.md', source: 'piece', piece: P.parsePiece(file.text), text: file.text, mtime: file.mtime,",
       "  path: 'blog/garden.md', title: 'Garden', kind: 'blog', owner: null, revision: 'r', standing: { tone: '', label: 'Draft', stale: !!hooks.stale },",
       "  approval: hooks.stale ? { snapshot: 'a'.repeat(40) } : null,",
@@ -66,12 +66,13 @@ function notePage({ answer, hooks = {} }) {
       between("const keptDrafts = new Map();", "function calHtml(items) {"),
       between("async function open(key) {", "// Where a piece's Needs-you card"),
       between("const NO_KIND", "async function actPiece"),
+      between("async function savePiece(e) {", "async function addNote(e) {"),
       between("async function addNote(e) {", "// A roster that lists agents"),
       between("async function reloadKeep(", "async function talkTo"),
       "this.run = async () => { pieces = [entry()]; await open('piece:blog/garden.md'); editors.get('body').value = 'Typed.';",
       "  const before = mounts; await addNote(pieces[0]); await new Promise((r) => setTimeout(r, 0));",
       "  return { body: editors.get('body').value, kept: keptDrafts.size, keptWords: Object.fromEntries([...keptDrafts].map(([k, v]) => [k, v])), told, draws: mounts - before, detail: detail.innerHTML }; };",
-      "this.ctx = { get editors() { return editors; }, set current(v) { current = v; }, get pieces() { return pieces; }, set pieces(v) { pieces = v; }, unsavedOf: (i) => unsavedOf(i), open: (k) => open(k), seed: () => { pieces = [entry()]; } };",
+      "this.ctx = { get editors() { return editors; }, set current(v) { current = v; }, get pieces() { return pieces; }, set pieces(v) { pieces = v; }, unsavedOf: (i) => unsavedOf(i), open: (k) => open(k), seed: () => { pieces = [entry()]; }, save: () => savePiece(pieces[0]) };",
     ].join("\n"),
     c,
   );
@@ -203,3 +204,24 @@ test("a newer save the list has read isn't taken for unsaved words: only what wa
   c.ctx.editors.get("body").value = "Typed.";
   assert.deepEqual(JSON.parse(JSON.stringify(c.ctx.unsavedOf(newer))), { body: "Typed." });
 });
+
+for (const typed of ["My new words.", "My new words.\n"]) {
+  test(`saving the open piece never shows the words just saved as unsaved (${JSON.stringify(typed)})`, async () => {
+    const c = notePage({ answer: () => ({ status: 200, mtime: 2 }), hooks: { onWrite: () => {} } });
+    c.ctx.seed();
+    await c.ctx.open("piece:blog/garden.md");
+    c.ctx.editors.get("body").value = typed;
+    await c.ctx.save();
+    assert.match(c.file.text, /## Body\nMy new words\.\n/, "saved");
+    assert.doesNotMatch(
+      c.detail.innerHTML,
+      /Your unsaved words from before/,
+      "no read-only box for saved words",
+    );
+    assert.equal(
+      c.ctx.editors.get("body").value,
+      "My new words.",
+      "the editor holds the saved words",
+    );
+  });
+}
