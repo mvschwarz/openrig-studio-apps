@@ -155,6 +155,10 @@ test("a rig with nothing running says so by name, never that no rig runs", () =>
   assert.doesNotMatch(W.rigQuiet("x"), /No rig/);
 });
 
+test('a Studio with no live terminals says so by name, not "another machine"', () => {
+  assert.match(W.noLive("Advisor"), /doesn't show Advisor's terminal live here/);
+});
+
 test("the address round-trips; a missing or odd part is empty", () => {
   assert.deepEqual(routeOf(hashOf({ rig: "team", seat: "team-lead@team", page: 1 })), {
     rig: "team",

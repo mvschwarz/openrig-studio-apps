@@ -73,7 +73,7 @@
 <p id="absent" role="status"></p>
 <script src="/vendor/herdr/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"></script>
 <script type="module">
-import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp } from "/vendor/herdr/layout.js?v=bef971598ce125325ba66c8f830043b7c117afe71fa093bb6f2b407f745a3f6f";
+import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp } from "/vendor/herdr/layout.js?v=c1c22cc36907b7e16486a234e96d4b8ba70f4fd5095bbf10e0480c5022102619";
 import { termConnection } from "/vendor/herdr/term-socket.js?v=63212a93f6201c2736b9326e9251045e841d1670194aa6bbcabad91f0cb583f3";
 
 const SURFACE = "herdr";
@@ -176,6 +176,9 @@ function draw() {
   if (!seats.includes(state.seat)) state.seat = seats[0];
   $("strip").innerHTML = seats.map((s) => `<button class="btn" type="button" data-show="${esc(s)}" aria-pressed="${s === state.seat}">${esc(nameOf(s, state.agents))}</button>`).join("");
   for (const [s, p] of live) p.el.classList.toggle("shown", s === state.seat);
+  // A typing pane that's no longer shown (another pane large, or another on a phone's strip) goes back to Watch: nothing types unseen.
+  const tp = live.get(state.typing);
+  if (tp && (tp.el.hidden || (phone() && state.typing !== state.seat))) { state.typing = ""; connect(tp, false); }
   if (location.hash !== hashOf({ rig: state.rig, seat: state.seat, page: state.page })) history.replaceState(null, "", hashOf({ rig: state.rig, seat: state.seat, page: state.page }));
   requestAnimationFrame(() => { for (const p of live.values()) fit(p); });
 }
@@ -202,8 +205,11 @@ function mountPane(n) {
 
 async function start(p) {
   const r = await api(`/api/studio/agents/${encodeURIComponent(p.pane.seat)}/terminal`);
-  if (!live.has(p.pane.seat)) return;
+  // This very pane, not just its seat: a pane dropped and drawn again while this read ran is a new pane with its own start.
+  if (live.get(p.pane.seat) !== p) return;
   p.info = r.body ?? {};
+  // A Studio that answers but streams no terminal here (no live terminals): say that, not "another machine".
+  if (r.status === 200 && !p.info.ws) { note(p, esc(W.noLive(p.name))); return; }
   if (r.status !== 200 || !p.info.ws) { note(p, esc(r.body?.why || W.noTerminals)); return; }
   const g = p.info.geometry, cols = Number(g?.cols) || 90, rows = Number(g?.rows) || 30;
   // Global from xterm.js (vendored, loaded before this module).
@@ -214,6 +220,25 @@ async function start(p) {
   p.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => fit(p)) : null;
   p.ro?.observe(p.el.querySelector(".term"));
   fit(p);
+  followSize(p);
+}
+
+/** The agent's own terminal size, followed as an agent's Terminal tab follows it: every 3 s while the pane is shown, a resize redraws the
+ *  pane at the new size (and refits its font), so a resized agent never wraps garbled here. */
+function followSize(p) {
+  p.sizeTimer = setTimeout(async () => {
+    if (live.get(p.pane.seat) !== p) return;
+    if (!document.hidden && !p.el.hidden && p.el.offsetParent !== null) {
+      const r = await api(`/api/studio/agents/${encodeURIComponent(p.pane.seat)}/terminal-size`);
+      if (live.get(p.pane.seat) !== p) return;
+      const cols = Number(r.body?.geometry?.cols), rows = Number(r.body?.geometry?.rows);
+      if (Number.isInteger(cols) && Number.isInteger(rows) && cols >= 2 && rows >= 2 && cols <= 1000 && rows <= 500 && (cols !== p.term.cols || rows !== p.term.rows)) {
+        // A fresh screen at the new size: what was drawn at the old width would stay, since the agent's redraw sends only its changes.
+        p.term.resize(cols, rows); p.term.reset(); p.conn?.reconnect(); fit(p);
+      }
+    }
+    followSize(p);
+  }, 3000);
 }
 
 /** Type or Watch: a new socket either way, so input is taken only by a socket opened for typing (term-socket.js). */
@@ -224,7 +249,7 @@ function connect(p, typing) {
     connect: () => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${p.info.ws}`),
     term: p.term, typing,
     onState: (s, info) => {
-      if (!live.has(p.pane.seat)) return;
+      if (live.get(p.pane.seat) !== p) return;
       if (s === "open") { note(p, ""); return; }
       if (s === "connecting") { note(p, esc(W.connecting)); return; }
       note(p, `<span>${esc(info?.everOpened ? W.down(p.name) : W.never(p.name))}</span><button class="btn" type="button" data-reconnect>${esc(W.reconnect)}</button>`);
@@ -249,7 +274,7 @@ function fit(p) {
 
 function drop(seat) {
   const p = live.get(seat); if (!p) return;
-  live.delete(seat); p.conn?.close(); p.ro?.disconnect(); try { p.term?.dispose(); } catch { /* gone */ }
+  live.delete(seat); clearTimeout(p.sizeTimer); p.conn?.close(); p.ro?.disconnect(); try { p.term?.dispose(); } catch { /* gone */ }
   p.el.remove(); if (state.typing === seat) state.typing = "";
 }
 

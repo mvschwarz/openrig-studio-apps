@@ -13,6 +13,8 @@ export const W = Object.freeze({
   unread: "Core's layout for this rig couldn't be read just now.",
   again: "Try again",
   noTerminals: "This Studio shows agents' terminals only on the machine that runs them.",
+  noLive: (name) =>
+    `This Studio doesn't show ${name}'s terminal live here. Open its page to read what it's doing.`,
   watch: "Watch",
   type: "Type",
   open: "Open its page",
