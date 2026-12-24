@@ -15,9 +15,13 @@
     --c-warn:var(--or-wait, #e5c07b); --c-bad:var(--or-danger, #e5907b); --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
     --c-mono:var(--or-mono, ui-monospace, Menlo, monospace); color-scheme:dark; }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--c-base); color:var(--c-text); font:14px/1.45 var(--c-sans); }
+  /* A column: the header takes what it needs (a long summary is cut to one line), the rest fills the frame, so the canvas's foot is never cut off. */
+  body { margin:0; background:var(--c-base); color:var(--c-text); font:14px/1.45 var(--c-sans); height:100vh; display:flex; flex-direction:column; }
+  body > section:not([hidden]) { flex:1 1 auto; min-height:0; overflow:auto; }
   header.top { display:flex; align-items:center; gap:12px; padding:12px 16px; box-shadow:inset 0 -1px 0 var(--c-line); flex-wrap:wrap; }
+  header.top { flex:none; }
   header.top h1 { margin:0; font-size:18px; font-weight:600; }
+  #teamline { flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .meta { color:var(--c-muted); }
   .tabs { display:flex; gap:4px; margin-left:auto; }
   .btn { font:inherit; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:6px; padding:5px 12px; cursor:pointer; }
@@ -26,9 +30,9 @@
   .btn.primary { background:var(--c-signal); border-color:var(--c-signal); color:var(--or-on-signal, #121211); font-weight:600; padding:9px 18px; text-decoration:none; text-align:center; }
   .btn.primary:hover:not(:disabled) { background:var(--or-signal-hover, #f6ac69); }
   :focus-visible { outline:2px solid var(--c-signal); outline-offset:2px; }
-  main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(280px, 336px); min-height:calc(100vh - 56px); }
+  main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(280px, 336px); flex:1 1 auto; min-height:0; grid-template-rows:minmax(0, 1fr); }
   main[hidden], section[hidden] { display:none; }
-  aside { box-shadow:inset 1px 0 0 var(--c-line); padding:20px; display:flex; flex-direction:column; gap:24px; overflow:auto; max-height:calc(100vh - 56px); }
+  aside { box-shadow:inset 1px 0 0 var(--c-line); padding:20px; display:flex; flex-direction:column; gap:24px; overflow:auto; min-height:0; }
   aside section { display:flex; flex-direction:column; gap:10px; }
   aside h2 { margin:0; font-size:17px; line-height:24px; font-weight:500; }
   aside h2.small { font-size:13px; line-height:18px; color:var(--c-muted); font-weight:400; }
@@ -53,7 +57,7 @@
   .bar { display:flex; gap:4px; } .bar i { flex:1; height:4px; border-radius:2px; background:var(--c-line); transition:background .5s; }
   .bar i.starting { background:var(--c-warn); } .bar i.ready { background:var(--c-ok); } .bar i.attention { background:var(--c-warn); } .bar i.failed { background:var(--c-bad); }
   /* The canvas: Core's Agents graph look (.gc-*), with a seat's start state on its node. */
-  .gc-canvas { position:relative; height:calc(100vh - 56px); overflow:hidden; background:var(--c-bg); cursor:grab; outline:none; }
+  .gc-canvas { position:relative; height:100%; overflow:hidden; background:var(--c-bg); cursor:grab; outline:none; }
   .gc-canvas.dragging { cursor:grabbing; }
   .gc-stage { position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
   .gc-content { position:relative; }
@@ -114,7 +118,7 @@
   dl.seat { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; font-size:13px; }
   dl.seat dt { color:var(--c-muted); }
   dl.seat dd { margin:0; }
-  @media (max-width: 760px) { main { grid-template-columns:1fr; } aside { box-shadow:inset 0 1px 0 var(--c-line); max-height:none; } .gc-canvas { height:60vh; } .said { max-width:calc(100% - 32px); top:12px; bottom:auto; } #begin { padding:24px 16px; } }
+  @media (max-width: 760px) { body { height:auto; min-height:100vh; } main { grid-template-columns:1fr; grid-template-rows:none; flex:none; } aside { box-shadow:inset 0 1px 0 var(--c-line); max-height:none; } .gc-canvas { height:60vh; } .said { max-width:calc(100% - 32px); bottom:76px; } #begin { padding:24px 16px; } }
 </style>
 </head>
 <body class="or-app">
@@ -149,8 +153,8 @@
   <div class="lib"><h2>Agents</h2><ul id="agents"></ul></div>
 </section>
 <script type="module">
-import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=944ff9a2a01bf47149b0199ab9168fab3dfc14e42b716e5c754aa1666bf4a085";
-import { applyOp, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=1c63bfd89770bbfabc51a092f976c8bc04916d8f609bf094fc5ad45db2644da6";
+import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=3710002b2fa0d07c54767e7799716eb00c7964adf6e2f8d10c4049d1380c4378";
+import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=1a474815c4054270f754870433c7579fcbd53a1e28f950e4f6b4efac98607c12";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -257,7 +261,7 @@ function drawBegin() {
 function draw() {
   const t = state.team;
   $("teamname").textContent = t ? t.name : "New team";
-  $("teamline").textContent = t?.summary ?? "";
+  $("teamline").textContent = t?.summary ?? ""; $("teamline").title = t?.summary ?? "";
   $("new").hidden = !t;
   $("team").hidden = !t || !$("library").hidden;
   drawBegin();
@@ -467,7 +471,7 @@ async function loadLibrary() {
   if (!lib.ok) { state.libraryWhy = lib.why || "The library couldn't be read just now."; draw(); $("rigs").innerHTML = `<li class="meta">${esc(lib.why || "The library couldn't be read just now.")}</li>`; return; }
   state.library = lib;
   $("rigs").innerHTML = lib.rigs.map((r) => { const n = r.team.pods.reduce((a, p) => a + p.members.length, 0);
-    return `<li><div class="row"><b>${esc(r.name)}</b><span class="meta">${n === 1 ? "1 agent" : `${n} agents`}</span><button class="btn" type="button" data-use="${esc(r.name)}">Use this</button></div><span class="meta">${esc(r.team.summary)}</span></li>`; }).join("");
+    return `<li><div class="row"><b>${esc(r.name)}</b><span class="meta">${n === 1 ? "1 agent" : `${n} agents`}</span>${startsFrom(r.name) ? `<button class="btn" type="button" data-use="${esc(r.name)}">Use this</button>` : ""}</div><span class="meta">${esc(startsFrom(r.name) ? r.team.summary : KERNEL_WORDS)}</span></li>`; }).join("");
   $("agents").innerHTML = lib.parts.map((p) => `<li><div class="row"><b>${esc(p.agent)}</b></div><span>${esc(p.job)}</span>`
     + `<span class="meta">${p.usedIn.length ? `In ${esc([...new Set(p.usedIn.map((u) => u.rig))].join(", "))}` : "In no public rig yet"}</span></li>`).join("");
   draw();

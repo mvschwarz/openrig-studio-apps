@@ -16,7 +16,10 @@ import {
   signIns,
   starters,
   teamLayout,
+  KERNEL_WORDS,
+  startsFrom,
 } from "../vendor/rig-architect/view.js";
+import { designKey as providerDesignKey } from "../../../providers/studio-rig-architect/team.mjs";
 
 const team = () => ({
   name: "pr-review-notes",
@@ -155,4 +158,33 @@ test("designKey: the same seats and lines are the same design; a seat added or a
   assert.equal(designKey(a), designKey(b));
   b.pods[1].members[0].runtime = "claude-code";
   assert.notEqual(designKey(a), designKey(b));
+});
+
+test("the page and the provider read a design the same way: one designKey, so a started team is followed only while the page shows it", () => {
+  const t = team();
+  assert.equal(designKey(t), providerDesignKey(t));
+  const moved = {
+    ...t,
+    edges: [{ from: "review.r1", to: "review.r2", kind: "collaborates_with" }],
+  };
+  assert.equal(designKey(moved), providerDesignKey(moved));
+  assert.notEqual(designKey(moved), designKey(t), "a new line is a new design");
+  const renamed = { ...t, name: "another-name", summary: "Another summary." };
+  assert.equal(designKey(renamed), providerDesignKey(t), "the name and summary aren't the design");
+  assert.equal(designKey(null), providerDesignKey(null));
+});
+
+test("the kernel is listed but isn't a team to start from: use-rig refuses it and says why", () => {
+  const library = {
+    rigs: [
+      { name: "kernel", team: team() },
+      { name: "code-review", team: team() },
+    ],
+  };
+  assert.equal(startsFrom("kernel"), false);
+  assert.equal(startsFrom("code-review"), true);
+  assert.deepEqual(applyOp({ op: "use-rig", rig: "kernel" }, { library }), {
+    refused: KERNEL_WORDS,
+  });
+  assert.ok(applyOp({ op: "use-rig", rig: "code-review" }, { library }).team);
 });

@@ -210,6 +210,12 @@ export const starters = (library) =>
     return rig && drawable(rig.team) ? [{ ...s, team: rig.team }] : [];
   });
 
+/** The kernel is the rig every machine already runs for itself (its Advisor and Operator), not a team to start from: the Library
+ *  lists it, without "Use this". */
+export const KERNEL_WORDS =
+  "The kernel runs this machine itself (its Advisor and Operator), so it isn't a team to start from.";
+export const startsFrom = (rigName) => rigName !== "kernel";
+
 /** How many agents, and on what: { count: "4 agents", on: "3 on Claude Code, 1 on Codex" }. */
 export function headcount(team) {
   const seats = seatsOf(team),
@@ -294,6 +300,7 @@ export function applyOp(op, { library = null } = {}) {
       : { refused: "show-team needs a team: pods, each with its members as a list." };
   if (op.op === "use-rig") {
     const rig = library?.rigs?.find((r) => r.name === op.rig);
+    if (rig && !startsFrom(rig.name)) return { refused: KERNEL_WORDS };
     return rig
       ? { team: rig.team, note: `Started from the ${rig.name} rig.` }
       : { refused: `The library has no rig called ${String(op.rig ?? "")}.` };

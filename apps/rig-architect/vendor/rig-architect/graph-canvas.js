@@ -104,9 +104,9 @@ export function installCanvas(root) {
     k = Math.max(0.2, Math.min(1, (v.width - 48) / cw, (v.height - 48) / ch)); x = (v.width - cw * k) / 2; y = Math.max(24, (v.height - ch * k) / 2); apply(); };
   // Until the person moves or zooms it, the diagram keeps fitting: when the canvas resizes and when its content changes size.
   let lastDims = "";
-  // The first view reads: the width fitted (never under 55%), from the top; Fit shows the whole diagram.
+  // The first view reads: the whole width fitted (a big team on a phone is small, never cut off), from the top; Fit shows the whole diagram.
   const start = () => { const v = view(); if (v.width < 50 || v.height < 50) return; const { cw } = dims();
-    k = Math.max(0.55, Math.min(1, (v.width - 48) / cw)); x = cw * k <= v.width - 48 ? (v.width - cw * k) / 2 : 24; y = 24; apply(); };
+    k = Math.max(0.2, Math.min(1, (v.width - 48) / cw)); x = cw * k <= v.width - 48 ? (v.width - cw * k) / 2 : 24; y = 24; apply(); };
   const refit = () => { if (touched) return; lastDims = `${dims().cw}x${dims().ch}`; start(); };
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => refit()) : null; ro?.observe(root);
   const content = root.querySelector(".gc-content"); const mo = typeof MutationObserver === "function" && content ? new MutationObserver(() => refit()) : null;
