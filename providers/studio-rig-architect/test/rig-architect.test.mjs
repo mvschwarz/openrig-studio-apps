@@ -16,10 +16,17 @@ import {
   rigAsTeam,
   seatState,
   seatWhy,
+  designKey,
   memberDir,
   oneLine,
 } from "../team.mjs";
-import { createRigArchitect, createServer, endedOf, teamsRoot } from "../architect.mjs";
+import {
+  createRigArchitect,
+  createServer,
+  endedOf,
+  teamsRoot,
+  startDetached,
+} from "../architect.mjs";
 
 const LIB = "/opt/openrig/daemon/specs";
 const agentRows = [
@@ -580,6 +587,65 @@ test("the name rule holds on the again path too; one start per name at a time; t
       teamProblems(t, new Set(["orchestrator", "independent-reviewer", "synthesizer"]))[0],
       /label must be text/,
     );
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("again starts only the design that was started; progress says which design that was; a launch that fails is a failed end", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
+  try {
+    const started = [];
+    const make = (existing) =>
+      createRigArchitect({
+        rig: fakeRig({ existing }).rig,
+        env: { HOME: home },
+        start: (j) => started.push(j),
+      });
+    assert.equal((await make([]).startTeam(team())).status, 202);
+    const stopped = make([{ name: "pr-review-notes", status: "stopped" }]);
+    assert.equal(
+      designKey((await stopped.progress("pr-review-notes")).body.team),
+      designKey(team()),
+    );
+    // The same name, other seats: not what "again" would start.
+    const edited = team();
+    edited.pods[1].members.push({
+      id: "r2",
+      agent: "independent-reviewer",
+      runtime: "claude-code",
+    });
+    const n = started.length;
+    const r = await stopped.startTeam(edited, { again: true });
+    assert.equal(r.status, 409);
+    assert.match(r.body.why, /design changed .* give it a new name/);
+    assert.equal(started.length, n, "nothing starts");
+    // Labels, names of the pods and where a seat came from aren't the design.
+    const relabelled = team();
+    relabelled.pods[0].label = "Boss";
+    relabelled.pods[1].members[0].from = "somewhere";
+    assert.equal(designKey(relabelled), designKey(team()));
+    assert.equal((await stopped.startTeam(relabelled, { again: true })).status, 202);
+    // Edges given as something other than a list: a problem line, not a failure.
+    assert.match(
+      teamProblems(
+        { ...team(), edges: {} },
+        new Set(["orchestrator", "independent-reviewer", "synthesizer"]),
+      ).join(" "),
+      /edges\) must be a list/,
+    );
+    // A start whose launch fails (here: its folder doesn't exist) writes a failed end, and this process carries on.
+    const log = path.join(home, "failed-start.log");
+    startDetached({
+      args: ["--version"],
+      log,
+      cwd: path.join(home, "no-such-folder"),
+      env: { PATH: process.env.PATH },
+    });
+    for (let i = 0; i < 50 && endedOf(log) === null; i++)
+      await new Promise((r2) => setTimeout(r2, 20));
+    assert.equal(endedOf(log)?.ok, false);
+    assert.match(endedOf(log).why, /couldn't run/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

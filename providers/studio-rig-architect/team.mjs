@@ -26,6 +26,17 @@ export const LIMITS = Object.freeze({
 export const NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const ID = /^[a-z][a-z0-9-]{0,23}$/;
 
+/** A team's design as one comparable string: its pods, their seats (agent and runtime) and its lines, in order. Names, labels,
+ *  summaries and "from" notes aren't part of it. Two teams with the same key start the same seats. */
+export const designKey = (t) =>
+  JSON.stringify({
+    pods: (t?.pods ?? []).map((p) => [
+      p?.id,
+      (p?.members ?? []).map((m) => [m?.id, m?.agent, m?.runtime]),
+    ]),
+    edges: (Array.isArray(t?.edges) ? t.edges : []).map((e) => [e?.from, e?.to, e?.kind]),
+  });
+
 /** What's wrong with a team, as one-line reasons a page or an agent can act on ([] when it can be started). */
 export function teamProblems(team, agents) {
   const out = [];
@@ -76,6 +87,8 @@ export function teamProblems(team, agents) {
     }
   }
   if (seats.size > LIMITS.seats) out.push(`A team has at most ${LIMITS.seats} seats.`);
+  if (team.edges != null && !Array.isArray(team.edges))
+    out.push("The team's lines between seats (edges) must be a list.");
   const edges = Array.isArray(team.edges) ? team.edges : [];
   if (edges.length > LIMITS.edges)
     out.push(`A team has at most ${LIMITS.edges} lines between seats.`);

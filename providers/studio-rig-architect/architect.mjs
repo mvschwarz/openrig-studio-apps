@@ -23,6 +23,7 @@ import { refuse } from "../lib/owner-check.mjs";
 import { rigJson } from "../lib/local-daemon.mjs";
 import {
   NAME,
+  designKey,
   teamProblems,
   teamToSpec,
   partsFrom,
@@ -218,6 +219,15 @@ export function createRigArchitect({
         };
       const dir = path.join(teamsRoot(env), t.name);
       const saved = JSON.parse(fs.readFileSync(path.join(dir, "team.json"), "utf8"));
+      // Again starts the seats saved at the first start: a design changed since (same name, other seats) isn't what would start.
+      if (designKey(t) !== designKey(saved.team))
+        return {
+          status: 409,
+          body: {
+            ok: false,
+            why: `This design changed since ${t.name} was started. To start the new design, give it a new name.`,
+          },
+        };
       fs.writeFileSync(
         path.join(dir, "team.json"),
         JSON.stringify({ ...saved, startedAt: new Date(now()).toISOString() }),
@@ -311,6 +321,8 @@ export function createRigArchitect({
         seats,
         ended: endedOf(path.join(dir, "start.log")),
         startedAt: saved.startedAt,
+        // The design that was started, so the page follows this start only while it shows the same design.
+        team: saved.team,
         // running, stopped (rig down since: it can start again) or gone (removed: start it as new); unknown when `rig ps` didn't answer.
         rig: onMachine ? (onMachine.get(name) ?? "gone") : "unknown",
       },
@@ -389,6 +401,18 @@ export function startDetached({ args, log, cwd, env }) {
       stdio: ["ignore", out, out],
     },
   );
+  // A launch that fails (no /bin/sh, too many open files) is an error event on the child: said in the log as a failed end, never
+  // an uncaught error that takes the provider down, nor a log left empty that reads as still starting.
+  child.on("error", (err) => {
+    try {
+      fs.appendFileSync(
+        log,
+        `${JSON.stringify({ status: "failed", errors: [`The start couldn't run: ${err?.code || err?.message || "an error"}.`] })}\nEXIT 127\n`,
+      );
+    } catch {
+      // The log can't be written either: the next Start tries again.
+    }
+  });
   child.unref();
   fs.closeSync(out);
 }

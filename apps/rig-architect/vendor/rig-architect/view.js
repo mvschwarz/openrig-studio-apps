@@ -123,6 +123,17 @@ export function changeNote(prev, next, parts = []) {
  *   { op: "check" }                   say what's wrong with the team now
  * Starting is never a drive op: only the person's own click starts a team. -> { team?, note?, select?, check?, refused? }
  */
+/** A team's design as one comparable string: its pods, their seats (agent and runtime) and its lines, in order. Names, labels,
+ *  summaries and "from" notes aren't part of it. Two teams with the same key start the same seats. */
+export const designKey = (t) =>
+  JSON.stringify({
+    pods: (t?.pods ?? []).map((p) => [
+      p?.id,
+      (p?.members ?? []).map((m) => [m?.id, m?.agent, m?.runtime]),
+    ]),
+    edges: (Array.isArray(t?.edges) ? t.edges : []).map((e) => [e?.from, e?.to, e?.kind]),
+  });
+
 /** Shaped enough to draw: pods as a list, each with its seats as a list (the rules themselves are the provider's check). */
 export const drawable = (t) =>
   !!t &&

@@ -2,7 +2,13 @@
 // and the drive ops (starting is never one). Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canvasHtml, changeNote, applyOp, teamLayout } from "../vendor/rig-architect/view.js";
+import {
+  canvasHtml,
+  changeNote,
+  applyOp,
+  teamLayout,
+  designKey,
+} from "../vendor/rig-architect/view.js";
 
 const team = () => ({
   name: "pr-review-notes",
@@ -94,4 +100,15 @@ test("drive ops: show-team, use-rig, select and check; start is refused, so only
   assert.deepEqual(applyOp({ op: "check" }), { check: true });
   assert.match(applyOp({ op: "start" }).refused, /person's own click/);
   assert.match(applyOp({ op: "dance" }).refused, /Unknown op dance/);
+});
+
+test("designKey: the same seats and lines are the same design; a seat added or a runtime changed isn't", () => {
+  const a = team(),
+    b = team();
+  b.name = "other-name";
+  b.summary = "Other words.";
+  b.pods[0].label = "Boss";
+  assert.equal(designKey(a), designKey(b));
+  b.pods[1].members[0].runtime = "claude-code";
+  assert.notEqual(designKey(a), designKey(b));
 });

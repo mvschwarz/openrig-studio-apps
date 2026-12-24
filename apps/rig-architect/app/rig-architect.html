@@ -73,7 +73,7 @@
   .gc-ctl output { min-width:44px; align-self:center; text-align:center; color:var(--c-muted); font-size:12px; }
   .ra-empty { position:absolute; inset:0; margin:auto; height:max-content; max-width:440px; padding:0 24px; text-align:center; color:var(--c-muted); }
   /* The Library */
-  #library { padding:16px; display:grid; gap:24px; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); align-content:start; }
+  #library:not([hidden]) { padding:16px; display:grid; gap:24px; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); align-content:start; }
   .lib h2 { margin:0 0 8px; font-size:15px; }
   .lib ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
   .lib li { padding:10px 12px; border-radius:8px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--c-line); display:flex; flex-direction:column; gap:4px; }
@@ -117,7 +117,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=944ff9a2a01bf47149b0199ab9168fab3dfc14e42b716e5c754aa1666bf4a085";
-import { canvasHtml, changeNote, applyOp, drawable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=256d9543371b92518e0e249574eca8863ea369280bd0a5f71480ffa9c8bbcaa8";
+import { canvasHtml, changeNote, applyOp, drawable, designKey, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=658214add26baaaa3f78c62b8ef1100c6f4fff5af1eb1fd920f738e4992dc79f";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -138,7 +138,8 @@ function setTeam(team, note) {
   if (line) state.notes = [line, ...state.notes].slice(0, 8);
   const before = new Set((prev?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)));
   state.fresh = new Set((team?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)).filter((k) => prev && !before.has(k)));
-  if (state.start && state.start.name !== team?.name) { state.start = null; state.states = {}; }
+  // A start belongs to the design that was started: another name or other seats is a new team (it starts as new, or by a new name).
+  if (state.start && (state.start.name !== team?.name || (state.start.team && designKey(state.start.team) !== designKey(team)))) dropStart();
   post("/api/rig-architect/team", { team });
   // The last team's problems aren't this team's: clear them until OpenRig has checked this one (a check can take seconds).
   state.problems = []; state.rename = ""; state.ready = false; state.checking = !!team;
@@ -227,6 +228,12 @@ function drawStart() {
       + `${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))} didn't start${x.why ? `: ${esc(x.why)}` : "."}</li>`).join("")}</ul>`;
     return;
   }
+  if (s?.ended && notStarted.length) {
+    const one = notStarted.length === 1;
+    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent" : `${notStarted.length} agents`} didn't start. See ${one ? "it" : "them"} in ${AGENTS_LINK}.</p>`
+      + `<ul class="problems">${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))}${x.why ? `: ${esc(x.why)}` : ""}</li>`).join("")}</ul>`;
+    return;
+  }
   if (s?.ended && !s.ended.ok) { el.innerHTML = `<p class="note">${esc(t.name)} didn't start: ${esc(s.ended.why)}</p>`; return; }
   if (s) { el.innerHTML = `<p class="meta">Starting ${esc(t.name)} on this machine: ${Object.values(state.states).filter((x) => x === "ready").length} of ${n} agents running.</p>`; return; }
   if (state.confirming) {
@@ -240,25 +247,33 @@ function drawStart() {
 
 // ---- starting (only ever the person's own click)
 let startTimer = 0;
+// Each start, and each team change that ends following one, moves this on; an answer that comes back for an earlier one is dropped,
+// so a late answer about the previous team never lands on this one.
+let startGen = 0;
+function dropStart() { startGen++; clearTimeout(startTimer); state.start = null; state.states = {}; }
 async function startTeam({ again = false } = {}) {
   state.confirming = false;
+  const gen = ++startGen, team = state.team;
   // Said at once: asking OpenRig to start takes a moment, and the person shouldn't wonder whether the click took.
-  state.start = { name: state.team.name, ended: null, pending: true };
+  state.start = { name: team.name, team, ended: null, pending: true };
   draw();
-  const r = await post("/api/rig-architect/start", { team: state.team, ...(again ? { again: true } : {}) });
+  const r = await post("/api/rig-architect/start", { team, ...(again ? { again: true } : {}) });
+  if (gen !== startGen) return;
   if (!r.ok) { state.start = null; state.problems = r.problems?.length ? r.problems : [r.why].filter(Boolean); state.ready = false; draw(); return; }
-  state.start = { name: r.name, ended: null };
+  state.start = { name: r.name, team, ended: null };
   state.states = Object.fromEntries(r.seats.map((s) => [s.seat, s.state]));
   draw(); follow();
 }
 async function follow() {
   clearTimeout(startTimer);
   if (!state.start) return;
+  const gen = startGen;
   const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(state.start.name)}`);
+  if (gen !== startGen || !state.start) return;
   // A Studio restart (a machine's first rig can bring one) answers nothing for a moment: keep asking.
   if (p.ok) {
     // Removed since it started: it's a new team again, to check and start as one.
-    if (p.ended && p.rig === "gone") { state.start = null; state.states = {}; draw(); check(); return; }
+    if (p.ended && p.rig === "gone") { dropStart(); draw(); check(); return; }
     state.states = Object.fromEntries(p.seats.map((s) => [s.seat, s.state]));
     state.start.ended = p.ended;
     state.start.seats = p.seats;
@@ -305,7 +320,7 @@ $("library").addEventListener("click", (e) => {
   const rig = state.library?.rigs?.find((r) => r.name === name);
   if (!rig) return;
   // A fresh design from the library, not the team already started from it (that one is in Agents).
-  clearTimeout(startTimer); state.start = null; state.states = {}; state.confirming = false;
+  dropStart(); state.confirming = false;
   setTeam(structuredClone(rig.team), `Started from the ${rig.name} rig.`);
   document.querySelector('[data-tab="team"]').click();
 });
@@ -352,8 +367,11 @@ api("/api/rig-architect/team").then(async (r) => {
   state.loading = false;
   if (state.team) { draw(); return; }
   if (p.ok) {
-    state.start = { name: r.team.name, ended: p.ended ?? null, seats: p.seats ?? [], rig: p.rig };
-    state.states = Object.fromEntries((p.seats ?? []).map((s) => [s.seat, s.state]));
+    // Only the same design: a canvas changed since its start (same name, other seats) is a new team, not that start.
+    if (!p.team || designKey(p.team) === designKey(r.team)) {
+      state.start = { name: r.team.name, team: p.team ?? r.team, ended: p.ended ?? null, seats: p.seats ?? [], rig: p.rig };
+      state.states = Object.fromEntries((p.seats ?? []).map((s) => [s.seat, s.state]));
+    }
   }
   setTeam(r.team, "The team from before.");
   if (state.start) follow();
