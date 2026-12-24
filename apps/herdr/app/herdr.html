@@ -128,10 +128,14 @@ async function showRig(rig, { seat = "", focus = false } = {}) {
   drawRigs(); await loadLayout();
 }
 
+let layoutGen = 0;
 async function loadLayout({ page } = {}) {
   if (!state.rig) return;
   if (!state.layout) $("grid").innerHTML = `<p class="say">${esc(W.loading)}</p>`;
-  const r = await api(`/api/studio/terminal/layout?${new URLSearchParams({ rig: state.rig })}`);
+  // An answer for a rig that's no longer selected, or from an older request, is dropped before it's drawn.
+  const rig = state.rig, gen = ++layoutGen;
+  const r = await api(`/api/studio/terminal/layout?${new URLSearchParams({ rig })}`);
+  if (rig !== state.rig || gen !== layoutGen) return;
   if (r.status !== 200 || !r.body?.ok) {
     if (!state.layout) say(`${esc(r.body?.why || W.unread)} <button class="btn" type="button" data-retry>${esc(W.again)}</button>`);
     return;
@@ -140,7 +144,9 @@ async function loadLayout({ page } = {}) {
   state.layout = r.body;
   for (const s of changedSeats(before, r.body).removed) drop(s);
   const n = r.body.pages.length;
-  state.page = Math.min(Math.max(0, page ?? (state.seat ? pageOf(r.body, state.seat) : state.page)), Math.max(0, n - 1));
+  // A seat named in the link decides the page it's on; a page-only link still opens its page.
+  const seatShown = !!state.seat && r.body.pages.some((pg) => panesOf(pg).some((x) => x.seat === state.seat));
+  state.page = Math.min(Math.max(0, seatShown ? pageOf(r.body, state.seat) : page ?? state.page), Math.max(0, n - 1));
   draw();
 }
 $("main").addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) loadLayout(); });
@@ -152,6 +158,8 @@ function draw() {
   const page = L.pages[state.page];
   const rects = rectsOf(page?.root);
   const panes = rects.filter((x) => x.node.type === "pane");
+  // An enlarged pane whose seat isn't on this page is let go, so a page change or a refresh never hides every pane.
+  if (state.focus && !panes.some((x) => x.node.seat === state.focus)) state.focus = "";
   const gone = (L.absent ?? []).map((a) => nameOf(a.seat, state.agents));
   $("absent").textContent = gone.length ? W.absent(gone.join(", ")) : "";
   // A rig whose agents are all stopped: say so (and who isn't shown), never "no rig".
