@@ -160,6 +160,16 @@ test('a Studio with no live terminals says so by name, not "another machine"', (
   assert.match(W.noLive("Advisor"), /doesn't show Advisor's terminal live here/);
 });
 
+test("an agent that isn't running says so by name, not that this Studio can't show it", () => {
+  assert.match(W.notRunning("dev-build"), /^dev-build isn't running/);
+  assert.doesNotMatch(W.notRunning("dev-build"), /Studio/);
+});
+
+test("a pane drawn while its agent wasn't running is drawn again once it runs", () => {
+  assert.equal(paneNext({ live: false, running: true }), "restart");
+  assert.equal(paneNext({ live: false, running: false }), "");
+});
+
 test("the address round-trips; a missing or odd part is empty", () => {
   assert.deepEqual(routeOf(hashOf({ rig: "team", seat: "team-lead@team", page: 1 })), {
     rig: "team",
@@ -234,7 +244,7 @@ test("paneNext: a typing pane whose agent stopped goes back to Watch; a pane lef
 test("the words for a stopped agent and a plain terminal seat say what happened, never 'not on this machine'", () => {
   assert.equal(
     W.quit("pm-lead"),
-    "pm-lead stopped, so typing stopped. Its terminal is back to Watch.",
+    "pm-lead stopped, so typing stopped. Its terminal shows here again once it starts.",
   );
   assert.match(W.plain("operator-human"), /^operator-human is a plain terminal, not an agent/);
   assert.doesNotMatch(W.plain("x"), /isn't on this machine/);

@@ -15,6 +15,8 @@ export const W = Object.freeze({
   noTerminals: "This Studio shows agents' terminals only on the machine that runs them.",
   noLive: (name) =>
     `This Studio doesn't show ${name}'s terminal live here. Open its page to read what it's doing.`,
+  notRunning: (name) =>
+    `${name} isn't running, so there's no terminal to show. It shows here once it starts again.`,
   watch: "Watch",
   type: "Type",
   open: "Open its page",
@@ -28,7 +30,8 @@ export const W = Object.freeze({
   never: (name) => `${name}'s terminal didn't open.`,
   reconnect: "Reconnect",
   watching: (name) => `You're watching ${name}. Choose Type to type into it.`,
-  quit: (name) => `${name} stopped, so typing stopped. Its terminal is back to Watch.`,
+  quit: (name) =>
+    `${name} stopped, so typing stopped. Its terminal shows here again once it starts.`,
   plain: (name) =>
     `${name} is a plain terminal, not an agent, so this Studio doesn't open it here.`,
   // Why a pane can't take typing, said where Type would be.

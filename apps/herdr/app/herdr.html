@@ -73,7 +73,7 @@
 <p id="absent" role="status"></p>
 <script src="/vendor/herdr/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"></script>
 <script type="module">
-import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp, paneNext } from "/vendor/herdr/layout.js?v=2e52faf3b04958ac40ff66e93c93b266a85f8e455ab4fd00658e028f0e40c634";
+import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp, paneNext } from "/vendor/herdr/layout.js?v=911197cdd7732a24a02776b9388bfa2f88c7f9bf228b34e706e8aa1058edfad1";
 import { termConnection } from "/vendor/herdr/term-socket.js?v=63212a93f6201c2736b9326e9251045e841d1670194aa6bbcabad91f0cb583f3";
 
 const SURFACE = "herdr";
@@ -211,7 +211,11 @@ async function start(p) {
   if (live.get(p.pane.seat) !== p) return;
   p.info = r.body ?? {};
   // A Studio that answers but streams no terminal here (no live terminals): say that, not "another machine".
-  if (r.status === 200 && !p.info.ws) { note(p, esc(W.noLive(p.name))); return; }
+  // An agent that isn't running answers the same way, so its pane counts as not live: follow() draws it again when the agent starts.
+  if (r.status === 200 && !p.info.ws) {
+    const running = !!agentOf(p.pane.seat)?.capabilities?.terminal;
+    p.dead = !running; note(p, esc(running ? W.noLive(p.name) : W.notRunning(p.name))); return;
+  }
   if (r.status !== 200 || !p.info.ws) { p.dead = r.status !== 200; note(p, esc(r.body?.why || W.noTerminals)); return; }
   const g = p.info.geometry, cols = Number(g?.cols) || 90, rows = Number(g?.rows) || 30;
   // Global from xterm.js (vendored, loaded before this module).
@@ -260,6 +264,16 @@ function connect(p, typing) {
   });
   p.el.classList.toggle("typing", typing);
   for (const b of p.el.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String((b.dataset.mode === "type") === typing));
+}
+
+/** An agent that stopped while typing: Core refuses any socket to it, so close it rather than open a Watch one that fails ("didn't
+ *  open" over the reason). The pane shows Watch and why, and counts as not live, so follow() draws it again once the agent runs. */
+function stopped(p) {
+  p.conn?.close(); p.conn = null; p.dead = true;
+  if (p.term) { p.term.options.disableStdin = true; p.term.options.cursorBlink = false; }
+  p.el.classList.remove("typing");
+  for (const b of p.el.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode !== "type"));
+  note(p, esc(W.quit(p.name)));
 }
 
 function note(p, html) { const n = p.el.querySelector(".note"); n.innerHTML = html; n.hidden = !html; }
@@ -312,7 +326,7 @@ async function follow() {
         if (p.pane.remote || !agentOf(seat)) continue;
         // Running by the Studio's own gate (capabilities.terminal is the `available` its typing socket checks), never one state word.
         const next = paneNext({ typing: state.typing === seat, live: !p.dead, running: !!agentOf(seat).capabilities?.terminal });
-        if (next === "quit") { state.typing = ""; connect(p, false); note(p, esc(W.quit(p.name))); }
+        if (next === "quit") { state.typing = ""; stopped(p); }
         else if (next === "restart") drop(seat);
       }
       if (!state.rig && state.rigs.length) { state.rig = state.rigs[0].rig; }
