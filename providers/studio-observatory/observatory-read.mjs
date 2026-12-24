@@ -56,13 +56,12 @@ export function seatState(n) {
   if (n?.intentionallyStopped || life === "stopped" || n?.sessionStatus === "exited")
     return { kind: "offline", cls: "offline", at: null };
   const d = n?.activityState?.display;
-  const last = typeof n?.lastActivity === "string" ? n.lastActivity : null;
-  if (d === "needs-input") {
-    const reason = n?.activityState?.needsInput?.reason ?? null;
-    return reason === "permission_prompt"
-      ? { kind: "prompt", cls: "waiting", at: last }
-      : { kind: "asked", cls: "waiting", at: last };
-  }
+  // Core's node read names it lastActivityAt (rig ps --nodes --json --full); lastActivity is kept for an older answer.
+  const lastRaw = n?.lastActivityAt ?? n?.lastActivity;
+  const last = typeof lastRaw === "string" ? lastRaw : null;
+  // Agents (everything.mjs rowOf) words every needs-input seat "Waiting at a prompt", whatever the prompt is (a permission, a
+  // model switch, a selection); "Needs you" there means an open question to the person, which this read doesn't see.
+  if (d === "needs-input") return { kind: "prompt", cls: "waiting", at: last };
   if (d === "working") return { kind: "working", cls: "working", at: last };
   if (d === "idle") return { kind: "idle", cls: "idle", at: last };
   return { kind: "unknown", cls: "unknown", at: null };
@@ -190,7 +189,8 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
     // Without it, a Studio started from an agent's terminal reads only that agent's own rig, and a busy team looks like it finished nothing.
     "--all-rigs",
     "--state",
-    "done",
+    // A handoff closes its row in its own state (Core: handed-off, closure handed_off_to), never done: read both.
+    "done,handed-off",
     "--updated-since",
     since,
     "--limit",
@@ -207,7 +207,7 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
     (x) => x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? "")),
   );
   const finished = mine
-    .filter((x) => FINISHED_CLOSES.has(String(x.closureReason ?? "")))
+    .filter((x) => x.state === "done" && FINISHED_CLOSES.has(String(x.closureReason ?? "")))
     .map((x) => ({
       id: String(x.qitemId ?? ""),
       summary: typeof x.summary === "string" ? x.summary.slice(0, 200) : "",
@@ -216,7 +216,7 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
     }))
     .sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
   const handoffs = mine.filter(
-    (x) => x.handedOffTo || String(x.closureReason ?? "").startsWith("handed"),
+    (x) => x.state === "handed-off" || x.closureReason === "handed_off_to",
   ).length;
   return {
     ok: true,

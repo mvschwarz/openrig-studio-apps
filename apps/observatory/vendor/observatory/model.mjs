@@ -50,11 +50,22 @@ const clock = (iso) => {
   const d = new Date(iso ?? "");
   return Number.isNaN(d.getTime())
     ? ""
-    : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 };
+const dayMonth = (d) => `${d.getDate()} ${d.toLocaleDateString("en-GB", { month: "short" })}`;
+/** Agents' idle words (Studio's locations.mjs idleWords): "Idle for 3 min" within the hour, "Idle since 1:05 PM" later that day,
+ *  "Idle since 23 Dec" before it. */
+export function idleWords(iso, now = Date.now()) {
+  const d = new Date(iso ?? "");
+  if (Number.isNaN(d.getTime())) return "Idle";
+  const mins = Math.floor((now - d.getTime()) / 60_000);
+  if (mins >= 0 && mins < 60) return `Idle for ${Math.max(1, mins)} min`;
+  if (d.toDateString() === new Date(now).toDateString()) return `Idle since ${clock(iso)}`;
+  return `Idle since ${dayMonth(d)}`;
+}
 
 /** A seat's state in the words Studio's Agents pages use: "Working · 2 min", "Waiting at a prompt · 1 min", "Needs you",
- *  "Idle since 12:05", "Offline", "Running" (on, with no activity reported). */
+ *  "Idle for 3 min" / "Idle since 1:05 PM", "Offline", "Running" (on, with no activity reported). */
 export function stateWords(state, now = Date.now()) {
   const at = (w) => {
     const a = ago(state?.at, now);
@@ -67,10 +78,8 @@ export function stateWords(state, now = Date.now()) {
       return at("Waiting at a prompt");
     case "asked":
       return at("Needs you");
-    case "idle": {
-      const c = clock(state.at);
-      return c ? `Idle since ${c}` : "Idle";
-    }
+    case "idle":
+      return idleWords(state.at, now);
     case "offline":
       return "Offline";
     default:

@@ -45,7 +45,8 @@ const NODE = (logicalId, runtime, extra = {}) => ({
   runtime,
   lifecycleState: "running",
   sessionStatus: "running",
-  lastActivity: "2026-12-24T12:05:00.000Z",
+  // Core's field name, as rig ps --nodes --json --full answers.
+  lastActivityAt: "2026-12-24T12:05:00.000Z",
   startupCompletedAt: "2026-12-24T12:04:20.000Z",
   assignedWorkCount: 0,
   pendingWorkCount: 0,
@@ -140,6 +141,7 @@ const OVERHEAD = {
 const DONE = [
   {
     qitemId: "q1",
+    state: "done",
     summary: "Menu page",
     sourceSession: "orch-lead@cafe",
     destinationSession: "dev-impl@cafe",
@@ -148,6 +150,8 @@ const DONE = [
   },
   {
     qitemId: "q2",
+    // Core closes a handoff in its own state, never done.
+    state: "handed-off",
     summary: "Passed on",
     sourceSession: "orch-lead@cafe",
     destinationSession: "dev-impl@cafe",
@@ -157,6 +161,7 @@ const DONE = [
   },
   {
     qitemId: "q3",
+    state: "done",
     summary: "Core's own sweep",
     sourceSession: "daemon@cafe",
     destinationSession: "dev-impl@cafe",
@@ -165,6 +170,7 @@ const DONE = [
   },
   {
     qitemId: "q4",
+    state: "done",
     summary: "Another team's",
     sourceSession: "a@other",
     destinationSession: "b@other",
@@ -223,14 +229,18 @@ test("team: each seat's state in Agents' terms, from Core's own arbitrated activ
   assert.equal(r.ok, true);
   const by = Object.fromEntries(r.seats.map((s) => [s.logicalId, s.state.kind]));
   assert.deepEqual(by, { "orch.lead": "working", "dev.impl": "prompt", "dev.shell": "unknown" });
+  // The time the words are about comes from Core's lastActivityAt, so "Working · 2 min" can show.
+  assert.equal(r.seats.find((s) => s.logicalId === "orch.lead").state.at, "2026-12-24T12:05:00.000Z");
   assert.equal(seatState({ intentionallyStopped: true }).kind, "offline");
-  assert.equal(
-    seatState({
-      lifecycleState: "running",
-      activityState: { display: "needs-input", needsInput: { reason: "question" } },
-    }).kind,
-    "asked",
-  );
+  // Agents words every needs-input seat "Waiting at a prompt" (a Codex model-switch or selection prompt included), never "Needs you".
+  for (const reason of ["question", "selection_prompt", null])
+    assert.equal(
+      seatState({
+        lifecycleState: "running",
+        activityState: { display: "needs-input", needsInput: { reason } },
+      }).kind,
+      "prompt",
+    );
   assert.equal(
     seatState({ lifecycleState: "running", activityState: { display: "idle" } }).cls,
     "idle",
@@ -287,6 +297,13 @@ test("outcomes: only terminal closes by the team's agents count; handoffs are st
   );
   assert.equal(r.handoffs, 1);
   assert.equal(r.complete, true);
+});
+
+test("outcomes reads handed-off rows too: Core never leaves a handoff in done", async () => {
+  const rec = recorded();
+  await outcomes("cafe", { since: "2026-12-24T12:04:18Z" }, rec);
+  const list = rec.asked.find((a) => a[0] === "queue" && a[1] === "list");
+  assert.equal(list[list.indexOf("--state") + 1], "done,handed-off");
 });
 
 test("a failed read comes back as a reason, never as an empty success", async () => {
@@ -387,7 +404,20 @@ test("state words match Studio's Agents pages", () => {
     "Waiting at a prompt · 1 min",
   );
   assert.equal(stateWords({ kind: "asked", at: null }, now), "Needs you");
-  assert.match(stateWords({ kind: "idle", at: "2026-12-24T12:05:00.000Z" }, now), /^Idle since /);
+  // Agents' idleWords: within the hour, minutes (at least 1); later that day, the clock; before it, the date.
+  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:05:00.000Z" }, now), "Idle for 2 min");
+  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:06:50.000Z" }, now), "Idle for 1 min");
+  const later = new Date(2026, 11, 24, 15, 0).getTime();
+  const sameDay = new Date(2026, 11, 24, 13, 5).toISOString();
+  assert.equal(
+    stateWords({ kind: "idle", at: sameDay }, later),
+    `Idle since ${new Date(sameDay).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`,
+  );
+  assert.equal(
+    stateWords({ kind: "idle", at: new Date(2026, 11, 23, 9, 0).toISOString() }, later),
+    "Idle since 23 Dec",
+  );
+  assert.equal(stateWords({ kind: "idle", at: null }, now), "Idle");
   assert.equal(stateWords({ kind: "offline" }, now), "Offline");
   assert.equal(stateWords({ kind: "unknown" }, now), "Running");
 });
