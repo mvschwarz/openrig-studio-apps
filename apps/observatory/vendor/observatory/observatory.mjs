@@ -123,6 +123,19 @@ const changed = (key, value) => {
   seen.set(key, value);
   return was !== undefined && was !== value;
 };
+// The page redraws every few seconds, so a mark carries how far its glow has run (a negative delay) and plays once, to the end, across redraws.
+const GLOW_MS = 2600;
+const lit = new Map();
+const glow = (key, now, start = false) => {
+  if (start) lit.set(key, now);
+  const t = lit.get(key);
+  if (t === undefined) return "";
+  if (now - t >= GLOW_MS) {
+    lit.delete(key);
+    return "";
+  }
+  return ` just" style="animation-delay:-${now - t}ms`;
+};
 
 function drawLead() {
   const l = leadLine(st.team, st.outcomes, st.work);
@@ -170,7 +183,7 @@ function drawTiles() {
             .map((x) => {
               const isNew = !first && !seen.has(`done ${x.id}`);
               seen.set(`done ${x.id}`, true);
-              return `<li class="${isNew ? "just" : ""}" title="${esc(x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
+              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
             })
             .join("")}</ul>`
         : "") + `<p class="obs-note">${esc(outcomesLine(o))}</p>`;
@@ -212,8 +225,10 @@ function drawSeats() {
           )
           .join("")}</div>`
       : `<span class="empty">${esc(plain ? "A terminal, not an agent" : o.note)}</span>`;
-    const just = changed(`state ${s.logicalId}`, s.state.kind) && s.state.kind === "working";
-    return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}${plain ? " plain" : ""}${just ? " just" : ""}" data-seat="${esc(s.logicalId)}">
+    // Marked once when it starts working or takes up a new piece of work.
+    const started = changed(`state ${s.logicalId}`, s.state.kind) && s.state.kind === "working";
+    const tookUp = changed(`task ${s.logicalId}`, task) && !!task;
+    return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}${plain ? " plain" : ""}${glow(`seat ${s.logicalId}`, now, started || tookUp)}" data-seat="${esc(s.logicalId)}">
       <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(rest.join(".") || pod)}${rest.length ? `<small>${esc(pod)}</small>` : ""}</div></div>
       <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
       <div class="obs-stripcell">${stripHtml}</div>
@@ -310,6 +325,7 @@ $("team").addEventListener("change", async (e) => {
   st.fixedTeam = true;
   st.team = st.work = st.overhead = st.outcomes = null;
   seen.clear();
+  lit.clear();
   st.seat = null;
   draw();
   await refresh();
@@ -377,6 +393,7 @@ async function apply(op) {
     st.fixedTeam = true;
     st.team = st.work = st.overhead = st.outcomes = null;
     seen.clear();
+    lit.clear();
     st.seat = null;
     await refresh(["team", "work", "overhead", "outcomes"]);
   }
