@@ -32,3 +32,13 @@ test("an enlarged pane whose seat isn't on the page being drawn is let go", () =
     /if \(state\.focus && !panes\.some\(\(x\) => x\.node\.seat === state\.focus\)\) state\.focus = "";/,
   );
 });
+
+test("an address change applies its page: another rig opens on it, a page-only change opens it, and a named seat still decides its page", () => {
+  const follow = html.match(/const followHash = \(\) => \{[^]*?\n\};/)?.[0] ?? "";
+  assert.match(follow, /const m = hashMove\(wanted\(\), state\); if \(!m\) return;/);
+  assert.match(follow, /if \(m\.rig\) \{ showRig\(m\.rig, \{ seat: m\.seat, page: m\.page \}\); return; \}/);
+  assert.match(follow, /state\.seat = ""; state\.page = state\.layout \? Math\.min\(m\.page, Math\.max\(0, state\.layout\.pages\.length - 1\)\) : m\.page;/);
+  const show = html.match(/async function showRig\([^]*?\n\}/)[0];
+  assert.match(show, /\{ seat = "", focus = false, page = null \} = \{\}/);
+  assert.match(show, /await loadLayout\(\{ page \}\);/, "showRig passes the page on; loadLayout lets a shown seat decide");
+});

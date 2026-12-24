@@ -114,15 +114,26 @@ export function typeWhy(info, pane, name) {
   return "";
 }
 
-/** The address: #rig=<name>&seat=<seat>&page=<n>, read leniently (a missing part is ""). */
+/** The address: #rig=<name>&seat=<seat>&page=<n>, read leniently (a missing part is ""; a missing or odd page is null, so it's told
+ *  apart from page 1). */
 export function routeOf(hash) {
   const q = new URLSearchParams(String(hash ?? "").replace(/^#/, ""));
   const page = Number(q.get("page"));
   return {
     rig: q.get("rig") ?? "",
     seat: q.get("seat") ?? "",
-    page: Number.isInteger(page) && page > 0 ? page - 1 : 0,
+    page: q.has("page") && Number.isInteger(page) && page > 0 ? page - 1 : null,
   };
+}
+
+/** What an address change asks of the page shown at `at` ({ rig, seat, page }): another rig or seat -> { rig, seat, page } (an explicit
+ *  seat decides its own page, so its page is null); the same rig with only a page -> { page }; else null. */
+export function hashMove(route, at) {
+  if (!route?.rig) return null;
+  if (route.rig !== at.rig || (route.seat && route.seat !== at.seat))
+    return { rig: route.rig, seat: route.seat, page: route.seat ? null : route.page };
+  if (!route.seat && route.page !== null && route.page !== at.page) return { page: route.page };
+  return null;
 }
 export const hashOf = ({ rig = "", seat = "", page = 0 } = {}) =>
   "#" +

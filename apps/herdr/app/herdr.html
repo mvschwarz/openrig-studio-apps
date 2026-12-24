@@ -73,7 +73,7 @@
 <p id="absent" role="status"></p>
 <script src="/vendor/herdr/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"></script>
 <script type="module">
-import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp, paneNext } from "/vendor/herdr/layout.js?v=943a10099344155a03c818f79e91f9ea0374e2fe0e71669a1dfe5bb7fe235578";
+import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, hashMove, changedSeats, applyOp, paneNext } from "/vendor/herdr/layout.js?v=75e8352da8b130f9b0165d17a112d8848def05bdcc5513cdd7ff62521b5ecae2";
 import { termConnection } from "/vendor/herdr/term-socket.js?v=63212a93f6201c2736b9326e9251045e841d1670194aa6bbcabad91f0cb583f3";
 
 const SURFACE = "herdr";
@@ -122,10 +122,10 @@ function drawRigs() {
 }
 $("rigs").addEventListener("click", (e) => { const b = e.target.closest("[data-rig]"); if (b) showRig(b.dataset.rig); });
 
-async function showRig(rig, { seat = "", focus = false } = {}) {
+async function showRig(rig, { seat = "", focus = false, page = null } = {}) {
   if (rig !== state.rig) { state.rig = rig; state.layout = null; state.typing = ""; for (const s of [...live.keys()]) drop(s); }
   state.seat = seat; state.focus = focus ? seat : "";
-  drawRigs(); await loadLayout();
+  drawRigs(); await loadLayout({ page });
 }
 
 let layoutGen = 0;
@@ -317,7 +317,14 @@ $("grid").addEventListener("click", (e) => {
 // Double-click a pane's header: that pane large (again: back to the grid). Escape too.
 $("grid").addEventListener("dblclick", (e) => { const el = e.target.closest(".head")?.closest(".pane"); if (!el) return; state.focus = state.focus === el.dataset.seat ? "" : el.dataset.seat; draw(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && state.focus && !state.typing) { state.focus = ""; draw(); } });
-const followHash = () => { const r = wanted(); if (r.rig && (r.rig !== state.rig || (r.seat && r.seat !== state.seat))) showRig(r.rig, { seat: r.seat }); };
+// An address change: another rig or seat opens there, on the address's page unless a seat is named (a seat decides its own page); the
+// same rig with only a page opens that page.
+const followHash = () => {
+  const m = hashMove(wanted(), state); if (!m) return;
+  if (m.rig) { showRig(m.rig, { seat: m.seat, page: m.page }); return; }
+  state.seat = ""; state.page = state.layout ? Math.min(m.page, Math.max(0, state.layout.pages.length - 1)) : m.page;
+  if (state.layout) draw();
+};
 addEventListener("hashchange", followHash);
 try { if (window.parent !== window) window.parent.addEventListener("hashchange", () => { history.replaceState(null, "", "#"); followHash(); }); } catch { /* another origin: only the frame's own address */ }
 matchMedia("(max-width: 760px)").addEventListener?.("change", () => draw());

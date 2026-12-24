@@ -14,6 +14,7 @@ import {
   hashOf,
   changedSeats,
   applyOp,
+  hashMove,
   paneNext,
 } from "../vendor/herdr/layout.js";
 
@@ -176,8 +177,26 @@ test("the address round-trips; a missing or odd part is empty", () => {
     seat: "team-lead@team",
     page: 1,
   });
-  assert.deepEqual(routeOf("#page=-3&rig="), { rig: "", seat: "", page: 0 });
+  assert.deepEqual(routeOf("#page=-3&rig="), { rig: "", seat: "", page: null });
   assert.equal(hashOf({}), "#");
+});
+
+test("an address change: another rig or seat opens there (an explicit seat decides its page), and a page-only change opens that page", () => {
+  const at = { rig: "team", seat: "", page: 0 };
+  // An absent page is told apart from page 1.
+  assert.equal(routeOf("#rig=team").page, null);
+  assert.equal(routeOf("#rig=team&page=1").page, 0);
+  // The same rig, only a page: that page.
+  assert.deepEqual(hashMove(routeOf("#rig=team&page=2"), at), { page: 1 });
+  assert.equal(hashMove(routeOf("#rig=team&page=1"), at), null, "already there");
+  assert.equal(hashMove(routeOf("#rig=team"), at), null, "no page asked: nothing moves");
+  // Another rig with a page: that rig, on that page.
+  assert.deepEqual(hashMove(routeOf("#rig=dev&page=3"), at), { rig: "dev", seat: "", page: 2 });
+  assert.deepEqual(hashMove(routeOf("#rig=dev"), at), { rig: "dev", seat: "", page: null });
+  // An explicit seat decides its page, whatever page the address names.
+  assert.deepEqual(hashMove(routeOf("#rig=team&seat=team-qa@team&page=4"), at), { rig: "team", seat: "team-qa@team", page: null });
+  assert.equal(hashMove(routeOf("#rig=team&seat=team-qa@team&page=4"), { ...at, seat: "team-qa@team" }), null);
+  assert.equal(hashMove(routeOf("#"), at), null);
 });
 
 test("a re-plan rebuilds only the seats that came or went", () => {
