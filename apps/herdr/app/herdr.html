@@ -58,6 +58,7 @@
     #grid { inset:0; }
     .pane { display:none; } .pane.shown { display:block; left:0 !important; top:0 !important; width:100% !important; height:100% !important; padding:6px; }
     .head { font-size:14px; padding:6px 8px; } .head .btn { font-size:13px; padding:4px 10px; } .head a { font-size:13px; }
+    .pane.shown .term { overflow:auto; justify-content:flex-start; -webkit-overflow-scrolling:touch; }
   }
 </style>
 </head>
@@ -235,13 +236,14 @@ function connect(p, typing) {
 
 function note(p, html) { const n = p.el.querySelector(".note"); n.innerHTML = html; n.hidden = !html; }
 
-/** The terminal at the agent's own size, scaled to the pane: the font shrinks or grows so the whole screen fits (4-15 px). */
+/** The terminal at the agent's own size, scaled to the pane: the font shrinks or grows so the whole screen fits (4-15 px). On a phone it
+ *  stays readable (9 px at least) and the pane scrolls sideways, as an agent's Terminal tab does. */
 function fit(p) {
   if (!p.term) return;
   const box = p.el.querySelector(".term"), scr = p.el.querySelector(".xterm-screen");
   if (!box || !scr || !box.clientWidth || !scr.clientWidth) return;
   const f = p.term.options.fontSize, k = Math.min((box.clientWidth - 4) / scr.clientWidth, (box.clientHeight - 4) / scr.clientHeight);
-  const next = Math.max(4, Math.min(15, Math.floor(f * k * 4) / 4));
+  const next = Math.max(phone() ? 9 : 4, Math.min(15, Math.floor(f * k * 4) / 4));
   if (Math.abs(next - f) >= 0.25) { p.term.options.fontSize = next; requestAnimationFrame(() => fit(p)); }
 }
 
