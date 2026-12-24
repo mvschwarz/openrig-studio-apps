@@ -9,11 +9,13 @@
 // whose agent_ref is the spec's absolute folder ("path:"), so the file starts from wherever it is saved.
 
 export const RUNTIMES = Object.freeze(["claude-code", "codex"]);
+/** The kinds of line OpenRig's rig spec takes (its public rigs use can_observe): any other is refused when the team starts. */
 export const EDGE_KINDS = Object.freeze([
   "delegates_to",
-  "reviews",
-  "reports_to",
+  "spawned_by",
+  "can_observe",
   "collaborates_with",
+  "escalates_to",
 ]);
 export const LIMITS = Object.freeze({
   pods: 8,
@@ -109,8 +111,9 @@ export function teamProblems(team, agents) {
 /** JSON is valid YAML: every value is written as a JSON string, so nothing a person typed can change the file's shape. */
 const q = (s) => JSON.stringify(String(s));
 
-/** The RigSpec 0.2 text for a team. `agents` maps an agent's name to its spec folder (absolute). Call teamProblems first. */
-export function teamToSpec(team, agents) {
+/** The RigSpec 0.2 text for a team. `agents` maps an agent's name to its spec folder (absolute); `cwd` is the folder every seat works
+ *  in (the spec's own folder when none is given). Call teamProblems first. */
+export function teamToSpec(team, agents, cwd = ".") {
   const lines = ['version: "0.2"', `name: ${q(team.name)}`];
   if (team.summary) lines.push(`summary: ${q(team.summary)}`);
   lines.push("pods:");
@@ -122,7 +125,7 @@ export function teamToSpec(team, agents) {
         `        agent_ref: ${q(`path:${agents.get(m.agent)}`)}`,
         `        runtime: ${q(m.runtime)}`,
         '        profile: "default"',
-        '        cwd: "."',
+        `        cwd: ${q(cwd)}`,
       );
     }
   }

@@ -8,7 +8,8 @@
 //   GET  /api/rig-architect/team           the team the canvas shows now (an agent beside the app reads it before changing it)
 //   POST /api/rig-architect/team {team}    the page saves the canvas's team here as it changes
 //   POST /api/rig-architect/check {team}   what's wrong with it, by our rules and by Core's own plan (`rig up --plan`); nothing starts
-//   POST /api/rig-architect/start {team}   saves it as a rig spec and starts it (`rig up --yes`) as its own process; answers at once.
+//   POST /api/rig-architect/start {team, folder?}
+//                                          folder: the project every seat works in (none: the team's own new folder). Saves it as a rig spec and starts it (`rig up --yes`) as its own process; answers at once.
 //                                          {team, again: true}: a stopped team started from here comes back (`rig up --existing`)
 //   GET  /api/rig-architect/start?name=    each seat's state while it starts (waiting, starting, ready, failed) and how the start ended
 // A start runs as its own process because Core answers `rig up` only once every seat is up, and starting a machine's first rig can
@@ -180,7 +181,7 @@ export function createRigArchitect({
   // One start per team name at a time: a second click or call while the first is still on its way answers "already starting",
   // so two `rig up` runs never race on the same spec and log.
   const starting = new Set();
-  async function startTeam(t, { again = false } = {}) {
+  async function startTeam(t, { again = false, folder = "" } = {}) {
     // The name goes into a folder path and `rig up`'s arguments: the name rule holds on every path, again included.
     if (!NAME.test(String(t?.name ?? "")))
       return {
@@ -194,12 +195,12 @@ export function createRigArchitect({
       return { status: 409, body: { ok: false, why: `${t.name} is already starting.` } };
     starting.add(t.name);
     try {
-      return await startOnce(t, { again });
+      return await startOnce(t, { again, folder });
     } finally {
       starting.delete(t.name);
     }
   }
-  async function startOnce(t, { again }) {
+  async function startOnce(t, { again, folder }) {
     // A start of this name still running from an earlier answer (its `rig up` hasn't written how it ended): not a second one. A log
     // left unended for longer than any start takes (a machine that went down mid-start) doesn't hold the name for ever.
     const priorLog = path.join(teamsRoot(env), t.name, "start.log");
@@ -248,6 +249,8 @@ export function createRigArchitect({
         },
       };
     }
+    const place = workFolder(folder, env);
+    if (!place.ok) return { status: 400, body: { ok: false, field: "folder", why: place.why } };
     const checkedTeam = await check(t);
     if (!checkedTeam.ok) return { status: 503, body: { ok: false, why: checkedTeam.why } };
     if (!checkedTeam.ready)
@@ -260,10 +263,10 @@ export function createRigArchitect({
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, "rig.yaml"),
       log = path.join(dir, "start.log");
-    fs.writeFileSync(file, teamToSpec(t, agentDirs(lib)), { mode: 0o600 });
+    fs.writeFileSync(file, teamToSpec(t, agentDirs(lib), place.dir || "."), { mode: 0o600 });
     fs.writeFileSync(
       path.join(dir, "team.json"),
-      JSON.stringify({ team: t, startedAt: new Date(now()).toISOString() }),
+      JSON.stringify({ team: t, folder: place.dir, startedAt: new Date(now()).toISOString() }),
       { mode: 0o600 },
     );
     start({ args: ["up", file, ...UP_FLAGS], log, cwd: dir, env });
@@ -321,6 +324,8 @@ export function createRigArchitect({
         seats,
         ended: endedOf(path.join(dir, "start.log")),
         startedAt: saved.startedAt,
+        endedAt: endedAt(path.join(dir, "start.log")),
+        folder: homeShort(saved.folder, env),
         // The design that was started, so the page follows this start only while it shows the same design.
         team: saved.team,
         // running, stopped (rig down since: it can start again) or gone (removed: start it as new); unknown when `rig ps` didn't answer.
@@ -350,6 +355,37 @@ export function createRigArchitect({
 
 const seatsOf = (t) =>
   (t?.pods ?? []).flatMap((p) => (p.members ?? []).map((m) => `${p.id}.${m.id}`));
+
+/** The folder a team works in, as the person typed it: "" is none; otherwise a folder that exists on this machine, "~" and all. */
+export function workFolder(typed, env = process.env) {
+  const said = String(typed ?? "").trim();
+  if (!said) return { ok: true, dir: "" };
+  const full = said.replace(/^~(?=$|\/)/, env.HOME || os.homedir());
+  if (!path.isAbsolute(full))
+    return { ok: false, why: "Give the folder's full path, starting with / or ~." };
+  try {
+    if (fs.statSync(full).isDirectory()) return { ok: true, dir: path.normalize(full) };
+  } catch {
+    // Said below: it isn't there, or this Studio can't see it.
+  }
+  return { ok: false, why: `There's no folder at ${said} on this machine.` };
+}
+
+/** A folder as a person writes it: their home is "~". */
+const homeShort = (dir, env) => {
+  const home = env.HOME || os.homedir(),
+    d = String(dir ?? "");
+  return d === home || d.startsWith(`${home}/`) ? `~${d.slice(home.length)}` : d;
+};
+
+/** When the start ended (its log's last write), or null while it runs. */
+function endedAt(logFile) {
+  try {
+    return endedOf(logFile) ? fs.statSync(logFile).mtime.toISOString() : null;
+  } catch {
+    return null;
+  }
+}
 
 /** How the start process ended, from its log: null while it runs; { ok } or { ok: false, why } once `rig up` answered. */
 export function endedOf(logFile) {
@@ -464,7 +500,10 @@ export function createServer(architect = createRigArchitect()) {
           const c = await architect.check(t);
           return send(res, c.ok ? 200 : 503, c);
         }
-        const s = await architect.startTeam(t, { again: body.value.again === true });
+        const s = await architect.startTeam(t, {
+          again: body.value.again === true,
+          folder: typeof body.value.folder === "string" ? body.value.folder : "",
+        });
         return send(res, s.status, s.body);
       }
       return send(res, 404, { ok: false, why: "unknown verb" });

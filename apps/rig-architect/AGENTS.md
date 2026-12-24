@@ -25,7 +25,7 @@ The person asks you for a team; you compose it from the public parts and draw it
    ```
    - `name`, pod and seat ids: lowercase letters, digits and dashes. The seat called `lead` is drawn as the lead.
    - `agent`: a name from `parts`. `runtime`: `claude-code` or `codex`. `from`: the public rig the seat came from, if any.
-   - `edges[].kind`: `delegates_to`, `reviews`, `reports_to` or `collaborates_with`.
+   - `edges[].kind`: `delegates_to`, `spawned_by`, `can_observe`, `collaborates_with` or `escalates_to`.
 4. **Other ops:** `{ "op": "use-rig", "rig": "code-review" }` draws a public rig; `{ "op": "select", "seat": "review.r1" }` shows a seat's
    details; `{ "op": "check" }` lists what's wrong. `POST /api/rig-architect/check { "team": … }` answers the same in JSON (`ready`,
    `problems`, and `rename`: a free name when the team's name is already a rig on this machine).

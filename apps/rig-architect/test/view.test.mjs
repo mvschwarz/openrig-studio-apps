@@ -3,11 +3,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  C,
+  applyOp,
   canvasHtml,
   changeNote,
-  applyOp,
-  teamLayout,
+  clock,
   designKey,
+  headcount,
+  litPods,
+  miniTeam,
+  roleName,
+  signIns,
+  starters,
+  teamLayout,
 } from "../vendor/rig-architect/view.js";
 
 const team = () => ({
@@ -31,26 +39,45 @@ const team = () => ({
   edges: [],
 });
 
-test("the canvas: the seat called lead on top with its tag, one node per seat, pods by their labels, and the names escaped", () => {
+const parts = [{ agent: "independent-reviewer", job: "Analyzes code & writes findings" }];
+
+test("the canvas: the seat called lead on top, a card per seat with its role, job, runtime and rig, pods by their labels, names escaped", () => {
   const t = team();
   t.pods[1].label = "<b>Review</b>";
-  const h = canvasHtml(t);
+  const h = canvasHtml(t, { parts });
   assert.equal((h.match(/data-seat=/g) ?? []).length, 3);
-  assert.match(h, /data-seat="orch\.lead"[^>]*>.*?<span class="gc-leadtag">Lead<\/span>/);
+  assert.match(h, /class="gc-node lead"[^>]*data-seat="orch\.lead"/);
   assert.ok(h.includes("&lt;b&gt;Review&lt;/b&gt;") && !h.includes("<b>Review</b>"));
-  assert.ok(h.includes(">Codex<"), "a seat names its runtime");
-  const lay = teamLayout(t);
-  assert.ok(lay.regions[0].rigs[0].lead, "laid out with a lead");
-  assert.equal(
-    lay.regions[0].rigs[0].pods.length,
-    1,
-    "the lead's own pod has no other seats, so one column",
-  );
+  assert.ok(h.includes(">Independent reviewer<") && h.includes(">r1<"), "its role and its id");
+  assert.ok(h.includes("Analyzes code &amp; writes findings"), "its job");
+  assert.ok(h.includes(">Codex<") && h.includes("from code-review"));
+  assert.equal(canvasHtml(null), "", "no team: the page shows its first screen instead");
 });
 
-test("while a team starts, each seat shows its state; a fresh seat and the selected one are marked; no team says what to do", () => {
+test("the layout: pods keep the team's order, the lead sits over the middle, no two cards overlap, and a team without a lead has no lines", () => {
+  const t = team();
+  t.pods.push({ id: "a", members: [{ id: "x", agent: "qa", runtime: "codex" }] });
+  const lay = teamLayout(t);
+  assert.deepEqual(
+    lay.pods.map((p) => p.id),
+    ["review", "a"],
+    "the lead's own pod has no other seats, so it has no column",
+  );
+  assert.equal(lay.lead.x + C.w / 2, lay.w / 2);
+  assert.equal(lay.edges.length, 2);
+  const cards = [lay.lead, ...lay.pods.flatMap((p) => p.nodes)];
+  for (const [i, a] of cards.entries())
+    for (const b of cards.slice(i + 1))
+      assert.ok(Math.abs(a.x - b.x) >= C.w || Math.abs(a.y - b.y) >= C.h, "apart");
+  const flat = teamLayout({ pods: [{ id: "dev", members: [{ id: "build" }, { id: "qa" }] }] });
+  assert.equal(flat.lead, null);
+  assert.deepEqual(flat.edges, []);
+});
+
+test("while a team starts, each card shows its state, and the line to a pod lights once one of its seats is on its way", () => {
+  const states = { "orch.lead": "ready", "review.r1": "starting", "review.notes": "failed" };
   const h = canvasHtml(team(), {
-    states: { "orch.lead": "ready", "review.r1": "starting", "review.notes": "failed" },
+    states,
     fresh: new Set(["review.notes"]),
     selected: "review.r1",
   });
@@ -60,7 +87,28 @@ test("while a team starts, each seat shows its state; a fresh seat and the selec
   assert.ok(
     h.includes(">Running<") && h.includes(">Starting<") && h.includes(">Didn&#39;t start<"),
   );
-  assert.match(canvasHtml(null), /No team yet\. Pick a public rig in the Library/);
+  assert.deepEqual([...litPods(team(), states)], ["review"]);
+  assert.deepEqual([...litPods(team(), { "orch.lead": "ready" })], []);
+});
+
+test("the first screen: only the starters the library has, each drawable; the count, sign-ins and clock in words", () => {
+  const library = {
+    rigs: [
+      { name: "code-review", team: team() },
+      { name: "starter", team: {} },
+    ],
+  };
+  assert.deepEqual(
+    starters(library).map((s) => s.rig),
+    ["code-review"],
+  );
+  assert.deepEqual(starters(null), []);
+  assert.equal((miniTeam(team()).match(/class="lead"/g) ?? []).length, 1);
+  assert.deepEqual(headcount(team()), { count: "3 agents", on: "2 on Claude Code, 1 on Codex" });
+  assert.equal(signIns(team()), "Claude and Codex");
+  assert.equal(clock(34_900), "0:34");
+  assert.equal(clock(92_000), "1:32");
+  assert.equal(roleName("independent-reviewer"), "Independent reviewer");
 });
 
 test("changeNote: added, removed and changed seats in one line; nothing when nothing changed", () => {
@@ -71,13 +119,9 @@ test("changeNote: added, removed and changed seats in one line; nothing when not
   b.pods[1].members[0].runtime = "claude-code";
   assert.equal(
     changeNote(a, b),
-    "Added review.r2 (independent-reviewer). Removed review.notes. Changed review.r1.",
+    "Added Independent reviewer (r2). Removed Synthesizer (notes). Changed Independent reviewer (r1).",
   );
   assert.equal(changeNote(a, team()), "");
-  assert.equal(
-    changeNote(null, a),
-    "Added orch.lead (orchestrator), review.r1 (independent-reviewer), review.notes (synthesizer).",
-  );
 });
 
 test("drive ops: show-team, use-rig, select and check; start is refused, so only the person's click starts a team", () => {

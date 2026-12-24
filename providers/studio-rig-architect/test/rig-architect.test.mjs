@@ -26,6 +26,7 @@ import {
   endedOf,
   teamsRoot,
   startDetached,
+  workFolder,
 } from "../architect.mjs";
 
 const LIB = "/opt/openrig/daemon/specs";
@@ -649,4 +650,40 @@ test("again starts only the design that was started; progress says which design 
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("the project folder: a full path or ~ to a folder that exists; it becomes every seat's folder in the spec, and none keeps the team's own", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-folder-"));
+  fs.mkdirSync(path.join(home, "code"));
+  fs.writeFileSync(path.join(home, "file"), "");
+  const env = { HOME: home };
+  assert.deepEqual(workFolder("", env), { ok: true, dir: "" });
+  assert.deepEqual(workFolder(" ~/code ", env), { ok: true, dir: path.join(home, "code") });
+  assert.match(workFolder("code", env).why, /full path/);
+  assert.match(workFolder("~/nope", env).why, /no folder at ~\/nope/);
+  assert.match(workFolder("~/file", env).why, /no folder/);
+  const team = {
+    name: "t",
+    pods: [{ id: "a", members: [{ id: "x", agent: "qa", runtime: "codex" }] }],
+  };
+  assert.match(teamToSpec(team, new Map([["qa", "/s"]]), "/p/my app"), /cwd: "\/p\/my app"/);
+  assert.match(teamToSpec(team, new Map([["qa", "/s"]])), /cwd: "\."/);
+});
+
+test("a line of any kind OpenRig takes passes, can_observe included (its public factory and pm rigs use it); another kind is said", () => {
+  const team = (kind) => ({
+    name: "t",
+    pods: [
+      {
+        id: "a",
+        members: [
+          { id: "x", agent: "qa", runtime: "codex" },
+          { id: "y", agent: "qa", runtime: "codex" },
+        ],
+      },
+    ],
+    edges: [{ from: "a.x", to: "a.y", kind }],
+  });
+  assert.deepEqual(teamProblems(team("can_observe"), new Set(["qa"])), []);
+  assert.match(teamProblems(team("reviews"), new Set(["qa"]))[0], /kind is one of/);
 });
