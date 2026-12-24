@@ -32,7 +32,8 @@
       "terminal",
       "accounts",
       "rig-architect",
-      "herdr"
+      "herdr",
+      "observatory"
     ]
   },
   "devDependencies": {
@@ -49,6 +50,7 @@
     "apps/accounts/",
     "apps/rig-architect/",
     "apps/herdr/",
+    "apps/observatory/",
     "providers/lib/",
     "providers/studio-rig-architect/",
     "providers/studio-host/",
@@ -56,6 +58,7 @@
     "providers/studio-collab/README.md",
     "providers/studio-signin/",
     "providers/studio-secrets/",
+    "providers/studio-observatory/",
     "!**/test/",
     "!**/*.test.mjs",
     "!**/fixtures/",

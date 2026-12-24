@@ -7,71 +7,106 @@
 <!-- Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
      Design a team of agents from OpenRig's public rigs on a canvas, by talking to an agent beside the app or by picking from the Library,
      then start it on this machine and watch its seats come up. The canvas is the Agents graph (Core's own layout, vendored). -->
+<link rel="stylesheet" href="/vendor/theme16/tokens.css?v=2de20b50f60bf91e2cdcbaea2649c5a2628168eedc5afd3e77509f5ebc407a0a">
 <style>
   /* Self-contained: the Studio's theme tokens where the page finds them, these values where it doesn't. */
-  :root { --c-base:var(--or-base, #121212); --c-bg:var(--or-bg, #151513); --c-text:var(--or-text, #ece9e2); --c-muted:var(--or-muted, #a19d94);
-    --c-line:var(--or-line, #2c2b28); --c-panel:var(--or-panel, #1c1b19); --c-signal:var(--or-signal, #d8a24a); --c-ok:var(--or-ok, #2f9e5b);
-    --c-warn:var(--or-wait, #d89a2b); --c-bad:var(--or-danger, #c9443a); --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  .or-app { --c-base:var(--or-base, #121212); --c-bg:var(--or-bg, #151513); --c-text:var(--or-text, #ece9e2); --c-muted:var(--or-muted, #a19d94);
+    --c-line:var(--or-line, #2c2b28); --c-panel:var(--or-panel, #1c1b19); --c-signal:var(--or-signal, #f39a4a); --c-ok:var(--or-ok, #a6d189);
+    --c-warn:var(--or-wait, #e5c07b); --c-bad:var(--or-danger, #e5907b); --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
     --c-mono:var(--or-mono, ui-monospace, Menlo, monospace); color-scheme:dark; }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--c-base); color:var(--c-text); font:14px/1.45 var(--c-sans); }
+  /* A column: the header takes what it needs (a long summary is cut to one line), the rest fills the frame, so the canvas's foot is never cut off. */
+  body { margin:0; background:var(--c-base); color:var(--c-text); font:14px/1.45 var(--c-sans); height:100vh; display:flex; flex-direction:column; }
+  body > section:not([hidden]) { flex:1 1 auto; min-height:0; overflow:auto; }
   header.top { display:flex; align-items:center; gap:12px; padding:12px 16px; box-shadow:inset 0 -1px 0 var(--c-line); flex-wrap:wrap; }
-  header.top h1 { margin:0; font-size:18px; }
+  header.top { flex:none; }
+  header.top h1 { margin:0; font-size:18px; font-weight:600; }
+  #teamline { flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .meta { color:var(--c-muted); }
   .tabs { display:flex; gap:4px; margin-left:auto; }
   .btn { font:inherit; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:6px; padding:5px 12px; cursor:pointer; }
   .btn:hover { border-color:var(--c-muted); } .btn:disabled { opacity:.45; cursor:not-allowed; }
   .btn[aria-pressed="true"] { border-color:var(--c-muted); background:var(--c-bg); }
-  .btn.primary { background:var(--c-ok); border-color:var(--c-ok); color:#fff; }
-  main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(260px, 320px); min-height:calc(100vh - 56px); }
+  .btn.primary { background:var(--c-signal); border-color:var(--c-signal); color:var(--or-on-signal, #121211); font-weight:600; padding:9px 18px; text-decoration:none; text-align:center; }
+  .btn.primary:hover:not(:disabled) { background:var(--or-signal-hover, #f6ac69); }
+  :focus-visible { outline:2px solid var(--c-signal); outline-offset:2px; }
+  main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(280px, 336px); flex:1 1 auto; min-height:0; grid-template-rows:minmax(0, 1fr); }
   main[hidden], section[hidden] { display:none; }
-  aside { box-shadow:inset 1px 0 0 var(--c-line); padding:14px 16px; display:flex; flex-direction:column; gap:14px; overflow:auto; max-height:calc(100vh - 56px); }
-  aside h2 { margin:0; font-size:13px; font-weight:600; color:var(--c-muted); text-transform:uppercase; letter-spacing:.06em; }
+  aside { box-shadow:inset 1px 0 0 var(--c-line); padding:20px; display:flex; flex-direction:column; gap:24px; overflow:auto; min-height:0; }
+  aside section { display:flex; flex-direction:column; gap:10px; }
+  aside h2 { margin:0; font-size:17px; line-height:24px; font-weight:500; }
+  aside h2.small { font-size:13px; line-height:18px; color:var(--c-muted); font-weight:400; }
+  aside p { margin:0; }
+  aside a:not(.btn) { color:inherit; }
   .note { margin:0; padding:8px 10px; border-radius:6px; background:var(--c-panel); }
   .notes { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; color:var(--c-muted); font-size:13px; }
   .notes li:first-child { color:var(--c-text); }
   .problems { margin:0; padding-left:18px; color:var(--c-warn); font-size:13px; }
   .problems li.fix { list-style:none; margin:8px 0 0 -18px; }
   .note a, .problems a { color:inherit; text-decoration:underline; }
-  .confirm { padding:10px; border-radius:6px; box-shadow:inset 0 0 0 1px var(--c-line); display:flex; flex-direction:column; gap:8px; }
-  .confirm .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .ask { display:flex; flex-direction:column; gap:14px; }
+  .ask label { display:flex; flex-direction:column; gap:6px; font-weight:500; }
+  .ask input[type="text"] { font:13px/20px var(--c-mono); color:var(--c-text); background:var(--c-base); border:1px solid var(--or-control-ring, #34342f); border-radius:4px; padding:8px 10px; width:100%; }
+  .ask .hint { font-weight:400; font-size:13px; color:var(--c-muted); }
+  .ask .err { font-weight:400; font-size:13px; color:var(--c-bad); }
+  .ask .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .link { font:inherit; font-size:13px; color:var(--c-muted); background:none; border:0; padding:0; text-decoration:underline; text-underline-offset:3px; cursor:pointer; align-self:flex-start; }
+  .link:hover { color:var(--c-text); }
+  .big { font-size:36px; line-height:40px; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+  .big small { margin-left:8px; font-size:14px; letter-spacing:0; color:var(--c-muted); }
+  .bar { display:flex; gap:4px; } .bar i { flex:1; height:4px; border-radius:2px; background:var(--c-line); transition:background .5s; }
+  .bar i.starting { background:var(--c-warn); } .bar i.ready { background:var(--c-ok); } .bar i.attention { background:var(--c-warn); } .bar i.failed { background:var(--c-bad); }
   /* The canvas: Core's Agents graph look (.gc-*), with a seat's start state on its node. */
-  .gc-canvas { position:relative; height:calc(100vh - 56px); overflow:hidden; background:var(--c-bg); cursor:grab; outline:none; }
+  .gc-canvas { position:relative; height:100%; overflow:hidden; background:var(--c-bg); cursor:grab; outline:none; }
   .gc-canvas.dragging { cursor:grabbing; }
   .gc-stage { position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
   .gc-content { position:relative; }
-  .gc-region { position:absolute; border-radius:12px; background:color-mix(in srgb, var(--c-panel) 70%, transparent); box-shadow:inset 0 0 0 1px var(--c-line); }
-  .gc-rhead { display:flex; align-items:baseline; gap:8px; padding:12px 24px; white-space:nowrap; }
-  .gc-sub, .gc-meta { color:var(--c-muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; }
-  .gc-rhead .gc-meta { margin-left:auto; }
-  .gc-rig { position:absolute; border-radius:10px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--c-line), 0 4px 16px rgba(0,0,0,.18); }
   .gc-edges { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
-  .gc-edges path { fill:none; stroke:color-mix(in srgb, var(--c-text) 42%, transparent); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
-  .gc-pod { position:absolute; color:var(--c-muted); font:500 11px/14px var(--c-mono); letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
-  .gc-node { position:absolute; display:flex; align-items:center; gap:8px; height:30px; padding:0 10px 0 8px; border:0; border-radius:8px; background:var(--c-bg);
-    box-shadow:inset 0 0 0 1px var(--c-line); color:var(--c-text); font:inherit; font-size:13px; cursor:pointer; text-align:left; transition:box-shadow .3s; }
+  .gc-edges path { fill:none; stroke:var(--or-control-ring-open, #4a4a42); stroke-width:1.5; stroke-linejoin:round; }
+  .gc-edges path.lit { stroke:var(--c-ok); stroke-width:2; stroke-dasharray:1; stroke-dashoffset:1; transition:stroke-dashoffset .9s ease-out; }
+  .gc-edges path.lit.on { stroke-dashoffset:0; }
+  .ra-pod { position:absolute; border-radius:12px; background:color-mix(in srgb, var(--c-panel) 60%, transparent); box-shadow:inset 0 0 0 1px var(--c-line); }
+  .gc-pod { position:absolute; left:14px; top:8px; color:var(--c-muted); font-size:13px; line-height:18px; white-space:nowrap; }
+  /* An agent's card. Its edge is its state while the team starts: quiet, then amber, then green. */
+  .gc-node { position:absolute; display:flex; flex-direction:column; gap:3px; padding:10px 12px; border:0; border-radius:8px; background:var(--or-raised, #1f1f1c);
+    box-shadow:inset 0 0 0 1px var(--or-control-ring, #34342f); color:var(--c-text); font:inherit; cursor:pointer; text-align:left; transition:box-shadow .5s, background .5s, opacity .5s; }
   .gc-node:hover { box-shadow:inset 0 0 0 1px var(--c-muted); }
-  .gc-node.lead { box-shadow:inset 0 0 0 1.5px var(--c-signal); font-weight:600; }
+  .gc-node.lead { box-shadow:inset 0 0 0 1.5px var(--c-signal); }
+  .ra-top { display:flex; align-items:baseline; gap:8px; }
+  .gc-node .gc-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; line-height:20px; font-weight:600; }
+  .ra-id { flex:none; color:var(--c-muted); font:11px/16px var(--c-mono); }
+  .ra-st { flex:none; margin-left:auto; font-size:12px; line-height:16px; color:var(--c-muted); transition:color .5s; }
+  .ra-job { flex:1; min-height:0; color:var(--or-text-2, #c9c6bd); font-size:12px; line-height:16px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .ra-foot { display:flex; align-items:baseline; gap:10px; color:var(--c-muted); font-size:11px; line-height:14px; white-space:nowrap; }
+  .ra-from { margin-left:auto; }
+  .ra-rt::before { content:""; display:inline-block; width:7px; height:7px; border-radius:2px; margin-right:6px; background:var(--or-mark-claude-code, #d97757); }
+  .ra-rt.codex::before { background:var(--or-mark-codex, #e8e4da); }
+  .st-waiting { opacity:.5; } .st-stopped { opacity:.6; }
+  .st-starting { box-shadow:inset 0 0 0 1.5px var(--c-warn); animation:pulse 1.4s ease-in-out infinite; } .st-starting .ra-st, .st-attention .ra-st { color:var(--c-warn); }
+  .st-ready, .st-ready.lead { box-shadow:inset 0 0 0 1.5px var(--c-ok); } .st-ready .ra-st { color:var(--c-ok); }
+  .st-attention { box-shadow:inset 0 0 0 1.5px var(--c-warn); }
+  .st-failed { box-shadow:inset 0 0 0 1.5px var(--c-bad); } .st-failed .ra-st { color:var(--c-bad); }
   .gc-node.selected { box-shadow:inset 0 0 0 2px var(--c-text); }
-  .gc-node.fresh { animation:fresh 2.4s ease-out; }
-  @keyframes fresh { 0% { box-shadow:inset 0 0 0 2px var(--c-signal), 0 0 0 6px color-mix(in srgb, var(--c-signal) 35%, transparent); } 100% { box-shadow:inset 0 0 0 1px var(--c-line); } }
-  .gc-node .gc-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .gc-leadtag { flex:none; color:var(--c-signal); font:500 10px/12px var(--c-mono); letter-spacing:.06em; text-transform:uppercase; }
-  .ra-rt, .ra-st { flex:none; color:var(--c-muted); font-size:11px; }
-  .ra-st { display:none; }
-  .ra-dot { flex:none; width:8px; height:8px; border-radius:50%; background:var(--c-line); }
-  .gc-node[class*="st-"] .ra-rt { display:none; } .gc-node[class*="st-"] .ra-st { display:inline; }
-  .st-waiting .ra-dot { background:var(--c-line); }
-  .st-starting .ra-dot { background:var(--c-warn); animation:pulse 1s ease-in-out infinite; }
-  .st-ready .ra-dot { background:var(--c-ok); }
-  .st-failed .ra-dot { background:var(--c-bad); }
-  .st-attention .ra-dot { background:var(--c-warn); }
-  .st-stopped .ra-dot { background:var(--c-muted); }
-  @keyframes pulse { 50% { opacity:.35; } }
+  @keyframes pulse { 50% { background:color-mix(in srgb, var(--c-warn) 12%, var(--or-raised, #1f1f1c)); } }
+  /* What just changed, said where the person is looking. */
+  .said { position:absolute; z-index:4; left:50%; bottom:20px; transform:translateX(-50%); max-width:min(560px, calc(100% - 380px)); padding:10px 16px; border-radius:8px; background:var(--or-popover, #1d1d1a);
+    box-shadow:inset 0 0 0 1px var(--or-selected-ring, #3d3d36), 0 8px 24px rgba(0,0,0,.35); font-size:15px; line-height:22px; text-align:center; text-wrap:balance; pointer-events:none; }
+  .said:empty { display:none; }
+  /* The first screen: what a team could do, drawn. */
+  #begin { padding:48px 40px 40px; max-width:1160px; margin:0 auto; }
+  #begin h1 { margin:0 0 6px; font-size:28px; line-height:36px; font-weight:500; letter-spacing:-.01em; }
+  #begin > p { margin:0 0 28px; color:var(--c-muted); font-size:15px; line-height:22px; }
+  .picks { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:16px; }
+  .pick { display:flex; flex-direction:column; gap:4px; padding:0 0 16px; font:inherit; color:inherit; text-align:left; cursor:pointer; border:0; border-radius:8px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--or-card-ring, #2e2e2a); transition:box-shadow .15s, background .15s; }
+  .pick:hover { box-shadow:inset 0 0 0 1px var(--c-signal); background:var(--or-raised, #1f1f1c); }
+  .pick b { padding:0 16px; font-size:16px; line-height:24px; font-weight:500; } .pick span { padding:0 16px; color:var(--c-muted); font-size:13px; line-height:18px; } .pick .n { margin-top:auto; padding-top:8px; }
+  .mini { height:148px; width:100%; padding:18px 20px; margin-bottom:12px; background:var(--c-base); border-radius:8px 8px 0 0; box-shadow:inset 0 0 0 1px var(--or-card-ring, #2e2e2a); }
+  .mini path { fill:none; stroke:var(--or-idle, #5d5b55); stroke-width:4; } .mini rect { fill:var(--or-control-on, #2a2a25); stroke:var(--or-control-ring-open, #4a4a42); stroke-width:3; }
+  .mini rect.pod { fill:none; stroke:var(--or-line, #2a2a26); } .mini rect.lead { stroke:var(--c-signal); stroke-width:5; } .mini rect.ink { fill:var(--c-muted); stroke:none; } .mini rect.ink.dim { fill:var(--or-idle, #5d5b55); }
+  @media (prefers-reduced-motion: reduce) { *, *::before { animation:none !important; transition:none !important; } }
   .gc-ctl { position:absolute; z-index:5; right:12px; bottom:12px; display:flex; gap:6px; padding:6px 8px; border-radius:8px; background:color-mix(in srgb, var(--c-panel) 92%, transparent); box-shadow:inset 0 0 0 1px var(--c-line); }
   .gc-ctl button { min-width:28px; height:28px; border:0; border-radius:6px; background:none; color:var(--c-text); cursor:pointer; font:inherit; }
   .gc-ctl output { min-width:44px; align-self:center; text-align:center; color:var(--c-muted); font-size:12px; }
-  .ra-empty { position:absolute; inset:0; margin:auto; height:max-content; max-width:440px; padding:0 24px; text-align:center; color:var(--c-muted); }
   /* The Library */
   #library:not([hidden]) { padding:16px; display:grid; gap:24px; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); align-content:start; }
   .lib h2 { margin:0 0 8px; font-size:15px; }
@@ -83,32 +118,34 @@
   dl.seat { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; font-size:13px; }
   dl.seat dt { color:var(--c-muted); }
   dl.seat dd { margin:0; }
-  @media (max-width: 760px) { main { grid-template-columns:1fr; } aside { box-shadow:inset 0 1px 0 var(--c-line); max-height:none; } .gc-canvas { height:60vh; } }
+  @media (max-width: 760px) { body { height:auto; min-height:100vh; } main { grid-template-columns:1fr; grid-template-rows:none; flex:none; } aside { box-shadow:inset 0 1px 0 var(--c-line); max-height:none; } .gc-canvas { height:60vh; } .said { max-width:calc(100% - 32px); bottom:76px; } #begin { padding:24px 16px; } }
 </style>
 </head>
-<body>
+<body class="or-app">
 <header class="top">
-  <h1>Rig Architect</h1>
-  <span class="meta" id="teamline">Design a team from OpenRig's public rigs, then start it here.</span>
+  <h1 id="teamname">New team</h1>
+  <span class="meta" id="teamline"></span>
   <div class="tabs" role="group" aria-label="View">
+    <button class="btn" type="button" id="new" hidden>New team</button>
     <button class="btn" type="button" data-tab="team" aria-pressed="true">Team</button>
     <button class="btn" type="button" data-tab="library" aria-pressed="false">Library</button>
   </div>
 </header>
+<section id="begin" hidden></section>
 <main id="team">
   <div class="gc-canvas" id="canvas" tabindex="0" role="group" aria-label="The team as a diagram: its lead, its pods and their agents">
     <div class="gc-stage" id="stage"></div>
-    <div id="empty"></div>
+    <div class="said" id="said" role="status"></div>
     <div class="gc-ctl" role="group" aria-label="Zoom">
       <button type="button" data-gc-zoom="out" aria-label="Zoom out">−</button><output data-gc-zoom-label>100%</output>
       <button type="button" data-gc-zoom="in" aria-label="Zoom in">+</button><button type="button" data-gc-zoom="fit">Fit</button>
     </div>
   </div>
   <aside>
-    <section id="seat" hidden><h2>Seat</h2><dl class="seat" id="seatinfo"></dl></section>
-    <section><h2>Changes</h2><ul class="notes" id="notes"><li>Waiting for a team.</li></ul></section>
+    <section id="startbox" aria-live="polite"><div id="start"></div></section>
     <section id="problemsbox" hidden><h2>Before it can start</h2><ul class="problems" id="problems"></ul></section>
-    <section id="startbox"><h2>Start</h2><div id="start"></div></section>
+    <section id="seat" hidden><h2 id="seatname"></h2><p id="seatjob"></p><dl class="seat" id="seatinfo"></dl></section>
+    <section id="changes"><h2 class="small">Changes</h2><ul class="notes" id="notes"></ul></section>
   </aside>
 </main>
 <section id="library" hidden aria-label="Library">
@@ -116,8 +153,8 @@
   <div class="lib"><h2>Agents</h2><ul id="agents"></ul></div>
 </section>
 <script type="module">
-import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=944ff9a2a01bf47149b0199ab9168fab3dfc14e42b716e5c754aa1666bf4a085";
-import { canvasHtml, changeNote, applyOp, drawable, designKey, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=658214add26baaaa3f78c62b8ef1100c6f4fff5af1eb1fd920f738e4992dc79f";
+import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=20f4098ce6b44900630db02972ebf26765b6550d4573b99fdba65fca36a5a44f";
+import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=1a474815c4054270f754870433c7579fcbd53a1e28f950e4f6b4efac98607c12";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -125,7 +162,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, ok: false, why: "This Studio didn't answer." }; } };
 const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true };
+const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true, last: null, said: "", folder: "", ownFolder: false, folderWhy: "" };
+const FOLDER_KEY = "rig-architect.folder";
+try { state.folder = localStorage.getItem(FOLDER_KEY) ?? ""; } catch { /* no storage: typed each time */ }
 
 // ---- the team: drawn, saved for the agent beside the app, checked by OpenRig
 let checkTimer = 0;
@@ -134,7 +173,10 @@ function setTeam(team, note) {
   if (team && !drawable(team)) { state.notes = ["That team couldn't be drawn: its pods and seats aren't lists.", ...state.notes].slice(0, 8); draw(); return; }
   const prev = state.team;
   state.team = team;
-  const line = note || changeNote(prev, team, state.library?.parts ?? []);
+  const line = note || changeNote(prev, team);
+  // Another team (another name) has its own changes: the last team's aren't listed under it.
+  if (prev && team && prev.name !== team.name) state.notes = [];
+  state.said = team ? line : "";
   if (line) state.notes = [line, ...state.notes].slice(0, 8);
   const before = new Set((prev?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)));
   state.fresh = new Set((team?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)).filter((k) => prev && !before.has(k)));
@@ -159,6 +201,16 @@ async function check() {
   state.problems = c.ok ? c.problems ?? [] : [c.why || "OpenRig couldn't check this team just now."];
   state.rename = c.ok && typeof c.rename === "string" ? c.rename : "";
   state.ready = !!c.ready;
+  // The name is taken by this very team, started from here and stopped since: it's the same rig, to start again (as after a reload).
+  if (state.rename && !state.start) {
+    const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(team.name)}`);
+    if (seq !== checkSeq || state.team !== team || state.start) return;
+    if (p.ok && p.ended && p.rig === "stopped" && (!p.team || designKey(p.team) === designKey(team))) {
+      state.start = { name: team.name, team: p.team ?? team, ended: p.ended, seats: p.seats ?? [], rig: p.rig, at: Date.parse(p.startedAt) || Date.now(), startedAt: p.startedAt, endedAt: p.endedAt, folder: p.folder };
+      state.states = Object.fromEntries((p.seats ?? []).map((x) => [x.seat, x.state]));
+      state.problems = []; state.rename = "";
+    }
+  }
   draw();
 }
 
@@ -168,16 +220,69 @@ let undoCanvas = () => {};
 // settles in seconds); it shows Starting until the start has ended, so the canvas never flashes a failure that then fixes itself.
 function shownStates() {
   if (!state.start || state.start.ended) return state.states;
-  return Object.fromEntries(Object.entries(state.states).map(([k, v]) => [k, v === "attention" || v === "failed" ? "starting" : v]));
+  // "stopped" too: while a new rig is imported OpenRig reads it as stopped for a moment, before its seats launch.
+  return Object.fromEntries(Object.entries(state.states).map(([k, v]) => [k, v === "attention" || v === "failed" || v === "stopped" ? "starting" : v]));
+}
+const seats = () => (state.team?.pods ?? []).flatMap((p) => p.members.map((m) => ({ ...m, key: `${p.id}.${m.id}`, podLabel: p.label || p.id })));
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let drawn = "";
+// The cards are rebuilt only when the design changes; a state or a selection is set on the cards that are there, so they move from
+// one look to the next.
+function drawCanvas() {
+  const stage = $("stage"), states = shownStates();
+  if (!state.team) { stage.innerHTML = ""; drawn = ""; return; }
+  const parts = state.library?.parts ?? [], room = $("canvas").clientHeight;
+  const plain = canvasHtml(state.team, { parts, room });
+  if (plain !== drawn) {
+    const was = new Map([...stage.querySelectorAll("[data-seat]")].map((n) => [n.dataset.seat, n]));
+    const from = new Map([...was].map(([k, n]) => [k, [n.offsetLeft, n.offsetTop]]));
+    const oldW = Number(stage.querySelector(".gc-content")?.dataset.w) || 0;
+    stage.innerHTML = plain; drawn = plain;
+    undoCanvas(); undoCanvas = installCanvas($("canvas"));
+    if (was.size && !calm.matches) {
+      // Same middle, wider or narrower: positions are compared from the middle, as the canvas keeps the team centered.
+      const shift = ((Number(stage.querySelector(".gc-content")?.dataset.w) || 0) - oldW) / 2;
+      const ease = "cubic-bezier(.2,.7,.2,1)";
+      for (const n of stage.querySelectorAll("[data-seat]")) {
+        const f = from.get(n.dataset.seat);
+        if (!f) n.animate([{ opacity: 0, transform: "translateY(14px) scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 480, delay: 260, fill: "backwards", easing: ease });
+        else if (f[0] + shift !== n.offsetLeft || f[1] !== n.offsetTop) n.animate([{ transform: `translate(${f[0] + shift - n.offsetLeft}px, ${f[1] - n.offsetTop}px)` }, { transform: "none" }], { duration: 480, easing: ease });
+      }
+      for (const n of stage.querySelectorAll(".ra-pod, .gc-edges")) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 480 });
+      for (const n of stage.querySelectorAll("[data-seat]")) if (state.fresh.has(n.dataset.seat)) n.animate([{ outline: "3px solid var(--c-signal)", outlineOffset: "3px" }, { outline: "3px solid transparent", outlineOffset: "10px" }], { duration: 1800, delay: 700, fill: "backwards", easing: "ease-out" });
+    }
+    void stage.offsetWidth;
+  }
+  const lit = litPods(state.team, states);
+  for (const n of stage.querySelectorAll("[data-seat]")) {
+    const k = n.dataset.seat;
+    n.className = cardClass(k, { lead: n.classList.contains("lead"), states, fresh: state.fresh, selected: state.selected });
+    n.querySelector("[data-st]").textContent = states[k] ? STATE_WORD[states[k]] ?? states[k] : n.classList.contains("lead") ? "Lead" : "";
+  }
+  for (const p of stage.querySelectorAll("path.lit")) p.classList.toggle("on", lit.has(p.dataset.pod));
+}
+function drawBegin() {
+  const show = !state.team && !state.loading && $("library").hidden;
+  $("begin").hidden = !show;
+  if (!show) return;
+  const picks = starters(state.library);
+  $("begin").innerHTML = `<h1>What should your team do?</h1><p>Pick a team that already works, then make it yours. Nothing starts until you say so.</p>`
+    + (state.libraryWhy ? `<p>${esc(state.libraryWhy)}</p>` : !state.library ? `<p class="meta">Reading OpenRig's teams…</p>` : "")
+    + `<div class="picks">${picks.map((p) => `<button class="pick" type="button" data-use="${esc(p.rig)}">${miniTeam(p.team)}<b>${esc(p.title)}</b><span>${esc(p.line)}</span><span class="n">${esc(headcount(p.team).count)}: ${esc(headcount(p.team).on)}</span></button>`).join("")}</div>`
+    + (state.last ? `<p style="margin-top:24px"><button class="link" type="button" data-back>Back to ${esc(state.last.name)}</button></p>` : "");
 }
 function draw() {
   const t = state.team;
-  $("teamline").textContent = t ? `${t.name}${t.summary ? ` · ${t.summary}` : ""}` : "Design a team from OpenRig's public rigs, then start it here.";
-  // With no team, the hint sits beside the stage, outside its pan and zoom, so it centers in the canvas at a readable width.
-  $("stage").innerHTML = t ? canvasHtml(t, { states: shownStates(), fresh: state.fresh, selected: state.selected }) : "";
-  $("empty").innerHTML = t || state.loading ? "" : canvasHtml(null);
-  undoCanvas(); undoCanvas = installCanvas($("canvas"));
-  $("notes").innerHTML = (state.notes.length ? state.notes : ["Waiting for a team."]).map((n) => `<li>${esc(n)}</li>`).join("");
+  $("teamname").textContent = t ? t.name : "New team";
+  $("teamline").textContent = t?.summary ?? ""; $("teamline").title = t?.summary ?? "";
+  $("new").hidden = !t;
+  $("team").hidden = !t || !$("library").hidden;
+  drawBegin();
+  drawCanvas();
+  // A start tells its own story: the last change steps aside for it.
+  $("said").textContent = state.start ? "" : state.said;
+  $("changes").hidden = !state.notes.length || !!state.start;
+  $("notes").innerHTML = state.notes.map((n) => `<li>${esc(n)}</li>`).join("");
   drawSeat(); drawProblems(); drawStart();
 }
 // A seat as a person reads it: "build in Project" (its id, then its pod's label).
@@ -188,13 +293,15 @@ function seatLabel(key) {
 }
 const AGENTS_LINK = `<a href="/agents" target="_top">Agents</a>`;
 function drawSeat() {
-  const s = (state.team?.pods ?? []).flatMap((p) => p.members.map((m) => ({ ...m, key: `${p.id}.${m.id}`, podLabel: p.label || p.id }))).find((m) => m.key === state.selected);
+  const s = seats().find((m) => m.key === state.selected);
   $("seat").hidden = !s;
   if (!s) return;
   const part = state.library?.parts?.find((p) => p.agent === s.agent);
   const st = shownStates()[s.key];
-  $("seatinfo").innerHTML = [["Seat", s.id], ["Pod", s.podLabel], ["Agent", s.agent], ["Does", part?.job || "—"], ["Runs on", RUNTIME_WORD[s.runtime] ?? s.runtime],
-    ["From", s.from ? `the ${s.from} rig` : "added here"], ...(st ? [["Now", STATE_WORD[st]]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  $("seatname").textContent = roleName(s.agent) || s.id;
+  $("seatjob").textContent = part?.job ?? "";
+  $("seatinfo").innerHTML = [["Called", `${s.id}, in ${s.podLabel}`], ["Runs on", RUNTIME_WORD[s.runtime] ?? s.runtime],
+    ["Comes from", s.from ? `the public ${s.from} rig` : "added here"], ...(st ? [["Now", STATE_WORD[st]]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 }
 function drawProblems() {
   // Once this team is starting, its own rig is on the machine: the list is about starting it, so it steps aside.
@@ -203,27 +310,73 @@ function drawProblems() {
   $("problems").innerHTML = state.problems.map((p) => `<li>${esc(p)}</li>`).join("")
     + (state.rename ? `<li class="fix"><button class="btn" type="button" data-rename="${esc(state.rename)}">Name it ${esc(state.rename)}</button></li>` : "");
 }
+// Studio lists a new rig's agents a few seconds (sometimes minutes) after they're up, and its agent page says "doesn't list this agent"
+// until then. The lead's button waits for the Studio's own list (the same /api/studio/agents its Agents place reads), every 2 s for 30 s;
+// after that it links anyway (a Studio whose list doesn't show this machine's rigs never would), and the page says it may take a moment.
+const listed = new Set(), slow = new Set(), listing = new Map();
+function leadListed(session) {
+  if (listed.has(session)) return true;
+  if (!listing.has(session)) {
+    const until = Date.now() + 30_000;
+    listing.set(session, (async () => {
+      while (Date.now() < until && !listed.has(session)) {
+        // Each read is bounded by the time left, so a Studio that never answers can't hold the button past the 30 s.
+        const r = await api("/api/studio/agents", { signal: AbortSignal.timeout(Math.max(1000, until - Date.now())) });
+        if (Array.isArray(r.agents) && r.agents.some((a) => a?.id === session)) listed.add(session);
+        // No Studio list here (another kind of Studio): don't hold the button.
+        else if (r.status === 404) listed.add(session);
+        if (!listed.has(session)) await new Promise((ok) => setTimeout(ok, 2000));
+      }
+      if (!listed.has(session)) slow.add(session);
+      listed.add(session); listing.delete(session); drawStart();
+    })());
+  }
+  return false;
+}
+
 function drawStart() {
   const t = state.team, s = state.start, el = $("start");
-  if (!t) { el.innerHTML = state.loading ? "" : `<p class="meta">A team appears here once there is one.</p>`; return; }
-  const n = t.pods.reduce((a, p) => a + p.members.length, 0);
-  if (s?.pending) { el.innerHTML = `<p class="meta">Starting ${esc(t.name)}…</p>`; return; }
+  if (!t) { el.innerHTML = ""; delete el.dataset.key; return; }
+  const all = seats(), n = all.length, shown = shownStates();
+  const bar = `<div class="bar" aria-hidden="true">${all.map((x) => `<i class="${esc(shown[x.key] ?? "")}"></i>`).join("")}</div>`;
+  const up = Object.values(state.states).filter((x) => x === "ready").length;
+  // OpenRig's start can end a moment before its last agent is up: until every agent is running (or needs the person, or didn't start),
+  // it's still the start the person is watching, never the design's own Start button again.
+  const settling = !!s?.ended && (s.ended.ok || s.ended.partial) && s.rig !== "stopped"
+    && Object.values(state.states).some((x) => x !== "ready" && x !== "attention" && x !== "failed" && x !== "stopped");
+  if (s && (!s.ended || settling)) {
+    // The clock ticks on its own (tick): redrawing this block each second would restart its bar.
+    const html = `<div class="ask"><h2>Starting your team</h2><span class="big" data-clock>${clock(Date.now() - s.at)}</span>${bar}<p class="meta">${up} of ${n} running</p></div>`;
+    const key = `${up}|${all.map((x) => shown[x.key]).join()}`;
+    if (el.dataset.key !== key) { el.dataset.key = key; el.innerHTML = html; }
+    return;
+  }
+  delete el.dataset.key;
   // Stopped since it started (rig down): the same rig, with its seats, can start again.
   if (s?.ended && s.rig === "stopped") {
     el.innerHTML = state.confirming
-      ? `<div class="confirm"><span>Start ${esc(t.name)} again? Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
+      ? `<div class="ask"><span>Start ${esc(t.name)} again? Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
         + `<div class="row"><button class="btn" type="button" data-act="keep">Not now</button><button class="btn primary" type="button" data-act="again">Start it again</button></div></div>`
       : `<p class="note">${esc(t.name)} is stopped on this machine.</p><button class="btn primary" type="button" data-act="ask">Start it again</button>`;
     return;
   }
   if ((s?.ended?.ok || s?.ended?.partial) && Object.values(state.states).every((x) => x === "ready")) {
-    el.innerHTML = `<p class="note">${esc(t.name)} is running on this machine: ${n} agents. It's in ${AGENTS_LINK} now, like any other rig.</p>`; return;
+    const lead = all.find((x) => x.id === "lead"), session = lead && (s.seats ?? []).find((x) => x.seat === lead.key)?.session;
+    // Started on this page: the clock the person watched, from their click to the last agent running. Picked up after a reload: OpenRig's
+    // own start and end (its check before the start, and the agents' last seconds, aren't in it).
+    if (s.here && !s.doneAt) s.doneAt = Date.now();
+    const took = s.here ? s.doneAt - s.at : s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
+    el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big">${clock(took)}<small>to start</small></span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
+      + (session && !leadListed(session) ? `<button class="btn primary" type="button" disabled>Give the lead its first task</button><p class="meta">Studio is adding ${esc(t.name)} to Agents. It takes a few seconds.</p>`
+        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">${slow.has(session) ? "Studio may take a moment more to list it. If its page says so, look again shortly. " : ""}The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`) + `</div>`;
+    return;
   }
   const waitingOnYou = (s?.seats ?? []).filter((x) => x.state === "attention");
   const notStarted = (s?.seats ?? []).filter((x) => x.state === "failed");
   if (s?.ended && waitingOnYou.length) {
-    const one = waitingOnYou.length === 1;
-    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent needs" : `${waitingOnYou.length} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
+    // Every agent that needs a look counts: those waiting on the person and those that didn't start.
+    const look = waitingOnYou.length + notStarted.length, one = look === 1;
+    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent needs" : `${look} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
       + `<ul class="problems">${waitingOnYou.map((x) => `<li>${esc(seatLabel(x.seat))}: ${esc(x.why || "It's waiting at a prompt in its terminal.")}</li>`).join("")}`
       + `${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))} didn't start${x.why ? `: ${esc(x.why)}` : "."}</li>`).join("")}</ul>`;
     return;
@@ -235,14 +388,20 @@ function drawStart() {
     return;
   }
   if (s?.ended && !s.ended.ok) { el.innerHTML = `<p class="note">${esc(t.name)} didn't start: ${esc(s.ended.why)}</p>`; return; }
-  if (s) { el.innerHTML = `<p class="meta">Starting ${esc(t.name)} on this machine: ${Object.values(state.states).filter((x) => x === "ready").length} of ${n} agents running.</p>`; return; }
   if (state.confirming) {
-    el.innerHTML = `<div class="confirm"><span>Start ${esc(t.name)} on this machine? It starts ${n} agents, each signed in with this machine's own Claude or Codex, so they use that account.</span>`
-      + `<div class="row"><button class="btn" type="button" data-act="keep">Keep editing</button><button class="btn primary" type="button" data-act="go">Start the team</button></div></div>`;
+    const ready = state.ownFolder || state.folder.trim();
+    el.innerHTML = `<div class="ask"><h2>Start ${n === 1 ? "1 agent" : `${n} agents`} on this machine?</h2>`
+      + (state.ownFolder
+        ? `<div><b>They'll work in a new, empty folder.</b><br><button class="link" type="button" data-act="project">Choose a project folder instead</button></div>`
+        : `<label>Which project will they work on?<input type="text" id="folder" value="${esc(state.folder)}" placeholder="~/code/my-project" spellcheck="false" autocapitalize="off" autocomplete="off">`
+          + (state.folderWhy ? `<span class="err" role="alert">${esc(state.folderWhy)}</span>` : `<span class="hint">A folder on this machine. They can read and change what's in it, and OpenRig adds its notes for them there (CLAUDE.md, AGENTS.md, .claude/, .codex/). What's already there stays.</span>`)
+          + `</label><button class="link" type="button" data-act="own">No project yet? Use an empty folder</button>`)
+      + `<div><b>${esc(headcount(t).on)}</b><br><span class="meta">They use this machine's ${esc(signIns(t))} sign-in${signIns(t).includes(" and ") ? "s" : ""}, so their work counts toward ${signIns(t).includes(" and ") ? "those plans" : "that plan"}.</span></div>`
+      + `<div class="row"><button class="btn primary" type="button" data-act="go" ${ready ? "" : "disabled"}>Start the team</button><button class="btn" type="button" data-act="keep">Keep editing</button></div></div>`;
     return;
   }
-  el.innerHTML = `<button class="btn primary" type="button" data-act="ask" ${state.ready ? "" : "disabled"}>Start it</button>`
-    + (state.ready ? "" : `<p class="meta">${state.checking ? "Checking this team…" : "It can start once the list above is clear."}</p>`);
+  el.innerHTML = `<div class="ask"><div><h2>${esc(headcount(t).count)}</h2><span class="meta">${esc(headcount(t).on)}</span></div><button class="btn primary" type="button" data-act="ask" ${state.ready ? "" : "disabled"}>Start this team</button>`
+    + (state.ready ? "" : `<p class="meta">${state.checking ? "Checking this team…" : "It can start once the list below is clear."}</p>`) + `</div>`;
 }
 
 // ---- starting (only ever the person's own click)
@@ -254,13 +413,20 @@ function dropStart() { startGen++; clearTimeout(startTimer); state.start = null;
 async function startTeam({ again = false } = {}) {
   state.confirming = false;
   const gen = ++startGen, team = state.team;
+  const folder = state.ownFolder ? "" : state.folder.trim();
+  state.folderWhy = "";
   // Said at once: asking OpenRig to start takes a moment, and the person shouldn't wonder whether the click took.
-  state.start = { name: team.name, team, ended: null, pending: true };
+  state.start = { name: team.name, team, ended: null, at: Date.now(), here: true };
+  state.states = Object.fromEntries(seats().map((x) => [x.key, "waiting"]));
+  state.selected = "";
   draw();
-  const r = await post("/api/rig-architect/start", { team, ...(again ? { again: true } : {}) });
+  const r = await post("/api/rig-architect/start", { team, ...(again ? { again: true } : { folder }) });
   if (gen !== startGen) return;
-  if (!r.ok) { state.start = null; state.problems = r.problems?.length ? r.problems : [r.why].filter(Boolean); state.ready = false; draw(); return; }
-  state.start = { name: r.name, team, ended: null };
+  // A folder that isn't there is fixed where it was typed.
+  if (!r.ok && r.field === "folder") { state.start = null; state.states = {}; state.confirming = true; state.folderWhy = r.why; draw(); return; }
+  if (!r.ok) { state.start = null; state.states = {}; state.problems = r.problems?.length ? r.problems : [r.why].filter(Boolean); state.ready = false; draw(); return; }
+  if (folder) try { localStorage.setItem(FOLDER_KEY, folder); } catch { /* not kept */ }
+  state.start = { name: r.name, team, ended: null, at: state.start.at, here: true };
   state.states = Object.fromEntries(r.seats.map((s) => [s.seat, s.state]));
   draw(); follow();
 }
@@ -278,6 +444,7 @@ async function follow() {
     state.start.ended = p.ended;
     state.start.seats = p.seats;
     state.start.rig = p.rig;
+    Object.assign(state.start, { startedAt: p.startedAt, endedAt: p.endedAt, folder: p.folder });
     draw();
     if (p.ended && p.rig === "stopped") return;
     if (p.ended && !p.ended.ok && !p.ended.partial) return;
@@ -288,6 +455,9 @@ async function follow() {
   }
   startTimer = setTimeout(follow, 1000);
 }
+
+const tick = () => { const c = document.querySelector("[data-clock]"); if (c && state.start) c.textContent = clock(Date.now() - state.start.at); };
+setInterval(tick, 250);
 
 // ---- the person's clicks
 $("stage").addEventListener("click", (e) => {
@@ -304,34 +474,50 @@ $("problems").addEventListener("click", (e) => {
 });
 $("start").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;
-  if (act === "ask") { state.confirming = true; drawStart(); }
+  if (act === "ask") { state.confirming = true; drawStart(); $("folder")?.focus(); }
+  else if (act === "own" || act === "project") { state.ownFolder = act === "own"; state.folderWhy = ""; drawStart(); $("folder")?.focus(); }
   else if (act === "keep") { state.confirming = false; drawStart(); }
   else if (act === "go") startTeam();
   else if (act === "again") startTeam({ again: true });
+});
+$("start").addEventListener("input", (e) => {
+  if (e.target.id !== "folder") return;
+  state.folder = e.target.value;
+  // What was wrong with the last folder isn't said about the next one.
+  if (state.folderWhy) { state.folderWhy = ""; $("start").querySelector(".err")?.remove(); }
+  $("start").querySelector('[data-act="go"]').disabled = !state.folder.trim();
+});
+$("start").addEventListener("keydown", (e) => { if (e.target.id === "folder" && e.key === "Enter" && state.folder.trim()) startTeam(); });
+$("new").addEventListener("click", () => {
+  state.last = state.team; dropStart(); state.confirming = false; state.selected = ""; state.notes = [];
+  setTeam(null, " "); state.notes = []; draw();
 });
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const tab = e.target.closest("[data-tab]")?.dataset.tab;
   if (!tab) return;
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
-  $("team").hidden = tab !== "team"; $("library").hidden = tab !== "library";
+  $("library").hidden = tab !== "library"; draw();
 });
-$("library").addEventListener("click", (e) => {
+function use(e) {
+  if (e.target.closest("[data-back]")) { const t = state.last; state.last = null; resume(t); return; }
   const name = e.target.closest("[data-use]")?.dataset.use;
   const rig = state.library?.rigs?.find((r) => r.name === name);
   if (!rig) return;
   // A fresh design from the library, not the team already started from it (that one is in Agents).
-  dropStart(); state.confirming = false;
+  dropStart(); state.confirming = false; state.notes = [];
   setTeam(structuredClone(rig.team), `Started from the ${rig.name} rig.`);
   document.querySelector('[data-tab="team"]').click();
-});
+}
+$("library").addEventListener("click", use);
+$("begin").addEventListener("click", use);
 
 // ---- the library
 async function loadLibrary() {
   const lib = await api("/api/rig-architect/library");
-  if (!lib.ok) { $("rigs").innerHTML = `<li class="meta">${esc(lib.why || "The library couldn't be read just now.")}</li>`; return; }
+  if (!lib.ok) { state.libraryWhy = lib.why || "The library couldn't be read just now."; draw(); $("rigs").innerHTML = `<li class="meta">${esc(lib.why || "The library couldn't be read just now.")}</li>`; return; }
   state.library = lib;
   $("rigs").innerHTML = lib.rigs.map((r) => { const n = r.team.pods.reduce((a, p) => a + p.members.length, 0);
-    return `<li><div class="row"><b>${esc(r.name)}</b><span class="meta">${n === 1 ? "1 agent" : `${n} agents`}</span><button class="btn" type="button" data-use="${esc(r.name)}">Use this</button></div><span class="meta">${esc(r.team.summary)}</span></li>`; }).join("");
+    return `<li><div class="row"><b>${esc(r.name)}</b><span class="meta">${n === 1 ? "1 agent" : `${n} agents`}</span>${startsFrom(r.name) ? `<button class="btn" type="button" data-use="${esc(r.name)}">Use this</button>` : ""}</div><span class="meta">${esc(startsFrom(r.name) ? r.team.summary : KERNEL_WORDS)}</span></li>`; }).join("");
   $("agents").innerHTML = lib.parts.map((p) => `<li><div class="row"><b>${esc(p.agent)}</b></div><span>${esc(p.job)}</span>`
     + `<span class="meta">${p.usedIn.length ? `In ${esc([...new Set(p.usedIn.map((u) => u.rig))].join(", "))}` : "In no public rig yet"}</span></li>`).join("");
   draw();
@@ -361,20 +547,21 @@ draw();
 loadLibrary();
 // The team from before, and its start if it was started from here: the page follows it again (a reload, or a Studio restart mid-start).
 // Its start is read first: a team that's starting is its own rig on the machine, and checking it before then would say its name is taken.
-api("/api/rig-architect/team").then(async (r) => {
-  if (!r.ok || !r.team || state.team) { state.loading = false; draw(); return; }
-  const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(r.team.name)}`);
+async function resume(t) {
+  const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(t.name)}`);
   state.loading = false;
   if (state.team) { draw(); return; }
-  if (p.ok) {
-    // Only the same design: a canvas changed since its start (same name, other seats) is a new team, not that start.
-    if (!p.team || designKey(p.team) === designKey(r.team)) {
-      state.start = { name: r.team.name, team: p.team ?? r.team, ended: p.ended ?? null, seats: p.seats ?? [], rig: p.rig };
-      state.states = Object.fromEntries((p.seats ?? []).map((s) => [s.seat, s.state]));
-    }
+  // Only the same design: a canvas changed since its start (same name, other seats) is a new team, not that start.
+  if (p.ok && (!p.team || designKey(p.team) === designKey(t))) {
+    state.start = { name: t.name, team: p.team ?? t, ended: p.ended ?? null, seats: p.seats ?? [], rig: p.rig, at: Date.parse(p.startedAt) || Date.now(), startedAt: p.startedAt, endedAt: p.endedAt, folder: p.folder };
+    state.states = Object.fromEntries((p.seats ?? []).map((s) => [s.seat, s.state]));
   }
-  setTeam(r.team, "The team from before.");
+  setTeam(t, " "); state.notes = []; state.said = ""; draw();
   if (state.start) follow();
+}
+api("/api/rig-architect/team").then((r) => {
+  if (!r.ok || !r.team || state.team || !drawable(r.team)) { state.loading = false; draw(); return; }
+  return resume(r.team);
 });
 poll();
 </script>
