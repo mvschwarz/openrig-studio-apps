@@ -116,7 +116,7 @@ export async function work(rig, { run = rigJson } = {}) {
     "--limit",
     "500",
     "--json",
-  ]);
+  ], { timeout: SLOW_READ_MS });
   if (!r.ok) return failed(r);
   const rows = Array.isArray(r.value)
     ? r.value
@@ -183,28 +183,34 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
     return { ok: false, reason: "bad-request", detail: "name a team" };
   if (!validIso(since))
     return { ok: false, reason: "bad-request", detail: "since must be an ISO UTC time" };
-  const nodes = await run(["ps", "--nodes", "--rig", rig, "--json"]);
+  const LIMIT = 500;
+  // Both at once, with the same room as the other node reads: this node read is the one that timed out while a team started (12-24).
+  const [nodes, r] = await Promise.all([
+    run(["ps", "--nodes", "--rig", rig, "--json"], { timeout: SLOW_READ_MS }),
+    run(
+      [
+        "queue",
+        "list",
+        // Without it, a Studio started from an agent's terminal reads only that agent's own rig, and a busy team looks like it finished nothing.
+        "--all-rigs",
+        "--state",
+        // A handoff closes its row in its own state (Core: handed-off, closure handed_off_to), never done: read both.
+        "done,handed-off",
+        "--updated-since",
+        since,
+        "--limit",
+        String(LIMIT),
+        "--json",
+      ],
+      { timeout: SLOW_READ_MS },
+    ),
+  ]);
   if (!nodes.ok) return failed(nodes);
   const agents = new Set(
     (Array.isArray(nodes.value) ? nodes.value : [])
       .filter((n) => n && n.runtime !== "terminal" && typeof n.canonicalSessionName === "string")
       .map((n) => n.canonicalSessionName),
   );
-  const LIMIT = 500;
-  const r = await run([
-    "queue",
-    "list",
-    // Without it, a Studio started from an agent's terminal reads only that agent's own rig, and a busy team looks like it finished nothing.
-    "--all-rigs",
-    "--state",
-    // A handoff closes its row in its own state (Core: handed-off, closure handed_off_to), never done: read both.
-    "done,handed-off",
-    "--updated-since",
-    since,
-    "--limit",
-    String(LIMIT),
-    "--json",
-  ]);
   if (!r.ok) return failed(r);
   const rows = Array.isArray(r.value)
     ? r.value

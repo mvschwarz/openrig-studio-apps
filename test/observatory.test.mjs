@@ -618,3 +618,18 @@ test("every route the page calls is one its provider declares, so the Studio rou
   const used = new Set(page.match(/\/api\/observatory\/[a-z]+/g));
   assert.deepEqual([...used].sort(), [...provider.verbs].sort());
 });
+
+test("every rig read has room for a team that's starting (15 s), not the 6 s default that timed out live", async () => {
+  const asked = [];
+  const run = async (args, opts = {}) => {
+    asked.push({ args: args.join(" "), timeout: opts.timeout });
+    return { ok: true, value: args[0] === "telemetry" ? { team: {} } : [] };
+  };
+  await teams({ run });
+  await team("t", { run });
+  await work("t", { run });
+  await overhead("t", {}, { run });
+  await outcomes("t", { since: "2026-12-24T12:00:00.000Z" }, { run });
+  assert.ok(asked.length >= 7);
+  for (const a of asked) assert.ok(a.timeout >= 15000, `${a.args}: ${a.timeout}`);
+});
