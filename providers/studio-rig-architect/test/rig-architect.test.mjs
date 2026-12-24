@@ -205,15 +205,35 @@ test("seatState: waiting, starting, ready, needs you and failed from rig ps's ro
   };
   assert.equal(seatState(needs), "attention");
   assert.equal(
-    seatWhy(needs),
-    "Codex needs you to sign in or configure provider credentials. Open this seat's terminal and complete Codex's sign-in prompt.",
+    seatWhy(needs, "codex"),
+    "It isn't signed in to Codex on this machine.",
+    "a sign-in, in one plain sentence",
+  );
+  // OpenRig 0.8.4's words for a restored seat whose resumed conversation was refused a login.
+  assert.equal(
+    seatWhy(
+      {
+        latestError:
+          "Harness launch requires attention: The resumed Claude conversation's latest reply is Claude's login refusal (\"Not logged in · Please run /login\"). If this seat isn't signed in, open its terminal and run /login.",
+      },
+      "claude-code",
+    ),
+    "It isn't signed in to Claude on this machine.",
+  );
+  assert.equal(
+    seatWhy({
+      latestError:
+        "Startup requires attention: The workspace folder is missing. Create it and continue.",
+    }),
+    "The workspace folder is missing.",
+    "otherwise OpenRig's first sentence, without its lead-in",
   );
   assert.equal(
     seatWhy({
       latestError:
         "Claude is running but cannot continue until the user logs in.; The seat hasn't read its startup context.",
     }),
-    "Claude is running but cannot continue until the user logs in.",
+    "It isn't signed in to Claude on this machine.",
   );
   // A seat whose startup finished but whose provider then refused it: OpenRig 0.8.4 flags it and codes the reason.
   const lead = {
@@ -252,7 +272,11 @@ function fakeRig({ planErrors = [], existing = [], nodes = [] } = {}) {
       return { ok: true, value: { ...codeReview, file: undefined } };
     if (a === "up") return { ok: true, value: { status: "planned", errors: planErrors } };
     if (a === "ps" && args.includes("--nodes")) return { ok: true, value: nodes };
-    if (a === "ps") return { ok: true, value: existing.map((name) => ({ name })) };
+    if (a === "ps")
+      return {
+        ok: true,
+        value: existing.map((e) => (typeof e === "string" ? { name: e, status: "running" } : e)),
+      };
     return { ok: false, reason: "rig-error" };
   };
   return { rig, calls };
@@ -283,8 +307,15 @@ test("check: our rules first, then Core's own plan on a scratch copy; start save
       ["orch.lead", "review.r1", "review.notes"],
     );
     const dir = path.join(teamsRoot({ HOME: home }), "pr-review-notes");
-    assert.equal(started[0].file, path.join(dir, "rig.yaml"));
-    assert.ok(fs.readFileSync(started[0].file, "utf8").startsWith('version: "0.2"'));
+    assert.deepEqual(started[0].args, [
+      "up",
+      path.join(dir, "rig.yaml"),
+      "--yes",
+      "--json",
+      "--timeout",
+      "600",
+    ]);
+    assert.ok(fs.readFileSync(started[0].args[1], "utf8").startsWith('version: "0.2"'));
     // Following it: rig ps's rows become each seat's state; the log's last line says how `rig up` ended.
     const f2 = fakeRig({
       nodes: [
@@ -453,6 +484,51 @@ test("the canvas's team is kept on disk (0600), so a restarted provider still ha
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const b = createRigArchitect({ rig: fakeRig().rig, env: { HOME: home } });
     assert.equal(b.getTeam().name, "pr-review-notes");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a name on the machine comes with a free one to take; a stopped team started here starts again as the same rig", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
+  try {
+    const started = [];
+    const make = (existing) =>
+      createRigArchitect({
+        rig: fakeRig({ existing }).rig,
+        env: { HOME: home },
+        start: (j) => started.push(j),
+      });
+    const c = await make(["pr-review-notes", "pr-review-notes-2"]).check(team());
+    assert.equal(c.ready, false);
+    assert.equal(c.rename, "pr-review-notes-3", "the first name that's free");
+    // Started from here, then stopped (rig down): it can start again, through Core's own restore.
+    assert.equal((await make([]).startTeam(team())).status, 202);
+    const stopped = make([{ name: "pr-review-notes", status: "stopped" }]);
+    const p = await stopped.progress("pr-review-notes");
+    assert.equal(p.body.rig, "stopped");
+    assert.ok(
+      p.body.seats.every((x) => x.state === "stopped"),
+      "its seats read stopped, not failed",
+    );
+    const again = await stopped.startTeam(team(), { again: true });
+    assert.equal(again.status, 202);
+    assert.deepEqual(started.at(-1).args.slice(0, 3), ["up", "pr-review-notes", "--existing"]);
+    // Not stopped, or not started here: refused, and nothing starts.
+    const n = started.length;
+    assert.equal((await make(["pr-review-notes"]).startTeam(team(), { again: true })).status, 409);
+    assert.equal(
+      (
+        await make([{ name: "other", status: "stopped" }]).startTeam(
+          { ...team(), name: "other" },
+          { again: true },
+        )
+      ).status,
+      409,
+    );
+    assert.equal(started.length, n);
+    assert.equal((await make([]).progress("pr-review-notes")).body.rig, "gone", "removed since");
+    assert.equal((await make(["pr-review-notes"]).progress("pr-review-notes")).body.rig, "running");
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

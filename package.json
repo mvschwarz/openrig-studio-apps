@@ -30,7 +30,8 @@
       "files",
       "content",
       "terminal",
-      "accounts"
+      "accounts",
+      "rig-architect"
     ]
   },
   "devDependencies": {

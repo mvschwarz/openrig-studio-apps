@@ -54,7 +54,7 @@ test("while a team starts, each seat shows its state; a fresh seat and the selec
   assert.ok(
     h.includes(">Running<") && h.includes(">Starting<") && h.includes(">Didn&#39;t start<"),
   );
-  assert.match(canvasHtml(null), /No team yet\. Ask the agent beside this app/);
+  assert.match(canvasHtml(null), /No team yet\. Pick a public rig in the Library/);
 });
 
 test("changeNote: added, removed and changed seats in one line; nothing when nothing changed", () => {

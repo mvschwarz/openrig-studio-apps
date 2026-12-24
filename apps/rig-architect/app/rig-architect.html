@@ -31,6 +31,8 @@
   .notes { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; color:var(--c-muted); font-size:13px; }
   .notes li:first-child { color:var(--c-text); }
   .problems { margin:0; padding-left:18px; color:var(--c-warn); font-size:13px; }
+  .problems li.fix { list-style:none; margin:8px 0 0 -18px; }
+  .note a, .problems a { color:inherit; text-decoration:underline; }
   .confirm { padding:10px; border-radius:6px; box-shadow:inset 0 0 0 1px var(--c-line); display:flex; flex-direction:column; gap:8px; }
   .confirm .row { display:flex; gap:8px; flex-wrap:wrap; }
   /* The canvas: Core's Agents graph look (.gc-*), with a seat's start state on its node. */
@@ -64,6 +66,7 @@
   .st-ready .ra-dot { background:var(--c-ok); }
   .st-failed .ra-dot { background:var(--c-bad); }
   .st-attention .ra-dot { background:var(--c-warn); }
+  .st-stopped .ra-dot { background:var(--c-muted); }
   @keyframes pulse { 50% { opacity:.35; } }
   .gc-ctl { position:absolute; z-index:5; right:12px; bottom:12px; display:flex; gap:6px; padding:6px 8px; border-radius:8px; background:color-mix(in srgb, var(--c-panel) 92%, transparent); box-shadow:inset 0 0 0 1px var(--c-line); }
   .gc-ctl button { min-width:28px; height:28px; border:0; border-radius:6px; background:none; color:var(--c-text); cursor:pointer; font:inherit; }
@@ -114,7 +117,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=944ff9a2a01bf47149b0199ab9168fab3dfc14e42b716e5c754aa1666bf4a085";
-import { canvasHtml, changeNote, applyOp, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=0196b80ae3fc5806a78e6a415cc2d4e4ebf7c6fc03310fceb6efd510933cdac6";
+import { canvasHtml, changeNote, applyOp, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=39af74762629f9b8b5f3c9d79f053a52cdfd86d46973495781b032df8d8450fe";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -122,7 +125,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, ok: false, why: "This Studio didn't answer." }; } };
 const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], ready: false, start: null, confirming: false, notes: [] };
+const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true };
 
 // ---- the team: drawn, saved for the agent beside the app, checked by OpenRig
 let checkTimer = 0;
@@ -136,7 +139,7 @@ function setTeam(team, note) {
   if (state.start && state.start.name !== team?.name) { state.start = null; state.states = {}; }
   post("/api/rig-architect/team", { team });
   // The last team's problems aren't this team's: clear them until OpenRig has checked this one (a check can take seconds).
-  state.problems = []; state.ready = false; state.checking = !!team;
+  state.problems = []; state.rename = ""; state.ready = false; state.checking = !!team;
   checkSeq++;
   clearTimeout(checkTimer);
   checkTimer = setTimeout(check, 400);
@@ -151,6 +154,7 @@ async function check() {
   if (seq !== checkSeq || state.team !== team) return;
   state.checking = false;
   state.problems = c.ok ? c.problems ?? [] : [c.why || "OpenRig couldn't check this team just now."];
+  state.rename = c.ok && typeof c.rename === "string" ? c.rename : "";
   state.ready = !!c.ready;
   draw();
 }
@@ -162,37 +166,57 @@ function draw() {
   $("teamline").textContent = t ? `${t.name}${t.summary ? ` · ${t.summary}` : ""}` : "Design a team from OpenRig's public rigs, then start it here.";
   // With no team, the hint sits beside the stage, outside its pan and zoom, so it centers in the canvas at a readable width.
   $("stage").innerHTML = t ? canvasHtml(t, { states: state.states, fresh: state.fresh, selected: state.selected }) : "";
-  $("empty").innerHTML = t ? "" : canvasHtml(null);
+  $("empty").innerHTML = t || state.loading ? "" : canvasHtml(null);
   undoCanvas(); undoCanvas = installCanvas($("canvas"));
   $("notes").innerHTML = (state.notes.length ? state.notes : ["Waiting for a team."]).map((n) => `<li>${esc(n)}</li>`).join("");
   drawSeat(); drawProblems(); drawStart();
 }
+// A seat as a person reads it: "build in Project" (its id, then its pod's label).
+function seatLabel(key) {
+  const [pod, id] = String(key).split(".");
+  const p = state.team?.pods?.find((x) => x.id === pod);
+  return p ? `${id} in ${p.label || p.id}` : key;
+}
+const AGENTS_LINK = `<a href="/agents" target="_top">Agents</a>`;
 function drawSeat() {
   const s = (state.team?.pods ?? []).flatMap((p) => p.members.map((m) => ({ ...m, key: `${p.id}.${m.id}`, podLabel: p.label || p.id }))).find((m) => m.key === state.selected);
   $("seat").hidden = !s;
   if (!s) return;
   const part = state.library?.parts?.find((p) => p.agent === s.agent);
   const st = state.states[s.key];
-  $("seatinfo").innerHTML = [["Seat", s.key], ["Pod", s.podLabel], ["Agent", s.agent], ["Does", part?.job || "—"], ["Runs on", RUNTIME_WORD[s.runtime] ?? s.runtime],
+  $("seatinfo").innerHTML = [["Seat", s.id], ["Pod", s.podLabel], ["Agent", s.agent], ["Does", part?.job || "—"], ["Runs on", RUNTIME_WORD[s.runtime] ?? s.runtime],
     ["From", s.from ? `the ${s.from} rig` : "added here"], ...(st ? [["Now", STATE_WORD[st]]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 }
 function drawProblems() {
   // Once this team is starting, its own rig is on the machine: the list is about starting it, so it steps aside.
   if (state.start) { $("problemsbox").hidden = true; return; }
   $("problemsbox").hidden = !state.problems.length;
-  $("problems").innerHTML = state.problems.map((p) => `<li>${esc(p)}</li>`).join("");
+  $("problems").innerHTML = state.problems.map((p) => `<li>${esc(p)}</li>`).join("")
+    + (state.rename ? `<li class="fix"><button class="btn" type="button" data-rename="${esc(state.rename)}">Name it ${esc(state.rename)}</button></li>` : "");
 }
 function drawStart() {
   const t = state.team, s = state.start, el = $("start");
-  if (!t) { el.innerHTML = `<p class="meta">A team appears here once there is one.</p>`; return; }
+  if (!t) { el.innerHTML = state.loading ? "" : `<p class="meta">A team appears here once there is one.</p>`; return; }
   const n = t.pods.reduce((a, p) => a + p.members.length, 0);
+  if (s?.pending) { el.innerHTML = `<p class="meta">Starting ${esc(t.name)}…</p>`; return; }
+  // Stopped since it started (rig down): the same rig, with its seats, can start again.
+  if (s?.ended && s.rig === "stopped") {
+    el.innerHTML = state.confirming
+      ? `<div class="confirm"><span>Start ${esc(t.name)} again? Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
+        + `<div class="row"><button class="btn" type="button" data-act="keep">Not now</button><button class="btn primary" type="button" data-act="again">Start it again</button></div></div>`
+      : `<p class="note">${esc(t.name)} is stopped on this machine.</p><button class="btn primary" type="button" data-act="ask">Start it again</button>`;
+    return;
+  }
   if ((s?.ended?.ok || s?.ended?.partial) && Object.values(state.states).every((x) => x === "ready")) {
-    el.innerHTML = `<p class="note">${esc(t.name)} is running on this machine: ${n} agents. It's in Agents now, like any other rig.</p>`; return;
+    el.innerHTML = `<p class="note">${esc(t.name)} is running on this machine: ${n} agents. It's in ${AGENTS_LINK} now, like any other rig.</p>`; return;
   }
   const waitingOnYou = (s?.seats ?? []).filter((x) => x.state === "attention");
+  const notStarted = (s?.seats ?? []).filter((x) => x.state === "failed");
   if (s?.ended && waitingOnYou.length) {
-    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${waitingOnYou.length === 1 ? "1 agent needs" : `${waitingOnYou.length} agents need`} you before ${waitingOnYou.length === 1 ? "it" : "they"} can work. Open ${waitingOnYou.length === 1 ? "it" : "them"} in Agents to finish.</p>`
-      + `<ul class="problems">${waitingOnYou.map((x) => `<li>${esc(x.seat)}: ${esc(x.why || "It's waiting for you.")}</li>`).join("")}</ul>`;
+    const one = waitingOnYou.length === 1;
+    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent needs" : `${waitingOnYou.length} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
+      + `<ul class="problems">${waitingOnYou.map((x) => `<li>${esc(seatLabel(x.seat))}: ${esc(x.why || "It's waiting at a prompt in its terminal.")}</li>`).join("")}`
+      + `${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))} didn't start${x.why ? `: ${esc(x.why)}` : "."}</li>`).join("")}</ul>`;
     return;
   }
   if (s?.ended && !s.ended.ok) { el.innerHTML = `<p class="note">${esc(t.name)} didn't start: ${esc(s.ended.why)}</p>`; return; }
@@ -208,10 +232,13 @@ function drawStart() {
 
 // ---- starting (only ever the person's own click)
 let startTimer = 0;
-async function startTeam() {
+async function startTeam({ again = false } = {}) {
   state.confirming = false;
-  const r = await post("/api/rig-architect/start", { team: state.team });
-  if (!r.ok) { state.problems = r.problems?.length ? r.problems : [r.why].filter(Boolean); state.ready = false; draw(); return; }
+  // Said at once: asking OpenRig to start takes a moment, and the person shouldn't wonder whether the click took.
+  state.start = { name: state.team.name, ended: null, pending: true };
+  draw();
+  const r = await post("/api/rig-architect/start", { team: state.team, ...(again ? { again: true } : {}) });
+  if (!r.ok) { state.start = null; state.problems = r.problems?.length ? r.problems : [r.why].filter(Boolean); state.ready = false; draw(); return; }
   state.start = { name: r.name, ended: null };
   state.states = Object.fromEntries(r.seats.map((s) => [s.seat, s.state]));
   draw(); follow();
@@ -222,15 +249,21 @@ async function follow() {
   const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(state.start.name)}`);
   // A Studio restart (a machine's first rig can bring one) answers nothing for a moment: keep asking.
   if (p.ok) {
+    // Removed since it started: it's a new team again, to check and start as one.
+    if (p.ended && p.rig === "gone") { state.start = null; state.states = {}; draw(); check(); return; }
     state.states = Object.fromEntries(p.seats.map((s) => [s.seat, s.state]));
     state.start.ended = p.ended;
     state.start.seats = p.seats;
+    state.start.rig = p.rig;
     draw();
-    // A seat that needs the person can come good once they sign it in, so a finished start with one keeps being followed.
+    if (p.ended && p.rig === "stopped") return;
+    if (p.ended && !p.ended.ok && !p.ended.partial) return;
+    // Up: still looked at now and then, so a seat that later stops at a prompt (a sign-in, a limit) shows here as it does in Agents.
     const settled = p.seats.every((s) => s.state === "ready" || s.state === "failed");
-    if (p.ended && (settled || (!p.ended.ok && !p.ended.partial))) return;
+    startTimer = setTimeout(follow, p.ended ? (settled ? 10000 : 5000) : 1000);
+    return;
   }
-  startTimer = setTimeout(follow, p.ok && p.ended ? 5000 : 1000);
+  startTimer = setTimeout(follow, 1000);
 }
 
 // ---- the person's clicks
@@ -240,11 +273,18 @@ $("stage").addEventListener("click", (e) => {
   state.selected = state.selected === b.dataset.seat ? "" : b.dataset.seat;
   state.fresh = new Set(); draw();
 });
+$("problems").addEventListener("click", (e) => {
+  const name = e.target.closest("[data-rename]")?.dataset.rename;
+  if (!name || !state.team) return;
+  const was = state.team.name;
+  setTeam({ ...state.team, name }, `Named it ${name}: ${was} is already on this machine.`);
+});
 $("start").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;
   if (act === "ask") { state.confirming = true; drawStart(); }
   else if (act === "keep") { state.confirming = false; drawStart(); }
   else if (act === "go") startTeam();
+  else if (act === "again") startTeam({ again: true });
 });
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const tab = e.target.closest("[data-tab]")?.dataset.tab;
@@ -256,6 +296,8 @@ $("library").addEventListener("click", (e) => {
   const name = e.target.closest("[data-use]")?.dataset.use;
   const rig = state.library?.rigs?.find((r) => r.name === name);
   if (!rig) return;
+  // A fresh design from the library, not the team already started from it (that one is in Agents).
+  clearTimeout(startTimer); state.start = null; state.states = {}; state.confirming = false;
   setTeam(structuredClone(rig.team), `Started from the ${rig.name} rig.`);
   document.querySelector('[data-tab="team"]').click();
 });
@@ -297,11 +339,12 @@ loadLibrary();
 // The team from before, and its start if it was started from here: the page follows it again (a reload, or a Studio restart mid-start).
 // Its start is read first: a team that's starting is its own rig on the machine, and checking it before then would say its name is taken.
 api("/api/rig-architect/team").then(async (r) => {
-  if (!r.ok || !r.team || state.team) return;
+  if (!r.ok || !r.team || state.team) { state.loading = false; draw(); return; }
   const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(r.team.name)}`);
-  if (state.team) return;
+  state.loading = false;
+  if (state.team) { draw(); return; }
   if (p.ok) {
-    state.start = { name: r.team.name, ended: p.ended ?? null, seats: p.seats ?? [] };
+    state.start = { name: r.team.name, ended: p.ended ?? null, seats: p.seats ?? [], rig: p.rig };
     state.states = Object.fromEntries((p.seats ?? []).map((s) => [s.seat, s.state]));
   }
   setTeam(r.team, "The team from before.");

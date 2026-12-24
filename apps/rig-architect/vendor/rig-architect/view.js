@@ -18,6 +18,7 @@ export const STATE_WORD = Object.freeze({
   starting: "Starting",
   ready: "Running",
   attention: "Needs you",
+  stopped: "Stopped",
   failed: "Didn't start",
 });
 
@@ -46,7 +47,7 @@ export function teamLayout(team) {
  */
 export function canvasHtml(team, { states = {}, fresh = new Set(), selected = "" } = {}) {
   if (!seatsOf(team).length)
-    return `<p class="ra-empty">No team yet. Ask the agent beside this app for one ("a small team that reviews pull requests"), or pick a rig in the Library.</p>`;
+    return `<p class="ra-empty">No team yet. Pick a public rig in the Library to start from.</p>`;
   const lay = teamLayout(team);
   const px = (b) =>
     `left:${Math.round(b.x)}px;top:${Math.round(b.y)}px${b.w ? `;width:${Math.round(b.w)}px` : ""}${b.h ? `;height:${Math.round(b.h)}px` : ""}`;

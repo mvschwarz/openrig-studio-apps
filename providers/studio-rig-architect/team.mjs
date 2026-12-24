@@ -223,19 +223,22 @@ export function seatState(row) {
   return "waiting";
 }
 
-/** Why a seat needs the person, in OpenRig's own first words: its latest error's first clause (what follows a ";" is OpenRig's
- *  recovery detail and commands for a terminal the person isn't in), without OpenRig's lead-in; else a sign-in OpenRig only coded
- *  (agentActivity.reason), named for the seat's runtime. Empty when there's nothing to say. */
+/** Why a seat needs the person, as one plain sentence. A provider sign-in, however OpenRig words it (a startup prompt, a resumed
+ *  conversation's login refusal, or only the reason code agentActivity.reason), is named for the seat's runtime. Otherwise OpenRig's
+ *  own first sentence, without its lead-in ("Startup requires attention:") or what follows a ";" (its recovery steps and commands
+ *  for a terminal the person isn't in). Empty when there's nothing to say. */
 export function seatWhy(row, runtime) {
   const e = typeof row?.latestError === "string" ? row.latestError : "";
+  const signIn = `It isn't signed in to ${runtime === "codex" ? "Codex" : "Claude"} on this machine.`;
+  if (
+    /not logged in|logs? ?in|sign(ed|s)? ?in|credentials/i.test(e) ||
+    row?.agentActivity?.reason === "provider_auth_error"
+  )
+    return signIn;
   const said = e
     .split(";")[0]
-    .replace(/^Startup requires attention:\s*/, "")
-    .trim()
-    .slice(0, 200);
-  if (said) return said;
-  // No sentence, only OpenRig's reason code: the one the person can act on is a sign-in.
-  if (row?.agentActivity?.reason === "provider_auth_error")
-    return `It isn't signed in to ${runtime === "codex" ? "Codex" : "Claude"} on this machine.`;
-  return "";
+    .replace(/^(Startup|Harness launch) requires attention:\s*/, "")
+    .trim();
+  const first = said.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? said;
+  return first.slice(0, 200);
 }
