@@ -161,11 +161,17 @@ async function check() {
 
 // ---- drawing
 let undoCanvas = () => {};
+// While a start is still running, a seat OpenRig briefly reads as needing the person or failed is usually still on its way up (it
+// settles in seconds); it shows Starting until the start has ended, so the canvas never flashes a failure that then fixes itself.
+function shownStates() {
+  if (!state.start || state.start.ended) return state.states;
+  return Object.fromEntries(Object.entries(state.states).map(([k, v]) => [k, v === "attention" || v === "failed" ? "starting" : v]));
+}
 function draw() {
   const t = state.team;
   $("teamline").textContent = t ? `${t.name}${t.summary ? ` · ${t.summary}` : ""}` : "Design a team from OpenRig's public rigs, then start it here.";
   // With no team, the hint sits beside the stage, outside its pan and zoom, so it centers in the canvas at a readable width.
-  $("stage").innerHTML = t ? canvasHtml(t, { states: state.states, fresh: state.fresh, selected: state.selected }) : "";
+  $("stage").innerHTML = t ? canvasHtml(t, { states: shownStates(), fresh: state.fresh, selected: state.selected }) : "";
   $("empty").innerHTML = t || state.loading ? "" : canvasHtml(null);
   undoCanvas(); undoCanvas = installCanvas($("canvas"));
   $("notes").innerHTML = (state.notes.length ? state.notes : ["Waiting for a team."]).map((n) => `<li>${esc(n)}</li>`).join("");
@@ -183,7 +189,7 @@ function drawSeat() {
   $("seat").hidden = !s;
   if (!s) return;
   const part = state.library?.parts?.find((p) => p.agent === s.agent);
-  const st = state.states[s.key];
+  const st = shownStates()[s.key];
   $("seatinfo").innerHTML = [["Seat", s.id], ["Pod", s.podLabel], ["Agent", s.agent], ["Does", part?.job || "—"], ["Runs on", RUNTIME_WORD[s.runtime] ?? s.runtime],
     ["From", s.from ? `the ${s.from} rig` : "added here"], ...(st ? [["Now", STATE_WORD[st]]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 }

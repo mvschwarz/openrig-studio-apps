@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "rig-architect",
   "name": "Rig Architect",
-  "summary": "Design a team of agents from OpenRig's public rigs on a canvas, by talking to an agent beside the app or by picking from the library, then start it on this machine and watch its seats come up.",
+  "summary": "Design a team of agents from OpenRig's public rigs on a canvas, then start it on this machine and watch its seats come up.",
   "readme": "README.md",
   "category": "studio",
   "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
