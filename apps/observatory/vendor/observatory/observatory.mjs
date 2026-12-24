@@ -519,8 +519,10 @@ window.observatory = {
 };
 
 (async () => {
-  await refresh();
-  reportFocus();
+  // The drive channel starts listening at once, beside the first read, not after it: the SDK's first poll adopts whatever op is already
+  // there as "before this page" and never applies it, so on a busy machine (a first round of 5-10 s) an agent's op sent just after
+  // the page opened was recorded, acknowledged and then silently never applied.
+  refresh().then(reportFocus);
   try {
     const { driveSurface } = await import("/signal.js");
     driveSurface({
