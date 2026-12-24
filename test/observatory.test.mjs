@@ -299,8 +299,8 @@ test("overhead: passes the window and buckets through, and says plainly when Ope
     detail: "rig telemetry timed out",
     unknownCommand: false,
   });
-  assert.equal(slow.reason, "rig-error");
-  assert.match(slow.detail, /timed out/);
+  assert.equal(slow.reason, "reading");
+  assert.match(slow.detail, /Still reading this team's history/);
   const gone = await fail({
     ok: false,
     reason: "rig-error",
@@ -563,6 +563,10 @@ test("outcomes and unreadable sources in words", () => {
   assert.match(
     unreadable({ ok: false, reason: "not-supported" }, "coordination overhead"),
     /Update OpenRig/,
+  );
+  assert.equal(
+    unreadable({ ok: false, reason: "reading" }, "coordination overhead"),
+    "Still reading this team's history; the numbers show in a moment.",
   );
   assert.match(
     unreadable({ ok: false, reason: "no-rig-cli" }, "who's working"),

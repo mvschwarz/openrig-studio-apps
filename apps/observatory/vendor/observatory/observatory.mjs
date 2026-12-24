@@ -22,7 +22,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=a756a11086b400b17b8a9d17cc752221bb8b363e6fa2347689205d879926f0da";
+} from "/vendor/observatory/model.mjs?v=f139f46a3123e5051e17f51d6030ef1a46839fe3e270ce818e3f0ac15ae4e2e5";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>

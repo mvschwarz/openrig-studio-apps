@@ -160,6 +160,13 @@ export async function overhead(rig, { since, until, buckets } = {}, { run = rigJ
         reason: "not-supported",
         detail: "this OpenRig doesn't measure coordination overhead yet; update OpenRig",
       };
+    // A first read of a team with a long history outlasts one poll; Core keeps reading, and a later poll answers.
+    if (/timed out/.test(r.detail ?? ""))
+      return {
+        ok: false,
+        reason: "reading",
+        detail: "Still reading this team's history; the numbers show in a moment",
+      };
     // The daemon's own answer (no such team, a bad window, a read it couldn't make) says more than "rig failed".
     if (typeof r.answer?.error === "string")
       return { ok: false, reason: "rig-error", detail: r.answer.error.slice(0, 300) };

@@ -283,6 +283,8 @@ export function unreadable(answer, what) {
   if (answer.ok) return "";
   if (answer.reason === "no-rig-cli")
     return `OpenRig's rig command isn't available to this Studio, so ${what} can't be read.`;
+  if (answer.reason === "reading")
+    return "Still reading this team's history; the numbers show in a moment.";
   if (answer.reason === "not-supported")
     return `This OpenRig doesn't measure ${what} yet. Update OpenRig to see it.`;
   return `${what[0].toUpperCase()}${what.slice(1)} couldn't be read just now${answer.detail ? ` (${answer.detail})` : ""}.`;
