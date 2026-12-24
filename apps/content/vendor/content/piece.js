@@ -493,6 +493,8 @@ export function pieceEntry({ path, text, mtime = null }) {
           (m) => typeof m === "string" && /^(?!\/)(?!.*\.\.)[A-Za-z0-9._/ -]{1,200}$/.test(m),
         )
       : [],
+    // A post's approval names its revision in approval-revision; a reply approved in the Replies queue (decideReply) names it in
+    // decision-revision, with decision approved or edited. Both are the same identity (approvalInput), so either one holds the approval.
     approval:
       typeof h["approval-revision"] === "string" && /^[0-9a-f]{64}$/.test(h["approval-revision"])
         ? {
@@ -503,7 +505,11 @@ export function pieceEntry({ path, text, mtime = null }) {
                 ? h["approval-snapshot"]
                 : null,
           }
-        : null,
+        : ["approved", "edited"].includes(h.decision) &&
+            typeof h["decision-revision"] === "string" &&
+            /^[0-9a-f]{64}$/.test(h["decision-revision"])
+          ? { revision: h["decision-revision"], snapshot: null }
+          : null,
   };
 }
 
@@ -540,6 +546,20 @@ export const platformName = (p) =>
 
 /** An agent's short name for people: the part of its address before "@" (writer@team -> writer). */
 export const shortName = (who) => (typeof who === "string" ? who.split("@")[0] : "");
+// The machine's own team (the kernel rig) goes by the names Studio gives its agents everywhere else, never their seat addresses.
+const KERNEL_NAMES = {
+  "advisor-lead": "Advisor",
+  "operator-agent": "Operator",
+  "queue-worker": "Queue worker",
+};
+/** An agent's name for people: a kernel member by its Studio name (KERNEL_NAMES), any other agent by its short name. */
+export const agentName = (who) => {
+  if (typeof who !== "string") return "";
+  const [seat, rig] = who.trim().split("@");
+  return (rig === undefined || rig === "kernel") && Object.hasOwn(KERNEL_NAMES, seat)
+    ? KERNEL_NAMES[seat]
+    : shortName(who.trim());
+};
 
 /**
  * Markdown text (a Context section) as plain blocks to show, never HTML: { type: "h", level, text } for a heading, { type: "li", text }

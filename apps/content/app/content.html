@@ -12,7 +12,15 @@
     --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif); --c-mono:var(--or-mono, ui-monospace, Menlo, monospace); color-scheme:dark; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--c-base); color:var(--c-text); font-family:var(--c-sans); font-size:14px; }
-  header { display:flex; align-items:center; gap:12px; padding:12px 16px; box-shadow:inset 0 -1px 0 var(--c-line); flex-wrap:wrap; }
+  /* One header, always in view: the views and Save stay reachable however far down a long piece you are. */
+  header { position:sticky; top:0; z-index:3; background:var(--c-base); display:flex; align-items:center; gap:12px; padding:12px 16px; box-shadow:inset 0 -1px 0 var(--c-line); flex-wrap:wrap; }
+  .hsave { margin-left:auto; display:flex; align-items:center; gap:8px; min-width:0; }
+  .hsave #hsaid { max-width:42ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hsave #hsaid.bad { color:var(--c-bad); }
+  .hsave #hsave[aria-busy="true"] { cursor:progress; opacity:.85; }
+  .hsave #hsave[aria-busy="true"]::before { content:""; display:inline-block; width:10px; height:10px; margin-right:6px; vertical-align:-1px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:hspin .7s linear infinite; }
+  @keyframes hspin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .hsave #hsave[aria-busy="true"]::before { animation:none; border-right-color:currentColor; opacity:.5; } }
   header h1 { margin:0; font-size:18px; }
   header .meta, .meta { color:var(--c-muted); }
   .btn { font:inherit; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:6px; padding:5px 12px; cursor:pointer; }
@@ -48,6 +56,7 @@
   .row b { display:block; }
   .st { display:inline-block; padding:1px 6px; border-radius:4px; font-size:12px; background:var(--c-panel); }
   .st.ask { background:var(--c-warn); color:#000; } .st.ok { background:var(--c-ok); color:#fff; }
+  pre.loose { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:0; }
   .st.warn { background:var(--c-warn); color:#000; } .st.bad { background:var(--c-bad); color:#fff; } .st.muted { opacity:.7; }
   #detail { padding:16px 20px; overflow-y:auto; }
   #detail h2 { margin:0 0 4px; }
@@ -73,13 +82,17 @@
   .or-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
   .kind { font-size:11px; color:var(--c-muted); margin-left:4px; }
   .text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; }
+  /* A long link in a note line (a reply's "A post on X: https://…") wraps instead of widening the page. */
+  #detail .meta { overflow-wrap:anywhere; }
+  /* Room under the last controls, so the floating "Chat with …" button never sits on Skip, Add note or the last words. */
+  #detail::after { content:""; display:block; height:88px; }
   .md { line-height:1.55; overflow-wrap:anywhere; } .md p { margin:6px 0; white-space:pre-line; } .md h4 { margin:12px 0 4px; font-size:13px; }
   .md ul { margin:6px 0; padding-left:20px; } .md pre { white-space:pre-wrap; font:12px var(--c-mono); background:var(--c-panel); padding:6px 8px; border-radius:6px; }
   details.ctx { margin:16px 0; border-top:1px solid var(--c-line); padding-top:8px; } details.ctx summary { cursor:pointer; color:var(--c-muted); }
   .fb { margin:16px 0; border-top:1px solid var(--c-line); padding-top:8px; } .fb ul { margin:6px 0; padding-left:18px; } .fb li .ans { color:var(--c-muted); }
   .fb textarea { min-height:3.5em; }
   .acts a.btn { text-decoration:none; }
-  /* Waiting: the Studio kit's own mark (the kit's .or-wait: same names, timings and reduced motion), where the eye is. */
+  /* Waiting: the Studio kit's own mark (web/kit components.css .or-wait, same names, timings and reduced motion), where the eye is. */
   .or-wait { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:20px 16px; color:var(--c-muted); font-size:14px; }
   .or-wait-mark { display:inline-flex; gap:5px; }
   .or-wait-mark i { width:8px; height:8px; border-radius:50%; background:currentColor; opacity:.25; animation:or-wait-pulse 1.4s ease-in-out infinite; }
@@ -94,11 +107,59 @@
   .wd { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; border:1px solid var(--c-line); border-radius:6px; padding:6px 8px; margin:6px 0; }
   .wd del { background:rgba(200,50,50,.22); text-decoration:line-through; } .wd ins { background:rgba(40,160,80,.25); text-decoration:none; }
   .wd .gap { color:var(--c-muted); font-style:italic; }
+  /* The list folds away on a wide screen (Hide list), for more room to write; this browser remembers. */
+  #wback { display:none; }
+  .wfoot { display:none; padding:8px 12px 16px; font-size:12px; }
+  body.folded.piece-open main:not(.cal):not(.replies) { grid-template-columns:minmax(0, 1fr); }
+  body.folded.piece-open main:not(.cal):not(.replies) #side { display:none; }
+  body:not(.piece-open) #wfold, body:not([data-wview="list"]) #wfold { display:none; }
+  /* A phone: the list and a piece are two screens, not side by side. The list first; a piece opens full width with "All pieces" to go
+     back (the phone's own back too), and the header is one row: back, the outcome, Save. Calendar and Replies are one column. Text
+     fields are 16px, so the phone doesn't zoom in when one is tapped, and rows and buttons are tall enough to tap. A phone turned on its side
+     (wide but short) keeps the same two screens. */
+  @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+    header { padding:8px 12px; gap:8px; }
+    header h1, #wfold { display:none; }
+    header .meta { font-size:12px; }
+    body.reading #wback { display:inline-block; }
+    body:not(.reading) #hsave { display:none; }
+    body.reading header .tabs, #tzline, #readline { display:none; }
+    .wfoot { display:block; }
+    body.reading header { flex-wrap:nowrap; }
+    .hsave #hsaid { max-width:none; flex:1; }
+    body.reading .hsave { flex:1; justify-content:flex-end; }
+    main, main.cal, body.folded.piece-open main:not(.cal):not(.replies) { grid-template-columns:minmax(0, 1fr); min-height:0; }
+    #side { box-shadow:none; overflow:visible; }
+    main:not(.cal):not(.replies) #detail, main.cal #side { display:none; }
+    body.reading main:not(.cal):not(.replies) #detail { display:block; }
+    body.reading main:not(.cal):not(.replies) #side { display:none; }
+    body.folded.piece-open main:not(.cal):not(.replies) #side { display:block; }
+    body.folded.piece-open.reading main:not(.cal):not(.replies) #side { display:none; }
+    #detail { padding:12px; overflow:visible; }
+    main.replies #side { box-shadow:inset 0 -1px 0 var(--c-line); }
+    .wbar { top:0; }
+    .wbar input[type="search"], textarea, select, input { font-size:16px; }
+    /* The version pickers and the note's "On" picker have their own smaller sizes above; 16px here too, or the phone zooms. */
+    details.vers select, #fbon { font-size:16px; min-height:44px; max-width:100%; }
+    .mded .cm-editor { font-size:16px !important; }
+    .or-tree { font-size:15px; }
+    .or-tree-row { height:44px; }
+    .or-tree-toggle { width:28px; height:28px; margin-right:2px; }
+    .filters button { padding:6px 12px; font-size:13px; min-height:40px; }
+    .btn { padding:8px 14px; }
+    header .btn, .tabs button { min-height:44px; }
+    .acts .btn, .acts a.btn { min-height:40px; }
+    details.vers .acts label { flex-basis:100%; }
+    .day { margin:12px 0; }
+  }
+  @media (hover: none) { .keys { display:none; } }
 </style>
 </head>
 <body>
 <header>
+  <button type="button" class="btn" id="wback">‹ All pieces</button>
   <h1>Writing</h1>
+  <button type="button" class="btn" id="wfold" aria-pressed="false" title="Hide the list, for more room to write">Hide list</button>
   <div class="tabs" role="group" aria-label="View">
     <button type="button" class="or-btn btn" data-view="list" aria-pressed="true">Posts</button>
     <button type="button" class="or-btn btn" data-view="cal" aria-pressed="false">Calendar</button>
@@ -106,14 +167,15 @@
   </div>
   <span class="meta" id="tzline"></span>
   <span class="meta" id="readline" role="status"></span>
+  <span class="hsave"><span class="meta" id="hsaid" role="status" aria-live="polite"></span><button type="button" class="btn primary" id="hsave" hidden title="Save (⌘S / Ctrl+S)">Save</button></span>
 </header>
 <main id="main">
   <nav id="side" aria-label="Posts"></nav>
   <section id="detail" aria-live="polite"><p class="meta">Pick a piece to see its writing, what changed and where it stands.</p></section>
 </main>
 <script type="module">
-import * as C from "/vendor/content/content.js?v=ab0d1c9026b0a0918e043be844b2445a4bdeec68039b4bbe38f60ab9e33da653";
-import * as P from "/vendor/content/piece.js?v=4bfcc4c49c387f3bb8727198053b55fce33dc4723d4d4d134283a6fcfa3e0984";
+import * as C from "/vendor/content/content.js?v=aadc076568cbbbfbcbee7ba71c33309e0e67df3b60ad995b765cb788cc0bcfbb";
+import * as P from "/vendor/content/piece.js?v=7643f659ee52da6a40625b5ff265aca22f082facedd8ad7fbcecb0064c538862";
 import * as W from "/vendor/content/wordiff.js?v=0acf2e9dd672317f5654b66b177d778c619e06d42740cbf2cedf156d6410b803";
 // The editor (with CodeMirror, about half a megabyte) loads alongside, never before: the list and a piece's details draw at once, and a piece's
 // writing waits only for the editor, never the other way round. Should it not load, each part is a plain text box that saves the same way.
@@ -125,13 +187,15 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, error: "this machine didn't answer" }; } };
 const TZ = new URLSearchParams(location.search).get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-const say = (t) => { $("readline").textContent = t; };
+// The time zone and "Read" lines: in the header on a wide screen; on a phone, one line at the foot of the list (the header stays one row).
+const footLine = () => { const t = [$("tzline").textContent, $("readline").textContent].filter(Boolean).join(" · "); for (const f of document.querySelectorAll(".wfoot")) f.textContent = t; };
+const say = (t) => { $("readline").textContent = t; footLine(); };
 const dirOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const join = (a, b) => (a ? `${a}/${b}` : b);
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 const sha = async (bytes) => hex(await crypto.subtle.digest("SHA-256", bytes));
 const enc = new TextEncoder();
-$("tzline").textContent = `Times in ${TZ}`;
+$("tzline").textContent = `Times in ${TZ}`; footLine();
 
 // Where the posts are read from, with every path relative to the posts folder (the Files folder named "drafts", or ?root=<its name>).
 // The Studio's own Files bridge (/api/studio/files: read only) when it answers; else the Files provider (/api/files: read, search,
@@ -199,7 +263,7 @@ let src = null, psrc = null, folders = [], pieces = [], view = "list", current =
 const waitingHtml = (what) => `<div class="or-wait" role="status" aria-live="polite"><span class="or-wait-mark" aria-hidden="true"><i></i><i></i><i></i></span>`
   + `<span class="or-wait-what">${esc(what)}</span><span class="or-wait-long">Still waiting. It may be slow, or out of reach right now.</span></div>`;
 let loadedOnce = false, shownKey = null;
-async function load() {
+async function load({ listOnly = false } = {}) {
   if (!loadedOnce) { side(waitingHtml("Reading the writing…")); $("detail").innerHTML = waitingHtml("Reading the writing…"); }
   const params = new URLSearchParams(location.search);
   [src, psrc] = await Promise.all([openSource(params.get("root"), "drafts"), openSource(params.get("writing") || "writing", null)]);
@@ -208,11 +272,11 @@ async function load() {
     const why = src?.why || psrc?.why;
     side(why ? `<p class="notice bad">The Files folders couldn't be read (${esc(why)}), so this is unknown, not empty.</p>`
       : `<p class="notice">No Files folder named "writing" is set up here or on a connected machine yet, so there's nothing to show. See this app's About page.</p>`);
-    loadedOnce = true; $("detail").innerHTML = ""; say(""); return;
+    loadedOnce = true; if (!listOnly) $("detail").innerHTML = ""; say(""); return;
   }
   const from = [usable(psrc) && psrc.machine, usable(src) && src.machine].find(Boolean);
   const reads = [usable(psrc) && psrc, usable(src) && src].find(Boolean);
-  if (from) $("tzline").textContent = `Times in ${TZ} · from ${from}${reads && !reads.canWrite ? ", read only here" : ""}`;
+  if (from) { $("tzline").textContent = `Times in ${TZ} · from ${from}${reads && !reads.canWrite ? ", read only here" : ""}`; footLine(); }
   // The pieces and the earlier posts are read at the same time; the pieces show as soon as they're read, and the earlier posts join the
   // list when their folders have been found (the list redraws; an open piece and anything typed in it stay).
   const legacy = usable(src) ? findStatus(src).then(async (f) => ({ folders: f ? await Promise.all(f.paths.map((p) => readFolder(p))) : [], more: !!f?.more }))
@@ -223,18 +287,29 @@ async function load() {
   const firstRead = !loadedOnce;
   loadedOnce = true;
   if (!current && view === "list") $("detail").innerHTML = `<p class="meta">Pick a piece to see its writing, what changed and where it stands.</p>`;
-  if (firstRead && usable(src)) render();   // the pieces now; a later read keeps what's shown until everything is read
+  if (firstRead && usable(src)) render({ listOnly });   // the pieces now; a later read keeps what's shown until everything is read
   const l = await legacy.catch(() => ({ folders: [], more: true })); folders = l.folders; more ||= l.more;
-  firstRead && usable(src) ? render({ listOnly: true }) : render();
+  firstRead && usable(src) ? render({ listOnly: true }) : render({ listOnly });
   say(`Read ${new Date().toLocaleTimeString([], { timeZone: TZ, hour: "numeric", minute: "2-digit" })}${more ? " · some folders weren't reached, so some may be missing" : ""}`);
 }
 
 // Pieces: each Markdown file directly in a kind's folder (x/, blog/, video/, website/, messages/, replies/, other/), at most 500.
 const KIND_DIRS = ["x", "blog", "video", "website", "messages", "replies", "other"];
+// A Markdown file saved at the folder's top level instead is listed too, plainly marked (C.looseNames, C.LOOSE).
 async function readPieces(ps) {
-  const lists = await Promise.all(KIND_DIRS.map((d) => ps.list(d)));
+  const [lists, top] = await Promise.all([Promise.all(KIND_DIRS.map((d) => ps.list(d))), ps.list("").catch(() => null)]);
   const files = lists.flatMap((entries, n) => (entries || []).filter((e) => !e.dir && !e.name.startsWith(".") && /\.(md|markdown)$/i.test(e.name)).map((e) => join(KIND_DIRS[n], e.name)));
-  return { entries: await Promise.all(files.slice(0, 500).map((p) => readPiece(ps, p))), more: files.length > 500 };
+  const loose = C.looseNames(top).slice(0, 50);
+  const [filed, unfiled] = await Promise.all([Promise.all(files.slice(0, 500).map((p) => readPiece(ps, p))), Promise.all(loose.map((p) => readPiece(ps, p)))]);
+  for (const e of unfiled) {
+    e.loose = true;
+    // One that couldn't be read keeps "Can't be read" and its why (in the loose group still); only a readable one is "not filed".
+    if (typeof e.text !== "string") continue;
+    // With no header its title is its first heading, else its file name.
+    if (!e.piece?.header?.title) e.title = /^#\s+(.+)$/m.exec(e.text)?.[1]?.trim().slice(0, 120) || e.title;
+    e.standing = { label: C.LOOSE.label, why: C.LOOSE.why, tone: "warn" };
+  }
+  return { entries: [...filed, ...unfiled], more: files.length > 500 };
 }
 // One piece: its entry (P.pieceEntry), its approval identity (P.approvalInput over the publishable writing, where it goes and its
 // media's bytes) and where it stands against its recorded approval.
@@ -280,41 +355,46 @@ async function readItem(dir, it) {
 // The earlier posts are X posts when their platform is X; everything else they hold is "other".
 const legacyKind = (i) => (i.platform === "X" ? "x-post" : "other");
 // Where a piece stands, in the list's order: waiting on you (or changed since approved), drafting, approved, posted, rejected or set
-// aside, can't be read. The status filters group these.
-const rank = (i) => (i.bad || !i.state ? 5 : i.state === "needs_approval" || i.standing?.stale ? 0 : ["draft", "held"].includes(i.state) ? 1
+// aside, can't be read, not filed (a loose file at the folder's top level: it can be read, it just isn't in a kind folder). The status
+// filters group these.
+const rank = (i) => (i.loose && typeof i.text === "string" ? 6 : i.bad || !i.state ? 5 : i.state === "needs_approval" || i.standing?.stale ? 0 : ["draft", "held"].includes(i.state) ? 1
   : i.posted_at ? 3 : i.state === "rejected" || i.active === false ? 4 : 2);
-const STATUS = { you: new Set([0]), drafting: new Set([1]), approved: new Set([2]), posted: new Set([3]), rejected: new Set([4]), unreadable: new Set([5]) };
-const STATUS_NAME = { you: "Needs you", drafting: "Drafting", approved: "Approved", posted: "Posted", rejected: "Rejected", unreadable: "Can't be read" };
+const STATUS = { you: new Set([0]), drafting: new Set([1]), approved: new Set([2]), posted: new Set([3]), rejected: new Set([4]), unreadable: new Set([5]), unfiled: new Set([6]) };
+const STATUS_NAME = { you: "Needs you", drafting: "Drafting", approved: "Approved", posted: "Posted", rejected: "Rejected", unreadable: "Can't be read", unfiled: "Not filed" };
+// The list's groups: the kinds in their own order, then the loose files under their own name (never "Other", which is the other/ folder).
+const GROUPS = () => [...Object.keys(P.KINDS), "loose"];
+const groupName = (k) => (k === "loose" ? C.LOOSE.label : P.KINDS[k]?.name ?? k);
 let sfilter = "all";
 const allItems = () => [...folders.flatMap((f) => f.items.map((it) => ({ ...it, folder: f, kind: legacyKind(it) }))), ...pieces];
 function side(html) { $("side").innerHTML = html; }
 // listOnly: the search, the filters and the folders redraw the list only; the open piece (and anything typed in it, unsaved) stays.
 function render({ listOnly = false } = {}) {
+  if (!listOnly) headerSave(null);
   const rb = document.querySelector('[data-view="replies"]'); if (rb) rb.hidden = !pieces.some((i) => i.kind === "reply");
-  if (view === "replies") return repliesView();
+  if (view === "replies") return listOnly ? undefined : repliesView();
   $("main").className = view === "cal" ? "cal" : "";
   // Only the posting plan: an item its folder set aside (include_in_active_queue false, a rejected post among them) isn't listed.
   const every = allItems(), shown = every.filter((i) => i.bad || (i.source === "piece" ? i.active !== false || i.state === "rejected" : i.raw?.include_in_active_queue !== false));
   const aside = every.length - shown.length, bad = folders.filter((f) => f.bad);
   // The search box and the filters stay put while the list under them redraws, so typing never loses its place.
   if (!$("wq")) {
-    side(`<div class="wbar"><input id="wq" type="search" placeholder="Search" aria-label="Search the writing" autocomplete="off"><div id="wchips"></div></div><div id="wlist"></div>`);
+    side(`<div class="wbar"><input id="wq" type="search" placeholder="Search" aria-label="Search the writing" autocomplete="off"><div id="wchips"></div></div><div id="wlist"></div><p class="meta wfoot"></p>`); footLine();
     $("wq").oninput = () => render({ listOnly: true });
   }
   // Filters: the search (title, where it goes, who wrote or asked, its file), a kind and a status. Each filter's counts are what the
   // other two leave, so a count is what clicking it shows.
   const q = $("wq").value.trim().toLowerCase();
-  const kindOf = (i) => (i.kind && P.KINDS[i.kind] ? i.kind : "other");
+  const kindOf = (i) => (i.loose ? "loose" : i.kind && P.KINDS[i.kind] ? i.kind : "other");
   const hit = (i) => !q || [i.title, i.destination, i.owner, i.agent, i.path, i.piece?.header?.["source-author"]].some((x) => typeof x === "string" && x.toLowerCase().includes(q));
   const byKind = (i) => filter === "all" || kindOf(i) === filter, byStatus = (i) => sfilter === "all" || STATUS[sfilter].has(rank(i));
   const items = shown.filter((i) => hit(i) && byKind(i) && byStatus(i));
-  const kindsAll = Object.keys(P.KINDS).filter((k) => shown.some((i) => kindOf(i) === k));
+  const kindsAll = GROUPS().filter((k) => shown.some((i) => kindOf(i) === k));
   if (filter !== "all" && !kindsAll.includes(filter)) filter = "all";
   const forKinds = shown.filter((i) => hit(i) && byStatus(i)), forStatus = shown.filter((i) => hit(i) && byKind(i));
   const chip = (attr, k, name, n, on) => `<button type="button" ${attr}="${esc(k)}" aria-pressed="${on}">${esc(name)}<span class="n">${n}</span></button>`;
   const statuses = Object.keys(STATUS).filter((s) => s === sfilter || forStatus.some((i) => STATUS[s].has(rank(i))));
   $("wchips").innerHTML = (kindsAll.length > 1 ? `<div class="filters" role="group" aria-label="Kind">${chip("data-filter", "all", "All", forKinds.length, filter === "all")}${
-    kindsAll.map((k) => chip("data-filter", k, P.KINDS[k].name, forKinds.filter((i) => kindOf(i) === k).length, filter === k)).join("")}</div>` : "")
+    kindsAll.map((k) => chip("data-filter", k, groupName(k), forKinds.filter((i) => kindOf(i) === k).length, filter === k)).join("")}</div>` : "")
     + `<div class="filters" role="group" aria-label="Status">${chip("data-status", "all", "Any status", forStatus.length, sfilter === "all")}${
       statuses.map((s) => chip("data-status", s, STATUS_NAME[s], forStatus.filter((i) => STATUS[s].has(rank(i))).length, sfilter === s)).join("")}</div>`;
   for (const b of document.querySelectorAll("#wchips [data-filter]")) b.onclick = () => { filter = b.dataset.filter; render({ listOnly: true }); };
@@ -322,23 +402,24 @@ function render({ listOnly = false } = {}) {
   // A folder per kind (the kinds' own order; anything without a readable kind under Other), what needs you first inside each. While
   // something is searched or filtered, every folder with a match is open, so what matched is in view.
   const narrowed = !!q || filter !== "all" || sfilter !== "all";
-  const kinds = Object.keys(P.KINDS).filter((k) => items.some((i) => kindOf(i) === k));
+  const kinds = GROUPS().filter((k) => items.some((i) => kindOf(i) === k));
   const shut = narrowed ? new Set() : closedKinds();
   const tree = kinds.map((k) => {
     const rows = items.filter((i) => kindOf(i) === k).sort((a, b) => rank(a) - rank(b) || String(a.title).localeCompare(String(b.title)));
     const open = !shut.has(k), asks = rows.filter((i) => rank(i) === 0).length;
-    return `<div class="or-tree-row or-tree-folder"><button type="button" class="or-tree-toggle" data-kind="${esc(k)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(P.KINDS[k].name)}"></button>`
-      + `<button type="button" class="or-tree-item" data-kind="${esc(k)}"><span class="or-tree-label">${esc(P.KINDS[k].name)}</span>${asks ? `<span class="or-dot ask" title="${asks} waiting on you"></span>` : ""}<span class="or-tree-count">${rows.length}</span></button></div>`
+    return `<div class="or-tree-row or-tree-folder"><button type="button" class="or-tree-toggle" data-kind="${esc(k)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(groupName(k))}"></button>`
+      + `<button type="button" class="or-tree-item" data-kind="${esc(k)}"><span class="or-tree-label">${esc(groupName(k))}</span>${asks ? `<span class="or-dot ask" title="${asks} waiting on you"></span>` : ""}<span class="or-tree-count">${rows.length}</span></button></div>`
       + (open ? rows.map(rowHtml).join("") : "");
   }).join("");
   const notes = bad.map((f) => `<p class="notice bad">${esc(f.dir || src?.name || "")}: ${esc(f.bad)}</p>`).join("")
     + (aside ? `<p class="or-tree-note">${aside === 1 ? "1 set aside isn't" : `${aside} set aside aren't`} shown.</p>` : "");
   $("wlist").innerHTML = tree ? `<nav class="or-tree" aria-label="Writing">${tree}</nav>${notes}`
     : narrowed && shown.length ? `${notes}<p class="or-tree-note">Nothing matches. <button type="button" class="or-btn btn" id="wclear">Show everything</button></p>`
-    : `${notes}<p class="notice">Nothing yet. A piece in the writing folder shows here (see this app's About page).</p>`;
+    : `${notes}<p class="notice">Nothing yet. Ask your Advisor to write one, for example: “Write a first X post in Writing.” It shows here once it's saved.</p>`;
   const clear = $("wclear"); if (clear) clear.onclick = () => { $("wq").value = ""; filter = "all"; sfilter = "all"; render({ listOnly: true }); };
-  for (const b of document.querySelectorAll("#side [data-key]")) b.onclick = () => open(b.dataset.key);
+  for (const b of document.querySelectorAll("#side [data-key]")) b.onclick = () => pick(b.dataset.key);
   for (const b of document.querySelectorAll("#side [data-kind]")) b.onclick = () => { toggleKind(b.dataset.kind); render({ listOnly: true }); };
+  // The calendar has no editors, so a list-only redraw (a filter, a search) still refreshes it; an open piece reopens only on a full draw.
   if (view === "cal") calHtml(items); else if (current && !listOnly) open(current);
 }
 const keyOf = (i) => i.key ?? `${i.folder.dir}#${i.id ?? i.index}`;
@@ -355,7 +436,19 @@ const toggleKind = (k) => { const c = closedKinds(); c.has(k) ? c.delete(k) : c.
 const fmt = (iso) => new Date(iso).toLocaleString([], { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const whenWords = (i) => i.posted_at ? `posted ${fmt(i.posted_at)}` : i.scheduled_at ? `scheduled ${fmt(i.scheduled_at)}` : i.proposed_at ? `suggested ${fmt(i.proposed_at)}` : "";
 
+// Words typed in an open piece and not yet saved, kept when the Calendar takes the writing area (back to Calendar on a phone), with the
+// version they were typed against. They go back into the editors only when the piece is still at that version; if it was saved since
+// (by its writer, say), they're shown beside the new words, read-only, so nothing typed is lost and nothing newer is overwritten.
+const keptDrafts = new Map();
+function keepDraft() {
+  const i = current && editors.size ? allItems().find((x) => keyOf(x) === current) : null;
+  if (!i?.piece) return;
+  const d = {};
+  for (const [slug, ed] of editors) if (ed.value !== (P.section(i.piece, slug)?.text ?? "")) d[slug] = ed.value;
+  if (Object.keys(d).length) keptDrafts.set(current, { mtime: i.mtime ?? null, d });
+}
 function calHtml(items) {
+  keepDraft();
   const c = C.calendar(items, { tz: TZ });
   const entry = (it, head, sub) => `<button type="button" class="row${it.standing?.tone === "ask" || it.standing?.stale ? " ask" : ""}" data-key="${esc(keyOf(it))}"><b>${esc(head)}</b><span class="st ${esc(it.standing?.tone || "")}">${esc(it.standing?.label || "")}</span>${sub ? ` <span class="meta">${esc(sub)}</span>` : ""}</button>`;
   shownKey = null;   // the calendar has the writing area now, so reopening a piece shows its waiting mark again
@@ -363,18 +456,22 @@ function calHtml(items) {
     + (c.days.length ? c.days.map((d) => `<div class="day"><h3>${esc(new Date(d.day + "T12:00:00Z").toLocaleDateString([], { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }))}</h3>`
       + d.entries.map((e) => entry(e.item, `${e.time} · ${e.item.title}`, [e.kind === "proposed" ? "suggested time" : e.kind, e.item.destination].filter(Boolean).join(" · "))).join("") + `</div>`).join("")
       : `<p class="notice">Nothing has a time yet.</p>`)
-    + (c.unplaced.length ? `<div class="day"><h3>No time yet</h3>${c.unplaced.map((i) => entry(i, i.title, i.destination)).join("")}</div>` : "");
-  for (const b of document.querySelectorAll("#detail .row")) b.onclick = () => { setView("list"); open(b.dataset.key); };
+    + (c.unplaced.length ? `<div class="day"><h3>No time yet</h3>${c.unplaced.map((i) => entry(i, i.title, i.destination)).join("")}</div>` : "")
+    + `<p class="meta wfoot"></p>`;
+  footLine();
+  for (const b of document.querySelectorAll("#detail .row")) b.onclick = () => { setView("list"); pick(b.dataset.key, "cal"); };
 }
 
 async function open(key) {
+  if (key !== shownKey) headerSave(null);
   // Opening another piece: the waiting mark in the writing area until it's ready (a re-read of the same one keeps what's shown).
   if (key !== shownKey) $("detail").innerHTML = waitingHtml("Opening it…");
   shownKey = key;
   current = key;
+  document.body.classList.add("piece-open");
   for (const b of document.querySelectorAll("#side [data-key]")) { b.setAttribute("aria-current", String(b.dataset.key === key)); b.parentElement?.classList.toggle("selected", b.dataset.key === key); }
   const i = allItems().find((x) => keyOf(x) === key);
-  if (!i) { $("detail").innerHTML = `<p class="meta">That piece isn't here any more. Pick another to see its writing.</p>`; shownKey = null; return; }
+  if (!i) { $("detail").innerHTML = `<p class="meta">That piece isn't here any more. Pick another to see its writing.</p>`; shownKey = null; document.body.classList.remove("piece-open"); return; }
   if (i.source === "piece") return openPiece(i);
   if (i.bad) { $("detail").innerHTML = `<h2>${esc(i.title)}</h2><p class="notice bad">This post can't be read: ${esc(i.bad)}.</p>`; return; }
   const s = i.standing, snap = i.approval?.snapshot?.files || null;
@@ -392,21 +489,22 @@ async function open(key) {
   }));
   if (current !== key) return;   // another piece was chosen while this one read: never draw over it
   // Decisions happen in Needs you, by exact version; here a post is read, and edited where this Studio saves edits.
-  const decide = (src.canWrite ? `<button type="button" class="btn" data-act="save">Save edits</button>` : "")
-    + (!i.revision ? `<span class="meta">Part of this post couldn't be read, so its exact version isn't known.</span>`
+  const decide = (!i.revision ? `<span class="meta">Part of this post couldn't be read, so its exact version isn't known.</span>`
       : i.state === "needs_approval" || s.stale ? `<span>Decide it in Needs you: its question names this exact version, ${esc(short(i.revision))}.</span>` : "");
   $("detail").innerHTML = `<h2>${esc(i.title)}</h2>
     <p><span class="st ${esc(s.tone)}">${esc(s.label)}</span> ${s.why ? `<span class="meta">${esc(s.why)}</span>` : ""}</p>
-    <p class="meta">${esc([P.platformName(i.platform), i.destination].filter(Boolean).join(" · ") || "No destination named")}${whenWords(i) ? ` · ${esc(whenWords(i))}` : ""}${i.permalink ? ` · <a href="${esc(i.permalink)}" target="_blank" rel="noopener noreferrer">the post</a>` : ""}${i.agent ? ` · written by ${esc(P.shortName(i.agent))}` : ""}</p>
+    <p class="meta">${esc([P.platformName(i.platform), i.destination].filter(Boolean).join(" · ") || "No destination named")}${whenWords(i) ? ` · ${esc(whenWords(i))}` : ""}${i.permalink ? ` · <a href="${esc(i.permalink)}" target="_blank" rel="noopener noreferrer">the post</a>` : ""}${i.agent ? ` · written by ${esc(P.agentName(i.agent))}` : ""}</p>
     ${i.sources.length ? `<p class="meta">Sources: ${i.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`).join(" · ")}</p>` : ""}
     ${parts.join("")}
-    <div class="acts">${decide}${i.agent && window.__contentChat ? `<button type="button" class="or-btn btn" data-act="talk">Talk to ${esc(P.shortName(i.agent))}</button>` : ""}</div><div id="said" role="status"></div>
+    <div class="acts">${decide}${i.agent && window.__contentChat ? `<button type="button" class="or-btn btn" data-act="talk">Talk to ${esc(P.agentName(i.agent))}</button>` : ""}</div><div id="said" role="status"></div>
     <p class="meta">Version <code title="${esc(i.revision || "")}">${esc(short(i.revision) || "unknown")}</code>. Its approval happens in Needs you and names this exact version; approving doesn't schedule or post anything.</p>`;
   for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => act(i, b.dataset.act);
+  headerSave(src.canWrite ? () => act(i, "save") : null);
 }
-// Where a piece's Needs-you card is answered. A card filed on a network (needs-you-door: that network's site, an https address, and
-// needs-you-network: its id) opens that network's Needs you. Otherwise this Studio's own Needs you opens the card itself. The door must be OpenRig's own network
-// site or one the writing folder's own settings name (writing.json: { "networkDoors": ["https://..."] }, e.g. a test network):
+// Where a piece's Needs-you card is answered. A card filed on a network (needs-you-door: that network's page, an https address, and
+// needs-you-network: its id) opens that network's Needs you, signed in there as the person: the network page lists the card in Current,
+// by its id (it has no link to one card). Otherwise this Studio's own Needs you opens the card itself. The door must be OpenRig's network
+// site (openrig.ai) or one the writing folder's own settings name (writing.json: { "networkDoors": ["https://..."] }, e.g. a test network):
 // a piece's header is written by whoever writes the piece, and a person's "Open the batch" never goes to a look-alike sign-in page because of it.
 const NETWORK_ID = /^net[a-z2-7]{26}$/, OUR_SITE = /(^|\.)openrig\.ai$/;
 let extraDoors = new Set();
@@ -439,15 +537,21 @@ function blocksHtml(text) {
   }
   return list ? `${html}</ul>` : html;
 }
+const NO_KIND = "Its header needs a writing: line naming one of Writing's kinds (x-post, blog, video-script, website, message, reply or other), and the other fields FORMAT.md in the Writing folder describes. Add them, and it shows here.";
 async function openPiece(e) {
-  if (e.bad) { $("detail").innerHTML = `<h2>${esc(e.title)}</h2><p class="notice bad">This piece can't be shown: ${esc(e.bad)}.</p><p class="meta">${esc(e.path)}</p>`; return; }
+  // A loose top-level file with no header: what it is, where it is, and its words as saved (read-only); nothing here moves it.
+  if (e.loose && e.bad && typeof e.text === "string") { $("detail").innerHTML = `<h2>${esc(e.title)}</h2><p><span class="st warn">${esc(C.LOOSE.label)}</span> <span class="meta">${esc(C.LOOSE.why)}</span></p><p class="meta">${esc(e.path)}</p><pre class="loose">${esc(typeof e.text === "string" ? e.text : "")}</pre>`; return; }
+  // One whose header doesn't say its kind (a note filed with no header): say how to fix it, where the format is written down.
+  if (e.bad) { $("detail").innerHTML = `<h2>${esc(e.title)}</h2><p class="notice bad">This piece can't be shown: ${esc(e.bad)}.</p>${!e.kind && typeof e.text === "string" ? `<p class="meta">${esc(NO_KIND)}</p>` : ""}<p class="meta">${esc(e.path)}</p>`; return; }
   const ps = e.src, r = P.rolesOf(e.piece), s = e.standing, canWrite = ps.canWrite;
+  const kept = keptDrafts.get(e.key), restore = kept && canWrite && kept.mtime != null && kept.mtime === e.mtime ? kept.d : null, stale = kept && !restore ? kept.d : null;
   let was = null;
   if (s.stale && e.approval?.snapshot && ps.readRev) { try { const t = await ps.readRev(e.path, e.approval.snapshot); if (typeof t === "string") was = P.parsePiece(t); } catch { was = null; } }
   if (current !== e.key) return;   // another piece was chosen while this one read: never draw over it
   const part = (x) => {
     const before = was ? P.section(was, x.slug) : null;
-    return `<div class="part"><h3>${esc(x.title)}</h3><div class="mded" data-slug="${esc(x.slug)}"></div>${
+    return `<div class="part"><h3>${esc(x.title)}</h3><div class="mded" data-slug="${esc(x.slug)}"></div>${stale?.[x.slug] != null
+      ? `<details class="kept" open><summary class="meta">Your unsaved words from before. This piece was saved since, so they weren't put back.</summary><pre class="loose">${esc(stale[x.slug])}</pre></details>` : ""}${
       before && before.text !== x.text ? `<p class="meta">Changed since it was approved:</p>${wordsHtml(before.text, x.text)}` : ""}</div>`;
   };
   const fb = r.feedback ? P.feedbackOf(r.feedback.text) : [];
@@ -455,27 +559,29 @@ async function openPiece(e) {
   const kindName = P.KINDS[e.kind]?.name ?? e.kind;
   $("detail").innerHTML = `<h2>${esc(e.title)}</h2>
     <p><span class="st ${esc(s.tone)}">${esc(s.label)}</span> ${s.why ? `<span class="meta">${esc(s.why)}</span>` : ""}</p>
-    <p class="meta">${esc([kindName, P.platformName(e.platform), e.destination].filter(Boolean).join(" · "))}${whenWords(e) ? ` · ${esc(whenWords(e))}` : ""}${e.permalink ? ` · <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">the post</a>` : ""}${e.owner ? ` · owned by <span title="${esc(e.owner)}">${esc(P.shortName(e.owner))}</span>` : ""}</p>
+    <p class="meta">${esc([kindName, P.platformName(e.platform), e.destination].filter(Boolean).join(" · "))}${whenWords(e) ? ` · ${esc(whenWords(e))}` : ""}${e.permalink ? ` · <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">the post</a>` : ""}${e.owner ? ` · owned by <span title="${esc(e.owner)}">${esc(P.agentName(e.owner))}</span>` : ""}</p>
     <div class="acts">${e.needsYou ? needsA(needsLink(e.piece, e.needsYou), "btn primary", "Open in Needs you") : ""}${
-      e.owner ? `<button type="button" class="or-btn btn" data-act="talk">Talk to ${esc(P.shortName(e.owner))}</button>` : ""}${canWrite ? `<button type="button" class="btn" data-act="save">Save edits</button>` : ""}</div>
+      e.owner ? `<button type="button" class="or-btn btn" data-act="talk">Talk to ${esc(P.agentName(e.owner))}</button>` : ""}</div>
     <div id="said" role="status"></div>
     <div id="vers"></div>
     ${r.summary ? part(r.summary) : ""}
     ${r.writing.map(part).join("")}
     ${r.context ? `<details class="ctx"${r.context.text.length <= 600 ? " open" : ""}><summary>Context</summary><div class="md">${blocksHtml(r.context.text)}</div></details>` : ""}
     <div class="fb"><h3>Feedback</h3>${fb.length ? `<ul>${fb.map((x) => `<li>${esc(x.note)}${x.answers.map((a) => `<div class="ans">${esc(a)}</div>`).join("")}</li>`).join("")}</ul>` : `<p class="meta">No notes yet.</p>`}${
-      canWrite ? `<label class="meta" for="fbnote">A note${e.owner ? ` for ${esc(P.shortName(e.owner))}` : ""}</label><textarea id="fbnote"></textarea><div class="acts"><select id="fbon" aria-label="On"><option value="">On the whole piece</option>${on}</select><button type="button" class="btn" data-act="note">Add note</button></div>`
+      canWrite ? `<label class="meta" for="fbnote">A note${e.owner ? ` for ${esc(P.agentName(e.owner))}` : ""}</label><textarea id="fbnote"></textarea><div class="acts"><select id="fbon" aria-label="On"><option value="">On the whole piece</option>${on}</select><button type="button" class="btn" data-act="note">Add note</button></div>`
       : `<p class="meta">Notes are added where this piece is saved.</p>`}</div>
     <p class="meta">Exact version for approval <code title="${esc(e.revision || "")}">${esc(short(e.revision) || "unknown")}</code>${e.needsYou ? "" : " · no Needs-you card yet"}. Approving happens in Needs you and names this exact version; it doesn't schedule or post anything. <span class="meta">${esc(e.path)}</span></p>`;
   for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => actPiece(e, b.dataset.act);
+  headerSave(canWrite ? () => actPiece(e, "save") : null);
   // Each writing part in the editor that reads like the page (E.createEditor); read only where this Studio can't save, looking the same.
   editors.forEach((x) => x.destroy()); editors.clear();
   versionsInto(e);
   const mine = ++mounts, E = await editorReady;
   if (mine !== mounts || current !== e.key) return;   // a later draw (another piece, or this one again) mounts its own
+  keptDrafts.delete(e.key);   // put back (restore) or shown (stale) now; either way it's this draw's
   for (const el of document.querySelectorAll("#detail .mded[data-slug]")) {
     const x = [r.summary, ...r.writing].find((s) => s && s.slug === el.dataset.slug);
-    if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, x.text, { readOnly: !canWrite, label: x.title }));
+    if (x) editors.set(x.slug, (E ? E.createEditor : plainEditor)(el, restore?.[x.slug] ?? x.text, { readOnly: !canWrite, label: x.title }));
   }
 }
 async function actPiece(e, what) {
@@ -485,27 +591,34 @@ async function actPiece(e, what) {
 }
 // Saves the edited sections into the one file (P.setSection keeps every other byte), at the change it was read at.
 async function savePiece(e) {
+  const origin = writeView(e);
   let text = e.text;
   for (const [slug, ed] of editors) {
     const cur = P.section(P.parsePiece(text), slug), v = ed.value;
     if (cur && cur.text !== v.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "")) text = P.setSection(text, slug, v);
   }
-  if (text === e.text) { said("Nothing had changed."); return; }
-  await afterWrite(e, await e.src.write(e.path, text, e.mtime), text, "Saved.");
+  if (text === e.text) { said("Nothing had changed.", false, origin); return; }
+  await afterWrite(e, await e.src.write(e.path, text, e.mtime), text, "Saved.", origin);
 }
 // What a save did. A conflict shows what's there now against your text, and the next save is a deliberate save over what was shown.
-async function afterWrite(e, r, mine, words) {
-  if (r.status === 200) { await reloadKeep(words); return true; }
+async function afterWrite(e, r, mine, words, origin = null) {
+  if (r.status === 200) {
+    if (Number.isFinite(r.mtime)) { e.text = mine; e.mtime = r.mtime; }
+    await reloadKeep(words, origin); return true;
+  }
   const theirs = typeof r.text === "string" ? r.text : typeof r.content === "string" ? r.content : null;
   // A retried save whose first answer was lost (a slow link between machines) finds its own text already there: that's saved, not a conflict.
-  if (r.status === 409 && theirs != null && r.truncated !== true && theirs.replace(/\r\n/g, "\n") === String(mine).replace(/\r\n/g, "\n")) { await reloadKeep(words); return true; }
+  if (r.status === 409 && theirs != null && r.truncated !== true && theirs.replace(/\r\n/g, "\n") === String(mine).replace(/\r\n/g, "\n")) {
+    if (Number.isFinite(r.mtime)) { e.text = theirs; e.mtime = r.mtime; }
+    await reloadKeep(words, origin); return true;
+  }
   if (r.status === 409) {
-    said("It changed while you edited it, so it wasn't saved. Your text is still in the boxes; what's there now (−) against yours (+) is below.", true);
-    if (theirs != null) { $("said").insertAdjacentHTML("beforeend", diffHtml(theirs, mine)); if (r.truncated !== true && Number.isFinite(r.mtime)) { e.text = theirs; e.mtime = r.mtime; } }
+    said("It changed while you edited it, so it wasn't saved. Your text is still in the boxes; what's there now (−) against yours (+) is below.", true, origin);
+    if (theirs != null && (!origin || ownsView(origin))) { $("said").insertAdjacentHTML("beforeend", diffHtml(theirs, mine)); if (r.truncated !== true && Number.isFinite(r.mtime)) { e.text = theirs; e.mtime = r.mtime; } }
     return false;
   }
-  if (r.code === "maybe_saved" || r.code === "not_saved") { said(`${r.why} Your text is still in the boxes.`, true); return false; }
-  said(`It couldn't be saved (${r.why || r.error || `answered ${r.status}`}). Your text is still in the boxes.`, true); return false;
+  if (r.code === "maybe_saved" || r.code === "not_saved") { said(`${r.why} Your text is still in the boxes.`, true, origin); return false; }
+  said(`It couldn't be saved (${r.why || r.error || `answered ${r.status}`}). Your text is still in the boxes.`, true, origin); return false;
 }
 // A note: added to the piece's Feedback log (saved like an edit, so it's a version), then the owner is told in its chat, where this
 // Studio can reach it. Said either way, never assumed.
@@ -525,7 +638,7 @@ const hidden = (roster) => { const all = (roster?.groups || []).flatMap((g) => g
 async function tellOwner(e, text, kept = "the note is in the piece") {
   const roster = await api("/api/collab/chat/roster");
   const a = (roster.groups || []).flatMap((g) => g.agents || []).find((x) => x.seat === e.owner || x.session === e.owner);
-  const who = P.shortName(e.owner);
+  const who = P.agentName(e.owner);
   if (!a) return hidden(roster) ? ` ${who} wasn't told: this Studio shows agents' addresses only to its signed-in owner; ${kept}.`
     : ` ${who} isn't in this Studio's agent list, so it wasn't told; ${kept}.`;
   const r = await api(`/api/collab/chat/${encodeURIComponent(a.key)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, request_id: crypto.randomUUID() }) });
@@ -547,10 +660,15 @@ const people = () => (peopleRead ??= api("/api/studio/people").then((r) => {
   if (r.status !== 200 || !Array.isArray(r.people) || r.why) { peopleRead = null; return null; }
   return new Map(r.people.map((x) => [x.id, x.name]));
 }));
-async function nameOf(id) {
+// A version Studio saved (its note "saved in Studio") names a person by id: one not among the people now has left. Any other version is a
+// commit made outside Studio (an agent's own git commit, say): it's named as its commit names its author, the machine's own agents by
+// their Studio names (P.agentName), never as someone who left.
+async function nameOf(id, note = "saved in Studio") {
   if (!id) return "outside Studio";
-  const names = await people();
-  return !names ? id : names.get(id) || "someone no longer in this Studio";
+  const names = await people(), known = names?.get(id);
+  if (known) return known;
+  if (note === "saved in Studio") return names ? "someone no longer in this Studio" : id;
+  return P.agentName(id) || id;
 }
 // Versions, where the piece's folder keeps them as Git commits: v1…vN with who and when, any two compared section by section in changed
 // words, opening on what changed since this browser last looked at the piece (else the last change). Header fields that changed read
@@ -563,7 +681,7 @@ const HEADER_WORDS = { title: "title", status: "status", owner: "owner", platfor
 const seenKey = (e) => `writing.seen:${e.src.name}:${e.path}`;
 // A version's note as a sentence: a Studio save needs none; a change made outside says what its file says made it (short name).
 const noteWords = (v) => { const n = String(v.note ?? ""), m = n.match(/^changed outside Studio(?: \(file says: (.*)\))?$/);
-  return n === "saved in Studio" || !n ? "" : m ? (m[1] ? `Changed outside Studio; the file says ${P.shortName(m[1])}.` : "Changed outside Studio.") : n; };
+  return n === "saved in Studio" || !n ? "" : m ? (m[1] ? `Changed outside Studio; the file says ${P.agentName(m[1])}.` : "Changed outside Studio.") : n; };
 const texts = new Map();
 async function textAt(e, rev) {   // a version's text never changes, so a read one is kept; a failed read is asked again next time
   const k = `${e.path}@${rev}`; if (texts.has(k)) return texts.get(k);
@@ -579,7 +697,7 @@ async function versionsInto(e) {
   if (current !== e.key) return;   // another piece is open now: its own call fills its panel
   // A folder that doesn't keep versions in Git, or none yet, or a failed read: the panel is empty, never a wait that can't end.
   if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v.rev === "string")) { if ($("vers") === el) el.innerHTML = ""; return; }
-  const vs = await Promise.all(list.map(async (v, i) => ({ ...v, n: list.length - i, who: await nameOf(v.by) })));   // newest first
+  const vs = await Promise.all(list.map(async (v, i) => ({ ...v, n: list.length - i, who: await nameOf(v.by, v.note) })));   // newest first
   if (vstate?.key !== e.key || vstate.head !== vs[0].rev) {
     let seen = null; try { seen = localStorage.getItem(seenKey(e)); } catch { /* no storage */ }
     const s = vs.findIndex((v) => v.rev === seen);
@@ -629,7 +747,38 @@ async function drawVersions(e, el, vs) {
   el.querySelector('[data-v="full"]').onchange = (ev) => { st.full = ev.target.checked; redraw(); };
 }
 function diffHtml(a, b) { return `<div class="diff">${C.lineDiff(a, b).map((d) => `<div class="${d.op}">${d.op === "add" ? "+ " : d.op === "del" ? "− " : "  "}${esc(d.text)}</div>`).join("")}</div>`; }
-const said = (t, bad) => { const el = $("said"); if (el) el.innerHTML = `<p class="notice${bad ? " bad" : ""}">${esc(t)}</p>`; };
+// A write belongs to the editor it started in. A later view, or newer typing in that editor, must survive its answer.
+const draftState = () => JSON.stringify([...editors].map(([slug, ed]) => [slug, ed.value]).concat([...document.querySelectorAll("#detail textarea")].map((el) => [el.id || el.dataset.path, el.value])));
+const writeView = (item) => ({ item, key: keyOf(item), title: item.title, node: $("detail").firstElementChild, draft: draftState() });
+const ownsView = (origin) => view === "list" && current === origin.key && $("detail").firstElementChild === origin.node;
+const said = (t, bad, origin = null) => {
+  const here = !origin || ownsView(origin), el = $("said");
+  if (here && el) el.innerHTML = `<p class="notice${bad ? " bad" : ""}">${esc(t)}</p>`;
+  if (origin) headerSaid(here ? t : `${origin.title}: ${t}`, bad);   // only a save's own outcome goes beside Save
+};
+// The header's Save: the one Save for whatever piece is open, in view however far down you've scrolled. While it saves it says so
+// (Saving…, a spinner, the button off so a second press can't send it twice); what happened is said beside it, as in the piece.
+let saveFn = null, saving = false, saidTimer = 0;
+function headerSave(fn) {
+  saveFn = fn; const b = $("hsave"); if (!b) return;
+  b.hidden = !fn; if (!saving) { b.disabled = false; b.removeAttribute("aria-busy"); b.textContent = "Save"; }
+  if (!fn) headerSaid("");
+}
+function headerSaid(t, bad) {
+  const el = $("hsaid"); if (!el) return;
+  clearTimeout(saidTimer); el.textContent = t ? `${!bad && /saved/i.test(t) && !/not|n't/i.test(t) ? "✓ " : ""}${t}` : ""; el.title = t || ""; el.classList.toggle("bad", !!bad);
+  if (t && !bad) saidTimer = setTimeout(() => { el.textContent = ""; el.title = ""; }, 6000);
+}
+async function headerSaveNow() {
+  const b = $("hsave"); if (!saveFn || saving || !b || b.hidden) return;
+  const item = allItems().find((i) => keyOf(i) === current), origin = item ? writeView(item) : null;
+  saving = true; b.disabled = true; b.setAttribute("aria-busy", "true"); b.textContent = "Saving…"; headerSaid("");
+  try { await saveFn(); }
+  catch (err) { said(`It couldn't be saved (${err?.message || err}). Your text is still in the boxes.`, true, origin); }
+  finally { saving = false; b.disabled = false; b.removeAttribute("aria-busy"); b.textContent = "Save"; b.hidden = !saveFn; }
+}
+$("hsave").onclick = headerSaveNow;
+document.addEventListener("keydown", (ev) => { if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "s" && saveFn) { ev.preventDefault(); headerSaveNow(); } });
 
 async function act(i, what) {
   if (what === "talk") return talkTo(i.agent);
@@ -638,19 +787,31 @@ async function act(i, what) {
 // Saves file by file (C.saveParts): each saved file keeps its new change time, and the line says what happened to each. On a conflict,
 // what's in the file now is shown against the text in the box, so neither is lost.
 async function saveEdits(i) {
+  const origin = writeView(i);
   const edits = Object.fromEntries([...document.querySelectorAll("textarea[data-path]")].map((t) => [t.dataset.path, t.value]));
   const out = await C.saveParts(i.parts, edits, (path, text, mtime) => src.write(join(i.dir, path), text, mtime));
-  if (!out.failed) return reloadKeep(C.saveWords(out));
-  said(C.saveWords(out), true);
+  if (!out.failed) return reloadKeep(C.saveWords(out), origin);
+  said(C.saveWords(out), true, origin);
   const f = out.failed, el = $("said");
-  if (f.conflict && f.theirs != null && el) el.insertAdjacentHTML("beforeend", `<p class="meta">${esc(f.path)}: what's there now (−) against your text (+)</p>${diffHtml(f.theirs, edits[f.path])}`);
+  if (f.conflict && f.theirs != null && el && ownsView(origin)) el.insertAdjacentHTML("beforeend", `<p class="meta">${esc(f.path)}: what's there now (−) against your text (+)</p>${diffHtml(f.theirs, edits[f.path])}`);
 }
-async function reloadKeep(words) { await load(); if (current) await open(current); if (words) said(words); }
+async function reloadKeep(words, origin = null) {
+  if (!origin) { await load(); if (current) await open(current); if (words) said(words); return; }
+  await load({ listOnly: true });
+  let here = ownsView(origin);
+  const newer = here && draftState() !== origin.draft;
+  if (here && !newer) { await open(origin.key); here = view === "list" && current === origin.key; }
+  if (words) {
+    const text = newer ? `${words} Newer edits are still unsaved.` : words;
+    if (here) said(text, false);   // open() mounted the same piece anew
+    headerSaid(here ? text : `${origin.title}: ${text}`);
+  }
+}
 async function talkTo(seat) {
   const r = await api("/api/collab/chat/roster");
   const a = (r.groups || []).flatMap((g) => g.agents || []).find((x) => x.seat === seat || x.session === seat);
-  if (!a) { said(hidden(r) ? `${P.shortName(seat)}'s chat opens here once you're signed in as this Studio's owner (agents' addresses aren't shown otherwise).`
-    : `${P.shortName(seat)} isn't in this Studio's agent list, so its chat can't open here.`, true); return; }
+  if (!a) { said(hidden(r) ? `${P.agentName(seat)}'s chat opens here once you're signed in as this Studio's owner (agents' addresses aren't shown otherwise).`
+    : `${P.agentName(seat)} isn't in this Studio's agent list, so its chat can't open here.`, true); return; }
   window.dispatchEvent(new CustomEvent("chat:open", { detail: { key: a.key } }));
 }
 // ---- The replies queue: one reply at a time, decided with a key (y approve, e fix and approve, r rewrite with a note, s skip for this
@@ -683,9 +844,10 @@ function repliesView() {
     <p><b>${queue.length}</b> to review${sitting.skipped.size ? ` · ${sitting.skipped.size} skipped for now` : ""}</p>
     <p class="meta">Approved as written: today ${esc(pct(rt))} · 7 days ${esc(pct(rw))}</p>
     ${card ? `<p>${needsA(needsLink(holder.piece, card), "btn", "Open the batch in Needs you")}</p><p class="meta">Nothing goes out until you answer the batch's card there; it lists exactly what you approved here.</p>` : ""}
-    <p class="meta">Keys: <b>y</b> approve · <b>e</b> fix and approve · <b>r</b> rewrite with a note · <b>s</b> skip · <b>u</b> undo the last</p></div>`);
+    <p class="meta keys">Keys: <b>y</b> approve · <b>e</b> fix and approve · <b>r</b> rewrite with a note · <b>s</b> skip · <b>u</b> undo the last</p></div>`);
   const sel = $("rqbatch"); if (sel) sel.onchange = () => { sitting.batch = sel.value; sitting.skipped.clear(); repliesView(); };
   const r = queue[0];
+  sitting.card = r ?? null;   // the card on screen: a key acts on exactly this one, never on a record refreshed since it was drawn
   $("detail").innerHTML = (r ? replyCard(r) : `<h2>Nothing to review in this batch</h2><p class="meta">${sitting.skipped.size ? "The ones you skipped stay waiting for a later batch." : "New replies show here when the writers ask."}</p>`)
     + `<div id="rqsaid" role="status"></div>` + digestHtml(all, today);
   wireCard(r);
@@ -699,11 +861,11 @@ function replyCard(r) {
     <div class="part"><h3>Their message</h3><div class="text">${esc(sec("their-message"))}</div></div>
     ${sec("where") ? `<p class="meta">${esc(sec("where"))}</p>` : ""}
     ${sec("thread") ? `<details class="ctx"><summary>Thread</summary><div class="text">${esc(sec("thread"))}</div></details>` : ""}
-    <div class="part"><h3>Suggested reply</h3>${sitting.editing === r.key ? `<textarea id="rqedit" aria-label="Your reply">${esc(sec("reply"))}</textarea><p class="meta">⌘/Ctrl+Enter approves it · Esc cancels</p>`
+    <div class="part"><h3>Suggested reply</h3>${sitting.editing === r.key ? `<textarea id="rqedit" aria-label="Your reply">${esc(sec("reply"))}</textarea><p class="meta">"Approve your edit" (or ⌘/Ctrl+Enter) approves your words · Esc cancels</p>`
       : `<div class="text rqreply">${esc(sec("reply"))}</div>`}</div>
-    ${sitting.noting ? `<label class="meta" for="rqnote">What to change (goes to ${esc(P.shortName(r.owner || "the writer"))})</label><textarea id="rqnote"></textarea><p class="meta">Enter sends it back · Esc cancels</p>` : ""}
+    ${sitting.noting ? `<label class="meta" for="rqnote">What to change (goes to ${esc(P.agentName(r.owner || "the writer"))})</label><textarea id="rqnote"></textarea><p class="meta">Enter sends it back · Esc cancels</p>` : ""}
     ${hold ? `<p class="notice bad">Held: ${esc(hold)}</p>` : ""}${send ? `<p class="notice">${esc(send === "sending" ? "Sending now." : send === "sent" ? "Sent." : `Send: ${send}.`)}</p>` : ""}
-    <div class="acts"><button type="button" class="btn primary" data-rq="y"${hold ? " disabled" : ""}>Approve (y)</button><button type="button" class="btn" data-rq="e"${hold ? " disabled" : ""}>Fix and approve (e)</button>
+    <div class="acts"><button type="button" class="btn primary" data-rq="y"${hold ? " disabled" : ""}>${sitting.editing === r.key ? "Approve your edit" : "Approve (y)"}</button><button type="button" class="btn" data-rq="e"${hold ? " disabled" : ""}>Fix and approve (e)</button>
       <button type="button" class="btn" data-rq="r">Rewrite (r)</button><button type="button" class="btn" data-rq="s">Skip (s)</button>${sitting.last ? `<button type="button" class="btn" data-rq="u">Undo (u)</button>` : ""}</div>`;
 }
 function digestHtml(all, today) {
@@ -720,20 +882,24 @@ function digestHtml(all, today) {
 function wireCard(r) {
   for (const b of document.querySelectorAll("[data-rq]")) b.onclick = () => rqKey(b.dataset.rq, r);
   const ed = $("rqedit"), nt = $("rqnote");
-  if (ed) { ed.focus(); ed.onkeydown = (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); decide(r, "edited", { reply: ed.value }); } else if (ev.key === "Escape") { sitting.editing = null; repliesView(); } }; }
+  if (ed) { ed.focus(); ed.onkeydown = (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); approveEdit(r, ed.value); } else if (ev.key === "Escape") { sitting.editing = null; repliesView(); } }; }
   if (nt) { nt.focus(); nt.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); if (nt.value.trim()) decide(r, "rewrite", { note: nt.value.trim() }); } else if (ev.key === "Escape") { sitting.noting = false; repliesView(); } }; }
 }
 document.addEventListener("keydown", (ev) => {
   if (view !== "replies" || ev.metaKey || ev.ctrlKey || ev.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName ?? "") || document.activeElement?.isContentEditable) return;   // keys off while typing (an editor included)
   if (!["y", "e", "r", "s", "u"].includes(ev.key)) return;
   ev.preventDefault();
-  const r = waitingReplies().filter((x) => batchOf(x) === sitting.batch && x.piece.header["deferred-in"] !== sitting.batch && !sitting.skipped.has(x.key))[0];
-  rqKey(ev.key, r);
+  // The card on screen (its words and its saved version): a newer save since it was drawn makes the decision's write refuse (it names
+  // the version it read), and the card is drawn again as it is now, so a key never approves words the person hasn't seen.
+  rqKey(ev.key, sitting.card);
 });
+// An edit whose words are the reply's own, unchanged, is approved as written (it counts as such in the approved-as-written figures).
+const approveEdit = (r, words) => (String(words).trim() === String(P.section(r.piece, "reply")?.text ?? "").trim() ? decide(r, "approved") : decide(r, "edited", { reply: words }));
 function rqKey(k, r) {
   if (k === "u") return undoLast();
   if (!r) return;
-  if (k === "y") { if (!holdOf(r)) decide(r, "approved"); return; }
+  // While the reply is being edited, Approve approves the edited words (a phone has no ⌘Enter): never the original under the edit.
+  if (k === "y") { if (holdOf(r)) return; const ed = $("rqedit"); if (sitting.editing === r.key && ed) approveEdit(r, ed.value); else decide(r, "approved"); return; }
   if (k === "e") { if (!holdOf(r)) { sitting.editing = r.key; sitting.noting = false; repliesView(); } return; }
   if (k === "r") { sitting.noting = true; sitting.editing = null; repliesView(); return; }
   if (k === "s") { sitting.skipped.add(r.key); if (sitting.batch) decide(r, "deferred"); else repliesView(); }
@@ -777,8 +943,40 @@ async function undoLast() {
   await load(); setView("replies");
   rqSaid(w.status === 200 ? "Undone: it's waiting again." : w.status === 409 ? "It changed meanwhile (a send may have started), so it wasn't undone." : `It couldn't be undone (${w.why || w.error || w.status}).`, w.status !== 200);
 }
-function setView(v) { view = v; for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v)); render(); }
-for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => setView(b.dataset.view);
+// A phone shows the list and a piece as two screens (the CSS above): picking a piece goes to it, and the phone's back (or "All pieces")
+// comes back to the list. Going back only hides the piece: what's typed in it stays, and picking it again shows it as left.
+const phone = matchMedia("(max-width: 700px), (max-height: 500px) and (pointer: coarse)");
+let backTo = null;   // the view a piece was opened from on a phone (Calendar), so back returns there
+let listY = 0;   // where the list was scrolled to when a piece was opened, so back returns to the same place in a long list
+// A reload while reading starts on the list: its old history entry is dropped, so the next back doesn't reopen a piece.
+if (history.state?.writingPiece) history.replaceState(null, "");
+const reading = (on) => { document.body.classList.toggle("reading", on); };
+function pick(key, from = "list") {
+  if (phone.matches && !history.state?.writingPiece) listY = window.scrollY;   // before the piece's screen changes the page's height
+  const same = key === current && key === shownKey && view === "list";
+  if (!same) open(key);
+  reading(true);
+  if (phone.matches) {
+    if (history.state?.writingPiece !== key) { history.pushState({ writingPiece: key }, ""); backTo = from; }
+    window.scrollTo(0, 0);
+  }
+}
+$("wback").onclick = () => (history.state?.writingPiece ? history.back() : reading(false));
+addEventListener("popstate", () => {
+  const on = !!history.state?.writingPiece; reading(on);
+  if (!on && backTo && backTo !== view) { const v = backTo; backTo = null; setView(v); } else if (!on) backTo = null;
+  if (!on) { const y = listY; requestAnimationFrame(() => window.scrollTo(0, y)); }
+});
+const folded = () => { try { return localStorage.getItem("writing.folded") === "1"; } catch { return false; } };
+const fold = (on) => {
+  document.body.classList.toggle("folded", on);
+  const b = $("wfold"); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Show list" : "Hide list"; b.title = on ? "Show the list" : "Hide the list, for more room to write";
+};
+$("wfold").onclick = () => { const on = !document.body.classList.contains("folded"); fold(on); try { localStorage.setItem("writing.folded", on ? "1" : "0"); } catch { /* no storage */ } };
+fold(folded());
+document.body.dataset.wview = view;
+function setView(v) { view = v; document.body.dataset.wview = v; for (const b of document.querySelectorAll("button[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v)); render(); }
+for (const b of document.querySelectorAll("button[data-view]")) b.onclick = () => setView(b.dataset.view);
 import("/collab-assets/chat-panel/panel.js").then((m) => { m.mount({ app: "content" }); window.__contentChat = true; }).catch(() => {});
 // Every writing box fits its text, as it opens and as you type: no box scrolls inside itself, the page does. Measuring collapses the box
 // for a moment (height auto), which would shorten the page and lose the reader's place, so the scroll positions are put back after.

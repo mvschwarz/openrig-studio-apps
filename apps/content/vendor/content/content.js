@@ -317,3 +317,23 @@ export function lineDiff(before, after) {
   while (j < m) out.push({ op: "add", text: b[j++] });
   return out;
 }
+
+// A Markdown file saved at the Writing folder's top level (its own README and FORMAT aside) isn't in a kind folder, so it isn't filed. It's
+// still listed, plainly marked, so a piece an agent says it saved never hides behind "Nothing yet". Writing moves nothing itself.
+export const LOOSE = {
+  label: "Not in a kind folder",
+  why: "Writing files a piece by its kind's folder (x/, blog/, video/, website/, messages/, replies/ or other/) and the header at its top. To file it, give it the header FORMAT.md in this folder describes and move it into one.",
+};
+/** The loose pieces' names among a folder's top-level entries. @param {Array<{ name: string, dir?: boolean }> | null} entries */
+export const looseNames = (entries) =>
+  (entries || [])
+    .filter(
+      (e) =>
+        e &&
+        !e.dir &&
+        typeof e.name === "string" &&
+        !e.name.startsWith(".") &&
+        /\.(md|markdown)$/i.test(e.name) &&
+        !/^(?:README|FORMAT)\.(?:md|markdown)$/i.test(e.name),
+    )
+    .map((e) => e.name);
