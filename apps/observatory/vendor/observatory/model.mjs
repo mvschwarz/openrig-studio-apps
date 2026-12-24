@@ -136,7 +136,8 @@ export function leadLine(team, outcomes, work) {
           : `${everyone(w.of)} are working.`
         : `${w.working} of ${w.of} agents ${w.working === 1 ? "is" : "are"} working.`,
     );
-  if (w.waiting) out.push(`${w.waiting} ${w.waiting === 1 ? "is" : "are"} waiting at a prompt.`);
+  if (w.waiting)
+    out.push(`${w.waiting} ${w.waiting === 1 ? "agent is" : "agents are"} waiting at a prompt.`);
   // "Nothing to do" only when both reads answered: an unread queue isn't an empty one.
   const idle = !w.working && !w.waiting && done === 0 && !!work?.ok && !work.items.length;
   if (idle)

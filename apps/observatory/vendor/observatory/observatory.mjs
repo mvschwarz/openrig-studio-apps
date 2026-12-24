@@ -469,6 +469,8 @@ async function apply(op) {
   if (open.panel === "method") openPanel("method");
   else if (open.panel === null) closePanel();
   if (typeof op.say === "string") st.narration = op.say.slice(0, 400);
+  // An op that went through clears an earlier refusal; a line an agent chose to say stays until it says another.
+  else if (st.narration.startsWith("Not applied: ")) st.narration = "";
   if (op.refresh) await refresh();
   draw();
   if (st.seat)

@@ -538,7 +538,11 @@ test("the team in a sentence: who works, who waits, what's finished; idle only w
   const none = { ok: true, items: [] };
   assert.equal(
     leadLine(team(seat("working"), seat("asked", "dev.b")), done(2), none).words,
-    "1 of 2 agents is working. 1 is waiting at a prompt. 2 pieces of work finished.",
+    "1 of 2 agents is working. 1 agent is waiting at a prompt. 2 pieces of work finished.",
+  );
+  assert.match(
+    leadLine(team(seat("prompt"), seat("prompt", "dev.b")), done(0), none).words,
+    /^2 agents are waiting at a prompt\./,
   );
   assert.equal(
     leadLine(team(seat("working"), seat("working", "dev.b")), done(0), none).words,
