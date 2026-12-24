@@ -82,6 +82,9 @@ async function readTeams() {
     st.rig = next;
     st.team = st.work = st.overhead = st.outcomes = null;
     st.seat = null;
+    // What changed is judged within one team: another team's seats share logical ids (orch.lead) but not their history.
+    seen.clear();
+    lit.clear();
   }
   return teams.ok;
 }
@@ -403,13 +406,16 @@ async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]
     if (todo.includes("teams")) {
       const was = st.rig;
       fresh.push(await readTeams());
-      // A newly shown team is read at once rather than at each schedule's next tick.
-      if (st.rig !== was)
+      // A newly shown team is drawn empty ("Reading your team…") at once, so its name never sits over the last team's rows, and read
+      // at once rather than at each schedule's next tick.
+      if (st.rig !== was) {
+        draw();
         for (const k of ["team", "work", "overhead", "outcomes"])
           if (!todo.includes(k) && !inFlight.has(k)) {
             todo.push(k);
             inFlight.add(k);
           }
+      }
     }
     fresh.push(
       ...(await Promise.all([

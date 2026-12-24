@@ -603,3 +603,18 @@ test("both queue reads ask for every rig, so the answer doesn't depend on whose 
   assert.equal(lists.length, 2);
   assert.ok(lists.every((a) => a.includes("--all-rigs")));
 });
+
+test("every route the page calls is one its provider declares, so the Studio routes it there and doesn't answer 404", () => {
+  const app = JSON.parse(fs.readFileSync(path.join(ROOT, "apps/observatory/app.json"), "utf8"));
+  const provider = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "providers/studio-observatory/provider.json"), "utf8"),
+  );
+  assert.deepEqual(Object.keys(app.calls).sort(), [...provider.verbs].sort());
+  // And the page itself calls nothing else of its own.
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  const used = new Set(page.match(/\/api\/observatory\/[a-z]+/g));
+  assert.deepEqual([...used].sort(), [...provider.verbs].sort());
+});
