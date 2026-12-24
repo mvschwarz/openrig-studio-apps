@@ -27,8 +27,8 @@ Everything comes from this machine's OpenRig, through its `rig` command:
 **Coordination overhead** is measured per model call, from each agent's own transcript: every call is weighted by its cost
 (input + 1.25 × cache write (5 min) + 2 × cache write (1 h) + 0.1 × cache read + 5 × output) and put in one class by what its
 tools did: production, coordination, orientation, or talking with a person. A call that only reads or thinks takes the class
-of the next thing it does. Overhead = (coordination + orientation) / everything. Only counts and times are read, never what
-an agent wrote. "How it's measured" on the page shows the definition, the limits and the per-agent table.
+of the next thing it does. Overhead = (coordination + orientation) / everything. Each call is classed from its tools'
+commands and paths as it is read; only the counts and times are kept, and nothing an agent wrote is stored or shown. "How it's measured" on the page shows the definition, the limits and the per-agent table.
 
 Read it as cost, not usefulness: coordination that saves rework still counts. A young team's figure moves a lot; the page
 says so below 100 calls. Codex agents use the same rules with lower per-call accuracy and are marked rough. Sub-agent runs

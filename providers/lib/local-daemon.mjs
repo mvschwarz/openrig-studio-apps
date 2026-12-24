@@ -7,10 +7,11 @@
 //   rig-error    it ran and failed, timed out, or didn't answer with JSON
 import { execFile } from "node:child_process";
 
-/** -> { ok: true, value } or { ok: false, reason, detail }. */
+/** -> { ok: true, value } or { ok: false, reason, detail }. A failed run also says whether `rig` didn't know the command
+ *  (unknownCommand: true, an older OpenRig) and carries the JSON it printed, if any (answer: a daemon's own error, e.g. { code, error }). */
 export function rigJson(args, { timeout = 6000, env = process.env, run = execFile } = {}) {
   return new Promise((resolve) => {
-    run("rig", args, { timeout, maxBuffer: 8 * 1024 * 1024, env }, (err, stdout) => {
+    run("rig", args, { timeout, maxBuffer: 8 * 1024 * 1024, env }, (err, stdout, stderr) => {
       if (err?.code === "ENOENT")
         return resolve({
           ok: false,
@@ -19,7 +20,21 @@ export function rigJson(args, { timeout = 6000, env = process.env, run = execFil
         });
       if (err) {
         const outcome = err.killed ? "timed out" : `failed with ${err.code || "an unknown error"}`;
-        return resolve({ ok: false, reason: "rig-error", detail: `rig ${args[0]} ${outcome}` });
+        let answer;
+        try {
+          answer = JSON.parse(String(stdout ?? ""));
+        } catch {
+          answer = undefined;
+        }
+        return resolve({
+          ok: false,
+          reason: "rig-error",
+          detail: `rig ${args[0]} ${outcome}`,
+          ...(!err.killed && /unknown command/i.test(String(stderr ?? ""))
+            ? { unknownCommand: true }
+            : {}),
+          ...(answer && typeof answer === "object" ? { answer } : {}),
+        });
       }
       try {
         resolve({ ok: true, value: JSON.parse(stdout) });

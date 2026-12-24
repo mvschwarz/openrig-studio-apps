@@ -9,6 +9,7 @@ import { rigJson } from "../lib/local-daemon.mjs";
 
 /** `rig ps --nodes --full` slows to 5 s while a team starts (measured 12-24); the page keeps its last answer meanwhile. */
 const SLOW_READ_MS = 15_000;
+const OVERHEAD_READ_MS = 35_000;
 
 /** A rig name as OpenRig accepts it, so a request can never put anything else on the `rig` command line. */
 export const RIG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -149,16 +150,20 @@ export async function overhead(rig, { since, until, buckets } = {}, { run = rigJ
       return { ok: false, reason: "bad-request", detail: "buckets must be 1 to 96" };
     args.push("--buckets", String(b));
   }
-  const r = await run(args, { timeout: 15000 });
+  // A first read of a team with long transcripts takes seconds; `rig telemetry overhead` waits up to 30 s for it.
+  const r = await run(args, { timeout: OVERHEAD_READ_MS });
   if (!r.ok) {
     // An OpenRig from before this read answers "unknown command": say that plainly rather than as a failure of the team.
-    return r.detail?.includes("telemetry")
-      ? {
-          ok: false,
-          reason: "not-supported",
-          detail: "this OpenRig doesn't measure coordination overhead yet; update OpenRig",
-        }
-      : failed(r);
+    if (r.unknownCommand)
+      return {
+        ok: false,
+        reason: "not-supported",
+        detail: "this OpenRig doesn't measure coordination overhead yet; update OpenRig",
+      };
+    // The daemon's own answer (no such team, a bad window, a read it couldn't make) says more than "rig failed".
+    if (typeof r.answer?.error === "string")
+      return { ok: false, reason: "rig-error", detail: r.answer.error.slice(0, 300) };
+    return failed(r);
   }
   if (!r.value || typeof r.value !== "object" || !r.value.team)
     return { ok: false, reason: "rig-error", detail: r.value?.error ?? "no reading" };

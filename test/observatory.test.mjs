@@ -286,10 +286,55 @@ test("overhead: passes the window and buckets through, and says plainly when Ope
         ok: false,
         reason: "rig-error",
         detail: "rig telemetry failed with 1",
+        unknownCommand: true,
       }),
     }),
   );
   assert.equal(old.reason, "not-supported");
+  // Every other failure says what it was, never "update OpenRig" (review-r1, 12-24): a timeout, and the daemon's own answer.
+  const fail = (r) => overhead("cafe", {}, recorded({ "telemetry overhead": async () => r }));
+  const slow = await fail({
+    ok: false,
+    reason: "rig-error",
+    detail: "rig telemetry timed out",
+    unknownCommand: false,
+  });
+  assert.equal(slow.reason, "rig-error");
+  assert.match(slow.detail, /timed out/);
+  const gone = await fail({
+    ok: false,
+    reason: "rig-error",
+    detail: "rig telemetry failed with 1",
+    unknownCommand: false,
+    answer: { code: "overhead_rig_not_found", error: 'no rig "cafe"' },
+  });
+  assert.deepEqual([gone.reason, gone.detail], ["rig-error", 'no rig "cafe"']);
+});
+
+test("rigJson: a failed run says whether the command was unknown and keeps the JSON the daemon printed", async () => {
+  const { rigJson } = await import("../providers/lib/local-daemon.mjs");
+  const fake = (err, stdout, stderr) => (cmd, args, opts, cb) => cb(err, stdout, stderr);
+  const old = await rigJson(["telemetry", "overhead"], {
+    run: fake(
+      Object.assign(new Error("x"), { code: 1 }),
+      "",
+      "error: unknown command 'overhead'\n",
+    ),
+  });
+  assert.equal(old.unknownCommand, true);
+  const daemon = await rigJson(["telemetry", "overhead"], {
+    run: fake(
+      Object.assign(new Error("x"), { code: 2 }),
+      '{"code":"overhead_read_unavailable","error":"Coordination overhead could not be read."}',
+      "",
+    ),
+  });
+  assert.equal(daemon.unknownCommand, undefined);
+  assert.equal(daemon.answer.code, "overhead_read_unavailable");
+  const killed = await rigJson(["ps"], {
+    run: fake(Object.assign(new Error("x"), { killed: true }), "", ""),
+  });
+  assert.deepEqual([killed.unknownCommand, killed.detail], [undefined, "rig ps timed out"]);
 });
 
 test("outcomes: only terminal closes by the team's agents count; handoffs are steps; Core's own rows and other teams' don't count", async () => {

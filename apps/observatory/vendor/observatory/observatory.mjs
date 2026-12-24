@@ -65,7 +65,12 @@ const q = (o) =>
   new URLSearchParams(
     Object.entries(o).filter(([, v]) => v !== undefined && v !== null),
   ).toString();
-const since = () => (st.overhead?.ok ? st.overhead.window.since : null);
+// What finished is read from the overhead window's start, or, when that read failed (an older OpenRig, a timeout), from when the
+// team started: Finished doesn't wait on the overhead read.
+const since = () =>
+  st.overhead?.ok
+    ? st.overhead.window.since
+    : (st.teams?.ok ? st.teams.teams.find((t) => t.name === st.rig)?.startedAt : null) || null;
 
 // A read that fails keeps the last good answer on screen (a slow `rig` while a team starts must not blank the page); the
 // Live mark then turns to "Last read" so the person sees it's not fresh. Each read says whether it brought a fresh answer.
@@ -292,7 +297,7 @@ function drawMethod() {
     ${CLASSES.map((c) => `<dt><i class="k-${c.key}" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px"></i>${esc(c.plain)}</dt><dd>${esc(c.says)}</dd>`).join("")}</dl>
     <p class="obs-note">${m.limits.map(esc).join(" ")}</p>
     <h2 style="margin-top:18px">This reading</h2>
-    <p class="obs-note">From each agent's own transcript on this machine, since ${esc(new Date(ov.window.since).toLocaleString())}; read ${esc(new Date(ov.observedAt).toLocaleTimeString())}. Only counts and times are read, never what was written.</p>
+    <p class="obs-note">From each agent's own transcript on this machine, since ${esc(new Date(ov.window.since).toLocaleString())}; read ${esc(new Date(ov.observedAt).toLocaleTimeString())}. Each call is classed from its tools as it is read; only counts and times are kept, and nothing an agent wrote is stored or shown.</p>
     <table><thead><tr><th>Seat</th><th>Calls</th>${CLASSES.map((c) => `<th>${esc(c.plain)}</th>`).join("")}<th>Overhead</th></tr></thead><tbody>${ov.seats
       .map((s) => {
         const o = seatOverheadWords(s);
