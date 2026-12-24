@@ -22,7 +22,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=e314c82410bd8aec7ba994b5edcd446baaa87f9eeb5fd8e2b3bb175ab22ae91b";
+} from "/vendor/observatory/model.mjs?v=2287d4eb6b98df40883246c186f72884a3bb4ad20e17a287c017ab7868f302ac";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -108,7 +108,8 @@ async function readOverhead() {
   return r.ok;
 }
 async function readOutcomes() {
-  const rig = st.rig, from = since();
+  const rig = st.rig,
+    from = since();
   if (!rig || !from) return;
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
   if (st.rig === rig) st.outcomes = keep(st.outcomes, r);

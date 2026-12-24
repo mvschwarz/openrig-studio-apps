@@ -231,7 +231,10 @@ test("team: each seat's state in Agents' terms, from Core's own arbitrated activ
   const by = Object.fromEntries(r.seats.map((s) => [s.logicalId, s.state.kind]));
   assert.deepEqual(by, { "orch.lead": "working", "dev.impl": "prompt", "dev.shell": "unknown" });
   // The time the words are about comes from Core's lastActivityAt, so "Working · 2 min" can show.
-  assert.equal(r.seats.find((s) => s.logicalId === "orch.lead").state.at, "2026-12-24T12:05:00.000Z");
+  assert.equal(
+    r.seats.find((s) => s.logicalId === "orch.lead").state.at,
+    "2026-12-24T12:05:00.000Z",
+  );
   assert.equal(seatState({ intentionallyStopped: true }).kind, "offline");
   // Agents words every needs-input seat "Waiting at a prompt" (a Codex model-switch or selection prompt included), never "Needs you".
   for (const reason of ["question", "selection_prompt", null])
@@ -421,7 +424,10 @@ test("state words match Studio's Agents pages", () => {
   assert.equal(stateWords({ kind: "idle", at: null }, now), "Idle");
   // The strip's axis uses the same clock as Agents (no leading zero), never a second format.
   const one = new Date(2026, 11, 24, 13, 5).toISOString();
-  assert.equal(clock(one), new Date(one).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+  assert.equal(
+    clock(one),
+    new Date(one).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+  );
   assert.equal(clock("not a time"), "");
   assert.equal(stateWords({ kind: "offline" }, now), "Offline");
   assert.equal(stateWords({ kind: "unknown" }, now), "Running");
