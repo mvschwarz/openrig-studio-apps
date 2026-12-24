@@ -1,0 +1,213 @@
+// Herdr's page, the pure parts: the rigs it offers, where each pane goes in Core's plan, names, why a pane can't take typing, the address,
+// and the drive ops (typing is never one). Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  W,
+  rigsOf,
+  rectsOf,
+  panesOf,
+  nameOf,
+  pageOf,
+  typeWhy,
+  routeOf,
+  hashOf,
+  changedSeats,
+  applyOp,
+} from "../vendor/herdr/layout.js";
+
+const pane = (seat) => ({
+  type: "pane",
+  seat,
+  label: seat.split("@")[0],
+  runtime: "claude-code",
+  readOnly: false,
+  remote: false,
+});
+// Core's 2x2 plan for three seats: two rows, the second with a blank.
+const PAGE = {
+  root: {
+    type: "split",
+    direction: "down",
+    ratio: 0.5,
+    first: {
+      type: "split",
+      direction: "right",
+      ratio: 0.5,
+      first: pane("team-lead@team"),
+      second: pane("team-r1@team"),
+    },
+    second: {
+      type: "split",
+      direction: "right",
+      ratio: 0.5,
+      first: pane("team-qa@team"),
+      second: { type: "blank" },
+    },
+  },
+  columns: 2,
+  rows: 2,
+};
+const AGENTS = [
+  {
+    id: "team-lead@team",
+    name: "Advisor",
+    rig: "team",
+    state: "running",
+    about: { thisMachine: true },
+  },
+  {
+    id: "team-r1@team",
+    name: "team-r1",
+    rig: "team",
+    state: "exited",
+    about: { thisMachine: true },
+  },
+  { id: "x-lead@alpha", name: "x-lead", rig: "alpha", state: "running", about: {} },
+  {
+    id: "far@elsewhere",
+    name: "far",
+    rig: "elsewhere",
+    state: "running",
+    about: { thisMachine: false },
+  },
+  { id: "chat-1", name: "Claude 1" },
+];
+
+test("the rigs on this machine, by name, with how many agents and how many run; agents elsewhere and rigless ones aren't rigs here", () => {
+  assert.deepEqual(rigsOf(AGENTS), [
+    { rig: "alpha", agents: 1, running: 1 },
+    { rig: "team", agents: 2, running: 1 },
+  ]);
+  assert.deepEqual(rigsOf(null), []);
+});
+
+test("Core's split tree becomes the panes' places, in reading order, as fractions of the page", () => {
+  const r = rectsOf(PAGE.root);
+  assert.deepEqual(
+    r.map(({ x, y, w, h, node }) => [x, y, w, h, node.seat ?? node.type]),
+    [
+      [0, 0, 0.5, 0.5, "team-lead@team"],
+      [0.5, 0, 0.5, 0.5, "team-r1@team"],
+      [0, 0.5, 0.5, 0.5, "team-qa@team"],
+      [0.5, 0.5, 0.5, 0.5, "blank"],
+    ],
+  );
+  // Core's equal strips: 1/3, then 1/2 of the rest, are three equal columns.
+  const three = rectsOf({
+    type: "split",
+    direction: "right",
+    ratio: 1 / 3,
+    first: pane("a@r"),
+    second: {
+      type: "split",
+      direction: "right",
+      ratio: 0.5,
+      first: pane("b@r"),
+      second: pane("c@r"),
+    },
+  });
+  assert.deepEqual(
+    three.map((x) => +x.w.toFixed(6)),
+    [0.333333, 0.333333, 0.333333],
+  );
+  assert.deepEqual(
+    panesOf(PAGE).map((n) => n.seat),
+    ["team-lead@team", "team-r1@team", "team-qa@team"],
+    "the phone's list: no blanks",
+  );
+  assert.deepEqual(
+    rectsOf({ type: "split", direction: "down", ratio: 9, first: null, second: pane("a@r") }).map(
+      (x) => x.h,
+    ),
+    [0.5],
+    "an odd ratio is half; a missing leaf is nothing",
+  );
+});
+
+test("a pane's name is Studio's name for the agent; the page holding a seat", () => {
+  assert.equal(nameOf("team-lead@team", AGENTS), "Advisor");
+  assert.equal(nameOf("team-qa@team", AGENTS), "team-qa", "not in the roster: the seat's own name");
+  const two = { pages: [PAGE, { root: pane("team-x@team") }] };
+  assert.equal(pageOf(two, "team-x@team"), 1);
+  assert.equal(pageOf(two, "nobody@team"), 0);
+});
+
+test("why a pane can't take typing, in the Terminal tab's own terms; nothing when it can", () => {
+  assert.equal(typeWhy({ type: true, typing: "on" }, pane("a@r"), "Advisor"), "");
+  assert.equal(
+    typeWhy({ type: false, typing: "gone" }, pane("a@r"), "Advisor"),
+    W.typeOff.gone("Advisor"),
+  );
+  assert.equal(
+    typeWhy({ type: false, typing: "unknown" }, pane("a@r"), "Advisor"),
+    W.typeOff.unknown("Advisor"),
+  );
+  assert.equal(typeWhy({ type: false }, pane("a@r"), "Advisor"), W.typeOff.off());
+  assert.equal(
+    typeWhy({ type: true }, { ...pane("a@r"), readOnly: true }, "Advisor"),
+    W.typeOff.readOnly("Advisor"),
+  );
+});
+
+test("a rig with nothing running says so by name, never that no rig runs", () => {
+  assert.match(W.rigQuiet("pr-review-notes"), /None of pr-review-notes's agents is running/);
+  assert.doesNotMatch(W.rigQuiet("x"), /No rig/);
+});
+
+test("the address round-trips; a missing or odd part is empty", () => {
+  assert.deepEqual(routeOf(hashOf({ rig: "team", seat: "team-lead@team", page: 1 })), {
+    rig: "team",
+    seat: "team-lead@team",
+    page: 1,
+  });
+  assert.deepEqual(routeOf("#page=-3&rig="), { rig: "", seat: "", page: 0 });
+  assert.equal(hashOf({}), "#");
+});
+
+test("a re-plan rebuilds only the seats that came or went", () => {
+  const before = { pages: [PAGE] },
+    after = {
+      pages: [
+        {
+          root: {
+            type: "split",
+            direction: "right",
+            ratio: 0.5,
+            first: pane("team-lead@team"),
+            second: pane("team-new@team"),
+          },
+        },
+      ],
+    };
+  assert.deepEqual(changedSeats(before, after), {
+    added: ["team-new@team"],
+    removed: ["team-r1@team", "team-qa@team"],
+  });
+  assert.deepEqual(changedSeats(null, before).removed, []);
+});
+
+test("drive ops show and focus; an unknown rig or agent is refused, and typing is never an op", () => {
+  const rigs = rigsOf(AGENTS);
+  assert.deepEqual(applyOp({ op: "show-rig", rig: "team" }, { rigs }), { rig: "team" });
+  assert.deepEqual(applyOp({ op: "focus", seat: "team-lead@team" }, { rigs }), {
+    rig: "team",
+    seat: "team-lead@team",
+    focus: true,
+  });
+  assert.deepEqual(applyOp({ op: "watch", seat: "team-lead@team" }, { rigs }), {
+    rig: "team",
+    seat: "team-lead@team",
+    focus: false,
+  });
+  assert.match(applyOp({ op: "show-rig", rig: "nope" }, { rigs }).refused, /No rig called nope/);
+  assert.match(
+    applyOp({ op: "focus", seat: "far@elsewhere" }, { rigs }).refused,
+    /No agent called/,
+  );
+  assert.match(
+    applyOp({ op: "type", seat: "team-lead@team", text: "rm -rf /" }, { rigs }).refused,
+    /Only the person types/,
+  );
+  assert.match(applyOp(null).refused, /Not an op/);
+});

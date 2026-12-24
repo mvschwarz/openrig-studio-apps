@@ -35,6 +35,7 @@ test("the public set is exactly these apps and providers", () => {
     "content",
     "files",
     "hello",
+    "herdr",
     "rig-architect",
     "terminal",
   ]);

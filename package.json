@@ -31,7 +31,8 @@
       "content",
       "terminal",
       "accounts",
-      "rig-architect"
+      "rig-architect",
+      "herdr"
     ]
   },
   "devDependencies": {
@@ -47,6 +48,7 @@
     "apps/terminal/",
     "apps/accounts/",
     "apps/rig-architect/",
+    "apps/herdr/",
     "providers/lib/",
     "providers/studio-rig-architect/",
     "providers/studio-host/",

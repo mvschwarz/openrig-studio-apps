@@ -8,3 +8,4 @@ Third-party software included in this package, each with its licence beside it:
 - marked 12.0.2 (MIT; the original Markdown's BSD licence): apps/files/vendor/marked/ (LICENSE.md, PROVENANCE.md).
 - Lucide icons (ISC; the icons derived from Feather, MIT): apps/files/vendor/kit/icons/ (LICENSE) and the drawings in
   apps/files/vendor/kit/icons.mjs.
+- xterm.js 5.5.0 (MIT): apps/herdr/vendor/herdr/xterm.js and xterm.css (LICENSE-xterm; VERSION-xterm names the source).

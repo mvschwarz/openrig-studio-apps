@@ -1,0 +1,19 @@
+{
+  "manifest_version": 1,
+  "id": "herdr",
+  "name": "Herdr",
+  "summary": "Every agent's terminal on one screen, in Herdr's layout: a tab per rig, a grid of live panes. Watch any of them, type into one, open its page.",
+  "readme": "README.md",
+  "category": "studio",
+  "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
+  "surface": {
+    "entry": "app/herdr.html",
+    "path": "/surfaces/herdr.html",
+    "glyph": "▦",
+    "icon": "app-seats",
+    "hint": "every agent's terminal, side by side"
+  },
+  "vendor": ["herdr", "theme16"],
+  "_calls_note": "No provider. On an OpenRig Core Studio: the Studio's /api/studio/agents (the roster), /api/studio/terminal/layout?rig= (Core's own Herdr plan for that rig, its tmux commands left out), and per agent /api/studio/agents/<seat>/terminal and its /terminal/ws socket, with the Studio's own Watch and Type rules. On a Studio that runs Herdr in the browser instead (its /api/studio/place names team), the app shows /team/.",
+  "_drive_note": "An agent beside the app shows and focuses panes through the Studio's drive channel (surface herdr): show-rig {rig}, focus {seat}, watch {seat}. Typing is never a drive op: only the person types into an agent's terminal here."
+}

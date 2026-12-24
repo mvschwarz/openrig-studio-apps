@@ -13,6 +13,8 @@ export default [
       "apps/content/vendor/codemirror-6.44.3/",
       // Copied unchanged from OpenRig Core (its header says so), kept byte for byte so it stays easy to keep in step.
       "apps/rig-architect/vendor/rig-architect/graph-canvas.js",
+      "apps/herdr/vendor/herdr/xterm.js",
+      "apps/herdr/vendor/herdr/term-socket.js",
     ],
   },
   js.configs.recommended,

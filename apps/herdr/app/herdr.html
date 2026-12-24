@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Herdr</title>
+<!-- Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+     Every agent's terminal on one screen, in Herdr's layout: a tab per rig, pages of 16, a near-square grid of equal panes. The layout
+     is OpenRig Core's own plan (the one Herdr draws), read through the Studio; each pane is the Studio's own terminal for that agent,
+     with its Watch and Type rules. Where the Studio is one that runs Herdr in the browser instead, the app shows that. -->
+<link rel="stylesheet" href="/vendor/theme16/tokens.css?v=2de20b50f60bf91e2cdcbaea2649c5a2628168eedc5afd3e77509f5ebc407a0a">
+<link rel="stylesheet" href="/vendor/herdr/xterm.css?v=ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6">
+<style>
+  .or-app { --c-base:var(--or-base, #121212); --c-bg:var(--or-bg, #151513); --c-text:var(--or-text, #ece9e2); --c-muted:var(--or-muted, #a19d94);
+    --c-line:var(--or-line, #2c2b28); --c-panel:var(--or-panel, #1c1b19); --c-signal:var(--or-signal, #f39a4a); --c-ok:var(--or-ok, #a6d189);
+    --c-warn:var(--or-wait, #e5c07b); --c-bad:var(--or-danger, #e5907b); --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+    --c-mono:var(--or-mono, ui-monospace, Menlo, monospace); color-scheme:dark; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--c-base); color:var(--c-text); font:14px/1.45 var(--c-sans); height:100vh; display:flex; flex-direction:column; }
+  header.top { flex:none; display:flex; align-items:center; gap:8px; padding:10px 16px; box-shadow:inset 0 -1px 0 var(--c-line); flex-wrap:wrap; }
+  header.top h1 { margin:0 8px 0 0; font-size:17px; font-weight:600; }
+  .tabs { display:flex; gap:4px; flex-wrap:wrap; }
+  .btn { font:inherit; font-size:13px; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:6px; padding:4px 10px; cursor:pointer; text-decoration:none; }
+  .btn:hover { border-color:var(--c-muted); } .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .btn[aria-pressed="true"] { border-color:var(--c-signal); background:var(--c-bg); }
+  .btn .n { color:var(--c-muted); margin-left:6px; font-variant-numeric:tabular-nums; }
+  .pages { margin-left:auto; display:flex; gap:4px; align-items:center; color:var(--c-muted); font-size:13px; }
+  :focus-visible { outline:2px solid var(--c-signal); outline-offset:2px; }
+  main { flex:1 1 auto; min-height:0; position:relative; }
+  .say { margin:0; padding:32px 24px; color:var(--c-muted); max-width:640px; }
+  .say .btn { margin-left:8px; }
+  #grid { position:absolute; inset:6px; }
+  .pane { position:absolute; padding:3px; }
+  .pane > .box { position:relative; height:100%; display:flex; flex-direction:column; border:1px solid var(--c-line); border-radius:6px; background:#0d0d0c; overflow:hidden; }
+  .pane.typing > .box { border-color:var(--c-signal); }
+  .pane.focus { z-index:3; }
+  .head { flex:none; display:flex; align-items:center; gap:6px; padding:3px 6px 3px 8px; background:var(--c-panel); box-shadow:inset 0 -1px 0 var(--c-line); font-size:12px; min-width:0; }
+  .head b { font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--c-muted); } .dot.running { background:var(--c-ok); } .dot.attention { background:var(--c-warn); }
+  .head .sp { flex:1; }
+  .head .btn { font-size:11px; padding:1px 7px; }
+  .head a { color:var(--c-muted); font-size:11px; white-space:nowrap; } .head a:hover { color:var(--c-text); }
+  .term { flex:1; min-height:0; overflow:hidden; display:flex; align-items:flex-start; justify-content:center; padding:2px; }
+  .note { position:absolute; left:8px; right:8px; bottom:8px; padding:6px 8px; border-radius:6px; background:var(--or-popover, #1d1d1a); box-shadow:0 0 0 1px var(--c-line);
+    font-size:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .note[hidden] { display:none; }
+  .blank > .box { border-style:dashed; background:transparent; }
+  .remote { padding:12px; color:var(--c-muted); font-size:12px; }
+  #absent { flex:none; margin:0; padding:6px 16px 10px; color:var(--c-muted); font-size:12px; }
+  #absent:empty { display:none; }
+  #team { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  /* A phone shows one pane at a time: a strip of the rig's agents to switch between, and that pane full width. */
+  #strip { display:none; }
+  @media (max-width: 760px) {
+    header.top { padding:8px 12px; } .pages { margin-left:0; }
+    #strip { display:flex; flex:none; gap:6px; overflow-x:auto; padding:8px 12px; box-shadow:inset 0 -1px 0 var(--c-line); }
+    #strip .btn { flex:none; padding:6px 12px; font-size:14px; }
+    #grid { inset:0; }
+    .pane { display:none; } .pane.shown { display:block; left:0 !important; top:0 !important; width:100% !important; height:100% !important; padding:6px; }
+    .head { font-size:14px; padding:6px 8px; } .head .btn { font-size:13px; padding:4px 10px; } .head a { font-size:13px; }
+  }
+</style>
+</head>
+<body class="or-app">
+<header class="top">
+  <h1>Herdr</h1>
+  <div class="tabs" id="rigs" role="tablist" aria-label="Rigs"></div>
+  <div class="pages" id="pages"></div>
+</header>
+<nav id="strip" aria-label="This rig's agents"></nav>
+<main id="main"><div id="grid"></div></main>
+<p id="absent" role="status"></p>
+<script src="/vendor/herdr/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"></script>
+<script type="module">
+import { W, rigsOf, rectsOf, panesOf, nameOf, pageOf, typeWhy, routeOf, hashOf, changedSeats, applyOp } from "/vendor/herdr/layout.js?v=bef971598ce125325ba66c8f830043b7c117afe71fa093bb6f2b407f745a3f6f";
+import { termConnection } from "/vendor/herdr/term-socket.js?v=63212a93f6201c2736b9326e9251045e841d1670194aa6bbcabad91f0cb583f3";
+
+const SURFACE = "herdr";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const api = async (p, opts) => { try { const r = await fetch(p, { cache: "no-store", ...opts }); return { status: r.status, body: await r.json().catch(() => null) }; } catch { return { status: 0, body: null }; } };
+const phone = () => matchMedia("(max-width: 760px)").matches;
+// The address (#rig=…&seat=…): the frame's own, else the Studio page's around it ("Open in Herdr" links put it there; the frame is
+// this Studio's own page, so it can read it). A Studio that passes the address into the frame needs only the first.
+const outer = () => { try { return window.parent !== window ? window.parent.location.hash : ""; } catch { return ""; } };
+const wanted = () => routeOf(location.hash.length > 1 ? location.hash : outer());
+const MONO = getComputedStyle(document.body).getPropertyValue("--c-mono") || "ui-monospace, Menlo, monospace";
+
+const state = { agents: [], rigs: [], layout: null, rig: "", page: 0, seat: "", focus: "", typing: "" };
+/** Live panes by seat: { el, term, conn, info, pane, ro } — a pane keeps its terminal across re-plans. */
+const live = new Map();
+
+function say(html) { $("grid").innerHTML = `<p class="say">${html}</p>`; for (const s of [...live.keys()]) drop(s); }
+
+// ---- which kind of Studio this is: OpenRig Core's (its terminal routes), or one that runs Herdr in the browser (/team/)
+async function begin() {
+  const core = await api("/api/studio/terminal/herdr");
+  if (core.status === 200 && core.body && "herdr" in core.body) return coreStudio();
+  const place = await api("/api/studio/place");
+  if (place.body?.team) {
+    $("rigs").innerHTML = ""; $("main").innerHTML = `<iframe id="team" title="${esc(W.teamLine)}" src="${esc(place.body.team)}"></iframe>`;
+    return;
+  }
+  say(esc(W.nothing));
+}
+
+async function coreStudio() {
+  const r = await api("/api/studio/agents");
+  state.agents = Array.isArray(r.body?.agents) ? r.body.agents : [];
+  state.rigs = rigsOf(state.agents);
+  const want = wanted();
+  if (!state.rig) state.rig = state.rigs.some((x) => x.rig === want.rig) ? want.rig : state.rigs[0]?.rig ?? "";
+  if (!state.seat && want.seat) state.seat = want.seat;
+  drawRigs();
+  if (!state.rigs.length) return say(esc(W.noRigs));
+  await loadLayout({ page: want.page });
+}
+
+function drawRigs() {
+  $("rigs").innerHTML = state.rigs.map((r) => `<button class="btn" type="button" role="tab" data-rig="${esc(r.rig)}" aria-pressed="${r.rig === state.rig}">${esc(r.rig)}<span class="n">${r.running}/${r.agents}</span></button>`).join("");
+}
+$("rigs").addEventListener("click", (e) => { const b = e.target.closest("[data-rig]"); if (b) showRig(b.dataset.rig); });
+
+async function showRig(rig, { seat = "", focus = false } = {}) {
+  if (rig !== state.rig) { state.rig = rig; state.layout = null; state.typing = ""; for (const s of [...live.keys()]) drop(s); }
+  state.seat = seat; state.focus = focus ? seat : "";
+  drawRigs(); await loadLayout();
+}
+
+async function loadLayout({ page } = {}) {
+  if (!state.rig) return;
+  if (!state.layout) $("grid").innerHTML = `<p class="say">${esc(W.loading)}</p>`;
+  const r = await api(`/api/studio/terminal/layout?${new URLSearchParams({ rig: state.rig })}`);
+  if (r.status !== 200 || !r.body?.ok) {
+    if (!state.layout) say(`${esc(r.body?.why || W.unread)} <button class="btn" type="button" data-retry>${esc(W.again)}</button>`);
+    return;
+  }
+  const before = state.layout;
+  state.layout = r.body;
+  for (const s of changedSeats(before, r.body).removed) drop(s);
+  const n = r.body.pages.length;
+  state.page = Math.min(Math.max(0, page ?? (state.seat ? pageOf(r.body, state.seat) : state.page)), Math.max(0, n - 1));
+  draw();
+}
+$("main").addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) loadLayout(); });
+
+function draw() {
+  const L = state.layout; if (!L) return;
+  const pages = L.pages.length;
+  $("pages").innerHTML = pages > 1 ? `${esc(W.page(state.page + 1, pages))} ${L.pages.map((_, i) => `<button class="btn" type="button" data-page="${i}" aria-pressed="${i === state.page}">${i + 1}</button>`).join("")}` : "";
+  const page = L.pages[state.page];
+  const rects = rectsOf(page?.root);
+  const panes = rects.filter((x) => x.node.type === "pane");
+  const gone = (L.absent ?? []).map((a) => nameOf(a.seat, state.agents));
+  $("absent").textContent = gone.length ? W.absent(gone.join(", ")) : "";
+  // A rig whose agents are all stopped: say so (and who isn't shown), never "no rig".
+  if (!panes.length) { say(esc(W.rigQuiet(state.rig))); $("strip").innerHTML = ""; return; }
+  const grid = $("grid");
+  if (grid.querySelector(".say")) grid.innerHTML = "";
+  const shown = new Set();
+  for (const rc of rects) {
+    const n = rc.node, key = n.type === "pane" ? n.seat : `blank-${rc.x}-${rc.y}`;
+    let el = n.type === "pane" ? live.get(n.seat)?.el : grid.querySelector(`[data-blank="${CSS.escape(key)}"]`);
+    if (!el) el = n.type === "pane" ? mountPane(n) : Object.assign(document.createElement("div"), { className: "pane blank", innerHTML: '<div class="box"></div>' });
+    if (n.type !== "pane") el.dataset.blank = key;
+    const big = state.focus && n.seat === state.focus;
+    Object.assign(el.style, big ? { left: "0", top: "0", width: "100%", height: "100%" } : { left: `${rc.x * 100}%`, top: `${rc.y * 100}%`, width: `${rc.w * 100}%`, height: `${rc.h * 100}%` });
+    el.classList.toggle("focus", !!big); el.hidden = !!state.focus && !big;
+    if (!el.isConnected) grid.append(el);
+    shown.add(el);
+  }
+  for (const el of [...grid.children]) if (!shown.has(el)) { if (el.dataset.seat) drop(el.dataset.seat); else el.remove(); }
+  // A phone: one pane, chosen from the strip (the seat asked for, else the first).
+  const seats = panes.map((x) => x.node.seat);
+  if (!seats.includes(state.seat)) state.seat = seats[0];
+  $("strip").innerHTML = seats.map((s) => `<button class="btn" type="button" data-show="${esc(s)}" aria-pressed="${s === state.seat}">${esc(nameOf(s, state.agents))}</button>`).join("");
+  for (const [s, p] of live) p.el.classList.toggle("shown", s === state.seat);
+  if (location.hash !== hashOf({ rig: state.rig, seat: state.seat, page: state.page })) history.replaceState(null, "", hashOf({ rig: state.rig, seat: state.seat, page: state.page }));
+  requestAnimationFrame(() => { for (const p of live.values()) fit(p); });
+}
+$("pages").addEventListener("click", (e) => { const b = e.target.closest("[data-page]"); if (b) { state.page = Number(b.dataset.page); state.seat = ""; draw(); } });
+$("strip").addEventListener("click", (e) => { const b = e.target.closest("[data-show]"); if (b) { state.seat = b.dataset.show; draw(); } });
+
+// ---- one pane: the Studio's own terminal for that agent
+function agentOf(seat) { return state.agents.find((a) => a.id === seat); }
+function mountPane(n) {
+  const name = nameOf(n.seat, state.agents), a = agentOf(n.seat);
+  const el = document.createElement("div");
+  el.className = "pane"; el.dataset.seat = n.seat;
+  el.innerHTML = `<div class="box"><div class="head"><span class="dot ${esc(a?.state === "running" ? "running" : a?.about?.needsInput || a?.about?.signinNeeded ? "attention" : "")}"></span>`
+    + `<b title="${esc(n.seat)}">${esc(name)}</b><span class="sp"></span>`
+    + `<button class="btn" type="button" data-mode="watch" aria-pressed="true">${esc(W.watch)}</button><button class="btn" type="button" data-mode="type" aria-pressed="false">${esc(W.type)}</button>`
+    + `<a href="/agents/${encodeURIComponent(n.seat)}" target="_top">${esc(W.open)}</a></div>`
+    + (n.remote ? `<div class="remote">${esc(W.remote)}</div>` : `<div class="term"></div>`)
+    + `<div class="note" role="status" hidden></div></div>`;
+  const p = { el, term: null, conn: null, info: null, pane: n, ro: null, name };
+  live.set(n.seat, p);
+  if (!n.remote) start(p);
+  return el;
+}
+
+async function start(p) {
+  const r = await api(`/api/studio/agents/${encodeURIComponent(p.pane.seat)}/terminal`);
+  if (!live.has(p.pane.seat)) return;
+  p.info = r.body ?? {};
+  if (r.status !== 200 || !p.info.ws) { note(p, esc(r.body?.why || W.noTerminals)); return; }
+  const g = p.info.geometry, cols = Number(g?.cols) || 90, rows = Number(g?.rows) || 30;
+  // Global from xterm.js (vendored, loaded before this module).
+  p.term = new window.Terminal({ cols, rows, disableStdin: true, convertEol: false, cursorBlink: false, cursorStyle: "block", scrollback: 2000,
+    fontFamily: MONO, fontSize: 12, lineHeight: 1, theme: { background: "#0d0d0c", foreground: "#e6e3dc" } });
+  p.term.open(p.el.querySelector(".term"));
+  connect(p, false);
+  p.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => fit(p)) : null;
+  p.ro?.observe(p.el.querySelector(".term"));
+  fit(p);
+}
+
+/** Type or Watch: a new socket either way, so input is taken only by a socket opened for typing (term-socket.js). */
+function connect(p, typing) {
+  p.conn?.close();
+  p.term.options.disableStdin = !typing; p.term.options.cursorBlink = typing;
+  p.conn = termConnection({
+    connect: () => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${p.info.ws}`),
+    term: p.term, typing,
+    onState: (s, info) => {
+      if (!live.has(p.pane.seat)) return;
+      if (s === "open") { note(p, ""); return; }
+      if (s === "connecting") { note(p, esc(W.connecting)); return; }
+      note(p, `<span>${esc(info?.everOpened ? W.down(p.name) : W.never(p.name))}</span><button class="btn" type="button" data-reconnect>${esc(W.reconnect)}</button>`);
+    },
+  });
+  p.el.classList.toggle("typing", typing);
+  for (const b of p.el.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String((b.dataset.mode === "type") === typing));
+}
+
+function note(p, html) { const n = p.el.querySelector(".note"); n.innerHTML = html; n.hidden = !html; }
+
+/** The terminal at the agent's own size, scaled to the pane: the font shrinks or grows so the whole screen fits (4-15 px). */
+function fit(p) {
+  if (!p.term) return;
+  const box = p.el.querySelector(".term"), scr = p.el.querySelector(".xterm-screen");
+  if (!box || !scr || !box.clientWidth || !scr.clientWidth) return;
+  const f = p.term.options.fontSize, k = Math.min((box.clientWidth - 4) / scr.clientWidth, (box.clientHeight - 4) / scr.clientHeight);
+  const next = Math.max(4, Math.min(15, Math.floor(f * k * 4) / 4));
+  if (Math.abs(next - f) >= 0.25) { p.term.options.fontSize = next; requestAnimationFrame(() => fit(p)); }
+}
+
+function drop(seat) {
+  const p = live.get(seat); if (!p) return;
+  live.delete(seat); p.conn?.close(); p.ro?.disconnect(); try { p.term?.dispose(); } catch { /* gone */ }
+  p.el.remove(); if (state.typing === seat) state.typing = "";
+}
+
+// Watch / Type / Reconnect on a pane. One pane takes typing at a time: choosing Type on another puts the first back to Watch.
+$("grid").addEventListener("click", (e) => {
+  const el = e.target.closest(".pane"); const p = el && live.get(el.dataset.seat); if (!p) return;
+  if (e.target.closest("[data-reconnect]")) { p.conn?.reconnect(); return; }
+  const m = e.target.closest("[data-mode]")?.dataset.mode; if (!m || !p.term) return;
+  if (m === "watch") { if (state.typing === p.pane.seat) { state.typing = ""; connect(p, false); } return; }
+  const why = typeWhy(p.info, p.pane, p.name);
+  if (why) { note(p, esc(why)); setTimeout(() => { if (p.el.querySelector(".note").textContent === why) note(p, ""); }, 5000); return; }
+  const was = live.get(state.typing); if (was && was !== p) connect(was, false);
+  state.typing = p.pane.seat; connect(p, true); p.term.focus();
+});
+// Double-click a pane's header: that pane large (again: back to the grid). Escape too.
+$("grid").addEventListener("dblclick", (e) => { const el = e.target.closest(".head")?.closest(".pane"); if (!el) return; state.focus = state.focus === el.dataset.seat ? "" : el.dataset.seat; draw(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && state.focus && !state.typing) { state.focus = ""; draw(); } });
+const followHash = () => { const r = wanted(); if (r.rig && (r.rig !== state.rig || (r.seat && r.seat !== state.seat))) showRig(r.rig, { seat: r.seat }); };
+addEventListener("hashchange", followHash);
+try { if (window.parent !== window) window.parent.addEventListener("hashchange", () => { history.replaceState(null, "", "#"); followHash(); }); } catch { /* another origin: only the frame's own address */ }
+matchMedia("(max-width: 760px)").addEventListener?.("change", () => draw());
+
+// Core's plan follows the rig: a seat that starts or stops joins or leaves the grid; the others keep their live terminals.
+async function follow() {
+  if (!document.hidden && state.rig) {
+    const r = await api("/api/studio/agents");
+    if (Array.isArray(r.body?.agents)) { state.agents = r.body.agents; state.rigs = rigsOf(state.agents); drawRigs(); }
+    await loadLayout();
+  }
+  setTimeout(follow, 10_000);
+}
+
+// ---- the agent beside the app: the Studio's drive channel for this surface (the newest op wins; ops from before the page loaded are skipped)
+let marker = null, applied = 0, baseline = true;
+async function poll() {
+  const q = new URLSearchParams({ surface: SURFACE, ...(marker ? { since: marker } : {}), ...(applied ? { applied: String(applied) } : {}) });
+  const r = await api(`/api/drive?${q}`);
+  const b = r.body ?? {};
+  if (r.status === 200 && b.changed !== false && b.op) {
+    const gen = Number(b.op.gen) || 0;
+    if (!baseline && gen > applied) {
+      const out = applyOp(b.op, { rigs: state.rigs });
+      if (out.rig) await showRig(out.rig, { seat: out.seat ?? "", focus: !!out.focus });
+      if (out.seat && !out.focus && state.typing === out.seat) { const p = live.get(out.seat); if (p) { state.typing = ""; connect(p, false); } }
+    }
+    applied = Math.max(applied, gen);
+  }
+  if (r.status === 200) { marker = b.marker ?? marker; baseline = false; }
+  setTimeout(poll, r.status === 404 || r.status === 0 ? 5000 : 1000);
+}
+
+await begin();
+setTimeout(follow, 10_000);
+poll();
+</script>
+</body>
+</html>
