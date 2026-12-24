@@ -135,13 +135,21 @@ function setTeam(team, note) {
   state.fresh = new Set((team?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)).filter((k) => prev && !before.has(k)));
   if (state.start && state.start.name !== team?.name) { state.start = null; state.states = {}; }
   post("/api/rig-architect/team", { team });
+  // The last team's problems aren't this team's: clear them until OpenRig has checked this one (a check can take seconds).
+  state.problems = []; state.ready = false; state.checking = !!team;
+  checkSeq++;
   clearTimeout(checkTimer);
   checkTimer = setTimeout(check, 400);
   draw();
 }
+let checkSeq = 0;
 async function check() {
   if (!state.team) return;
-  const c = await post("/api/rig-architect/check", { team: state.team });
+  const seq = ++checkSeq, team = state.team;
+  const c = await post("/api/rig-architect/check", { team });
+  // A newer team (or a newer check) came while this one was out: its answer is about a team that's no longer drawn.
+  if (seq !== checkSeq || state.team !== team) return;
+  state.checking = false;
   state.problems = c.ok ? c.problems ?? [] : [c.why || "OpenRig couldn't check this team just now."];
   state.ready = !!c.ready;
   draw();
@@ -195,7 +203,7 @@ function drawStart() {
     return;
   }
   el.innerHTML = `<button class="btn primary" type="button" data-act="ask" ${state.ready ? "" : "disabled"}>Start it</button>`
-    + (state.ready ? "" : `<p class="meta">It can start once the list above is clear.</p>`);
+    + (state.ready ? "" : `<p class="meta">${state.checking ? "Checking this team…" : "It can start once the list above is clear."}</p>`);
 }
 
 // ---- starting (only ever the person's own click)
