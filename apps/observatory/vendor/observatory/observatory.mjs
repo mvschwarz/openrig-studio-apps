@@ -11,6 +11,8 @@ import {
   callsOf,
   clock,
   doing,
+  focusKey,
+  focusTarget,
   inOrder,
   leadLine,
   outcomesLine,
@@ -22,7 +24,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=38ed76c7b1c7e9d8bde6425b2cad8782017f58e101f391a69a3cace90d1551f9";
+} from "/vendor/observatory/model.mjs?v=894542cacd53af49d21979b9e69fa6fae652b497e334bd978c4882643f13426f";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -275,7 +277,7 @@ function drawSeats() {
     const tookUp = changed(`task ${s.logicalId}`, task) && !!task;
     return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}${plain ? " plain" : ""}${glow(`seat ${s.logicalId}`, now, started || tookUp)}" data-seat="${esc(s.logicalId)}">
       <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(rest.join(".") || pod)}${rest.length ? `<small>${esc(pod)}</small>` : ""}</div></div>
-      <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
+      <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top" data-focus="agent">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
       <div class="obs-stripcell">${stripHtml}</div>
       <div class="obs-ov">${o.value ? `${young ? "" : `${esc(o.value)} overhead`}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
     </div>`;
@@ -334,22 +336,25 @@ function drawNarration() {
 
 // Where keyboard focus was, said so it survives a redraw: an element with an id, or the nth focusable inside a seat's row (a strip
 // bucket, the agent link). The redraws replace the markup every few seconds, and without this a keyboard user is thrown out each time.
-const FOCUSABLE = "a[href], button, select, [tabindex]";
+// Each control is found again by its own key (focusKey in model.mjs), never by its position: a row that gains a link before its
+// buckets (an agent waiting at a prompt) would otherwise move focus onto a different control.
 function focusSpot() {
   const el = document.activeElement;
   if (!el || el === document.body) return null;
-  if (el.id) return { id: el.id };
   const row = el.closest?.(".obs-row[data-seat]");
-  if (row) return { seat: row.dataset.seat, n: [...row.querySelectorAll(FOCUSABLE)].indexOf(el) };
-  return null;
+  return focusKey({
+    id: el.id,
+    i: el.dataset?.i,
+    focus: el.dataset?.focus,
+    seat: row?.dataset.seat,
+  });
 }
 function refocus(spot) {
   if (!spot || (document.activeElement && document.activeElement !== document.body)) return;
-  const el = spot.id
-    ? document.getElementById(spot.id)
-    : document
-        .querySelector(`.obs-row[data-seat="${CSS.escape(spot.seat)}"]`)
-        ?.querySelectorAll(FOCUSABLE)[spot.n];
+  const { id, row, within } = focusTarget(spot);
+  const el = id
+    ? document.getElementById(id)
+    : document.querySelector(`.obs-row[data-seat="${CSS.escape(row)}"]`)?.querySelector(within);
   el?.focus({ preventScroll: true });
 }
 

@@ -27,6 +27,8 @@ import {
   bucketWords,
   outcomesLine,
   leadLine,
+  focusKey,
+  focusTarget,
   inOrder,
   doing,
   upFor,
@@ -760,4 +762,34 @@ test("Finished with no start time says it's waiting for one, not 'Reading…'", 
     outcomesLine({ ok: false, reason: "no-start" }),
     "Waiting to learn when this team started; what it finished shows from then.",
   );
+});
+
+test("keyboard focus is found again by the control's own key, never by its position in the row", () => {
+  // A bucket keeps its index whatever comes before it in the row (an agent waiting at a prompt gains a link first).
+  const bucket = focusKey({ i: "5", seat: "dev.impl" });
+  assert.deepEqual(bucket, { seat: "dev.impl", i: 5 });
+  assert.deepEqual(focusTarget(bucket), { row: "dev.impl", within: '[data-i="5"]' });
+  const link = focusKey({ focus: "agent", seat: "dev.impl" });
+  assert.deepEqual(focusTarget(link), { row: "dev.impl", within: '[data-focus="agent"]' });
+  assert.deepEqual(focusTarget(focusKey({ id: "close-method", seat: "x" })), {
+    id: "close-method",
+  });
+  // No key, no guess: focus isn't moved back at all.
+  assert.equal(focusKey({ seat: "dev.impl" }), null);
+  assert.equal(focusKey({ i: "5" }), null, "a bucket outside a seat row has no key");
+  assert.equal(focusKey({ i: "x]", seat: "a" }), null);
+  assert.equal(focusKey({ focus: 'a"]', seat: "a" }), null);
+});
+
+test("the page marks the agent link with its own key and restores focus by key, not by position", () => {
+  const page = fs.readFileSync(
+    path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../apps/observatory/vendor/observatory/observatory.mjs",
+    ),
+    "utf8",
+  );
+  assert.match(page, /target="_top" data-focus="agent"/);
+  assert.match(page, /data-i="\$\{i\}"/);
+  assert.doesNotMatch(page, /querySelectorAll\(FOCUSABLE\)\[/, "no positional lookup");
 });

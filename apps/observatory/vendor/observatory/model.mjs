@@ -293,6 +293,26 @@ export function outcomesLine(o) {
   return `${head}${steps}.${o.complete ? "" : " Showing the most recent; there are more."}`;
 }
 
+/**
+ * Where keyboard focus is, as a key that survives a redraw: an element's own id, else inside a seat's row a strip bucket by its
+ * index (data-i) or a control by its own name (data-focus). Anything else has no key, and focus isn't moved back (never by position).
+ */
+export function focusKey({ id, i, focus, seat } = {}) {
+  if (id) return { id };
+  if (!seat) return null;
+  if (i !== undefined && /^\d{1,3}$/.test(String(i))) return { seat, i: Number(i) };
+  if (focus && /^[a-z-]{1,24}$/.test(focus)) return { seat, focus };
+  return null;
+}
+/** The element a focus key names: an id, or a selector inside the seat's row. */
+export function focusTarget(key) {
+  if (key.id) return { id: key.id };
+  return {
+    row: key.seat,
+    within: key.i !== undefined ? `[data-i="${key.i}"]` : `[data-focus="${key.focus}"]`,
+  };
+}
+
 /** Why a source is missing, as one plain sentence for the page. */
 export function unreadable(answer, what) {
   if (!answer) return `Reading ${what}…`;
