@@ -23,7 +23,11 @@ function notePage({ answer, hooks = {} }) {
     `---\nwriting: blog\ntitle: Garden\n---\n## Title\nGarden\n\n## Body\n${body}\n${notes}`;
   const file = { text: piece("Saved words."), mtime: 1 };
   const detail = { innerHTML: "" },
-    el = { detail, fbnote: { value: "Shorter, please." } };
+    el = {
+      detail,
+      fbnote: { value: "Shorter, please." },
+      said: { innerHTML: "", insertAdjacentHTML() {} },
+    };
   const c = vm.createContext({
     P,
     C,
@@ -51,14 +55,14 @@ function notePage({ answer, hooks = {} }) {
       "var pieces = [], current = null, shownKey = null, view = 'list', mounts = 0, editorsKey = null, editorsFrom = null, editors = new Map(), told = [];",
       "const headerSave = () => {}, waitingHtml = () => '', whenWords = () => '', short = (x) => x, versionsInto = () => {}, mediaInto = () => {}, noteHtml = (x) => x;",
       "const wordsHtml = () => '', blocksHtml = () => '', needsA = () => '', needsLink = () => ({}), plainEditor = null;",
-      "const said = (t) => told.push(t), headerSaid = () => {}, ownsView = () => true, draftState = () => null;",
+      "let draftMark = null; const said = (t) => told.push(t), headerSaid = () => {}, ownsView = () => true, draftState = () => draftMark, diffHtml = () => '';",
       "const keyOf = (i) => i.key, allItems = () => pieces;",
       "const tellOwner = async () => '', writeView = (item) => ({ item, key: keyOf(item), title: item.title, node: null, draft: null });",
       "const entry = () => ({ key: 'piece:blog/garden.md', source: 'piece', piece: P.parsePiece(file.text), text: file.text, mtime: file.mtime,",
       "  path: 'blog/garden.md', title: 'Garden', kind: 'blog', owner: null, revision: 'r', standing: { tone: '', label: 'Draft', stale: !!hooks.stale },",
       "  approval: hooks.stale ? { snapshot: 'a'.repeat(40) } : null,",
       "  src: { canWrite: true, readRev: async () => { await null; hooks.onReadRev?.(editors); return file.text; },",
-      "    write: async (path, text) => { if (hooks.onWrite) hooks.onWrite({ editors, keep: () => keepDraft(), set: (k, v) => { if (k === 'current') current = v; if (k === 'editorsKey') editorsKey = v; } });",
+      "    write: async (path, text) => { if (hooks.onWrite) hooks.onWrite({ editors, keep: () => keepDraft(), set: (k, v) => { if (k === 'current') current = v; if (k === 'editorsKey') editorsKey = v; if (k === 'draft') draftMark = v; } });",
       "    else editors.get('body').value = 'Typed, and more while the note was written.';",
       "    file.text = text; const a = answer(); if (a.mtime) file.mtime = a.mtime;",
       "    if (hooks.afterWrite) await hooks.afterWrite({ file, reread: () => { pieces = [entry()]; }, open: (k) => open(k) }); return a; } } });",
@@ -73,7 +77,7 @@ function notePage({ answer, hooks = {} }) {
       "this.run = async () => { pieces = [entry()]; await open('piece:blog/garden.md'); editors.get('body').value = 'Typed.';",
       "  const before = mounts; await addNote(pieces[0]); await new Promise((r) => setTimeout(r, 0));",
       "  return { body: editors.get('body').value, kept: keptDrafts.size, keptWords: Object.fromEntries([...keptDrafts].map(([k, v]) => [k, v])), told, draws: mounts - before, detail: detail.innerHTML }; };",
-      "this.ctx = { get editors() { return editors; }, set current(v) { current = v; }, get pieces() { return pieces; }, set pieces(v) { pieces = v; }, unsavedOf: (i) => unsavedOf(i), open: (k) => open(k), seed: () => { pieces = [entry()]; }, save: () => savePiece(pieces[0]) };",
+      "this.ctx = { get editors() { return editors; }, set current(v) { current = v; }, get pieces() { return pieces; }, set pieces(v) { pieces = v; }, unsavedOf: (i) => unsavedOf(i), open: (k) => open(k), seed: () => { pieces = [entry()]; }, save: () => savePiece(pieces[0]), keep: () => keepDraft(), reread: () => { pieces = [entry()]; } };",
     ].join("\n"),
     c,
   );
@@ -271,5 +275,43 @@ test("a save answered after a newer version was opened leaves the editors' basel
     {},
     "untouched newer text isn't typing",
   );
+  assert.doesNotMatch(c.detail.innerHTML, /Your unsaved words from before/);
+});
+
+test("saving again over a conflict moves the baseline, so words typed during that save go back in the editor", async () => {
+  const theirs = (t) => t.replace(/## Body\n[^\n]*\n/, "## Body\nTheir words.\n");
+  const answers = [
+    (c) => {
+      c.file.text = theirs(c.file.text);
+      c.file.mtime = 3;
+      return { status: 409, text: c.file.text, mtime: 3 };
+    },
+    () => ({ status: 200, mtime: 4 }),
+  ];
+  let n = 0,
+    c = null;
+  c = notePage({
+    answer: () => answers[n++](c),
+    hooks: {
+      onWrite: ({ editors, set }) => {
+        if (n === 1) {
+          editors.get("body").value = "Mine, and more.";
+          set("draft", "typed during the save");
+        }
+      },
+    },
+  });
+  c.ctx.seed();
+  await c.ctx.open("piece:blog/garden.md");
+  const e = c.ctx.pieces[0];
+  c.ctx.editors.get("body").value = "Mine.";
+  await c.ctx.save();
+  assert.equal(e.mtime, 3, "the conflict shows their version");
+  await c.ctx.save();
+  assert.match(c.file.text, /## Body\nMine\.\n/, "saved over it");
+  c.ctx.keep();
+  c.ctx.reread();
+  await c.ctx.open("piece:blog/garden.md");
+  assert.equal(c.ctx.editors.get("body").value, "Mine, and more.", "back in the editor");
   assert.doesNotMatch(c.detail.innerHTML, /Your unsaved words from before/);
 });

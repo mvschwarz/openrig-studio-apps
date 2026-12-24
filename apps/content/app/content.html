@@ -613,33 +613,32 @@ async function actPiece(e, what) {
 }
 // Saves the edited sections into the one file (P.setSection keeps every other byte), at the change it was read at.
 async function savePiece(e) {
-  const origin = writeView(e);
+  const origin = writeView(e), from = editorsFrom;   // the editors' mount this save is made from
   let text = e.text;
   for (const [slug, ed] of editors) {
     const cur = P.section(P.parsePiece(text), slug), v = ed.value;
     if (cur && cur.text !== v.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "")) text = P.setSection(text, slug, v);
   }
   if (text === e.text) { said("Nothing had changed.", false, origin); return; }
-  await afterWrite(e, await e.src.write(e.path, text, e.mtime), text, "Saved.", origin);
+  await afterWrite(e, await e.src.write(e.path, text, e.mtime), text, "Saved.", origin, from);
 }
 // A save of the open piece moves what its editors count as saved to what was written, so the words just saved never read as unsaved;
-// only while they still show the version the save was made against (base), never over a newer version opened since.
-function savedFrom(e, text, mtime, base) {
-  if (editorsKey === keyOf(e) && editorsFrom && editorsFrom.mtime === (base ?? null)) editorsFrom = { piece: P.parsePiece(text), mtime: Number.isFinite(mtime) ? mtime : null };
+// only while the editors are still the mount the save was made from (from), never after the piece was drawn again since.
+function savedFrom(e, text, mtime, from) {
+  if (editorsKey === keyOf(e) && editorsFrom && editorsFrom === from) editorsFrom = { piece: P.parsePiece(text), mtime: Number.isFinite(mtime) ? mtime : null };
 }
 // What a save did. A conflict shows what's there now against your text, and the next save is a deliberate save over what was shown.
-async function afterWrite(e, r, mine, words, origin = null) {
-  const base = e.mtime;   // the version this write was made against
+async function afterWrite(e, r, mine, words, origin = null, from = null) {
   if (r.status === 200) {
     if (Number.isFinite(r.mtime)) { e.text = mine; e.mtime = r.mtime; }
-    savedFrom(e, mine, r.mtime, base);
+    savedFrom(e, mine, r.mtime, from);
     await reloadKeep(words, origin); return true;
   }
   const theirs = typeof r.text === "string" ? r.text : typeof r.content === "string" ? r.content : null;
   // A retried save whose first answer was lost (a slow link between machines) finds its own text already there: that's saved, not a conflict.
   if (r.status === 409 && theirs != null && r.truncated !== true && theirs.replace(/\r\n/g, "\n") === String(mine).replace(/\r\n/g, "\n")) {
     if (Number.isFinite(r.mtime)) { e.text = theirs; e.mtime = r.mtime; }
-    savedFrom(e, theirs, r.mtime, base);
+    savedFrom(e, theirs, r.mtime, from);
     await reloadKeep(words, origin); return true;
   }
   if (r.status === 409) {
@@ -663,9 +662,9 @@ async function addNote(e) {
   // version the note's write made. They're put back when the piece is still at it; saved since, or the write didn't say its version,
   // they're shown beside the new words, read-only.
   // Also taken before the write: if another piece is open by the time this one is drawn again, these are the words kept for it.
-  const before = unsavedOf(e);
+  const before = unsavedOf(e), from = editorsFrom;
   const r = await e.src.write(e.path, text, e.mtime);
-  if (r.status !== 200) return afterWrite(e, r, text, "");
+  if (r.status !== 200) return afterWrite(e, r, text, "", null, from);
   const told = e.owner ? await tellOwner(e, `${me} left a note on "${e.title}"${on ? ` (on ${on})` : ""}: ${note}\nIt's in the piece's Feedback section (${e.path}); answer with an indented "- done: ..." under it.`) : "";
   await load({ listOnly: true });
   // With the editors now another piece's: words kept meanwhile at this same version (Calendar took the writing area) are newer than
