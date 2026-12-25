@@ -122,8 +122,11 @@ function drawRigs() {
 }
 $("rigs").addEventListener("click", (e) => { const b = e.target.closest("[data-rig]"); if (b) showRig(b.dataset.rig); });
 
+// The latest page asked for (an address, a rig's link) while a layout loads: the read that lands applies it, so a newer ask is never
+// overwritten by an older request's page.
+let pageIntent = null;
 async function showRig(rig, { seat = "", focus = false, page = null } = {}) {
-  if (rig !== state.rig) { state.rig = rig; state.layout = null; state.typing = ""; for (const s of [...live.keys()]) drop(s); }
+  if (rig !== state.rig) { state.rig = rig; state.layout = null; state.typing = ""; pageIntent = null; for (const s of [...live.keys()]) drop(s); }
   state.seat = seat; state.focus = focus ? seat : "";
   drawRigs(); await loadLayout({ page });
 }
@@ -131,6 +134,7 @@ async function showRig(rig, { seat = "", focus = false, page = null } = {}) {
 let layoutGen = 0;
 async function loadLayout({ page } = {}) {
   if (!state.rig) return;
+  if (page !== undefined && page !== null) pageIntent = page;
   if (!state.layout) $("grid").innerHTML = `<p class="say">${esc(W.loading)}</p>`;
   // An answer for a rig that's no longer selected, or from an older request, is dropped before it's drawn.
   const rig = state.rig, gen = ++layoutGen;
@@ -146,7 +150,9 @@ async function loadLayout({ page } = {}) {
   const n = r.body.pages.length;
   // A seat named in the link decides the page it's on; a page-only link still opens its page.
   const seatShown = !!state.seat && r.body.pages.some((pg) => panesOf(pg).some((x) => x.seat === state.seat));
-  state.page = Math.min(Math.max(0, seatShown ? pageOf(r.body, state.seat) : page ?? state.page), Math.max(0, n - 1));
+  const asked = pageIntent;
+  pageIntent = null;
+  state.page = Math.min(Math.max(0, seatShown ? pageOf(r.body, state.seat) : asked ?? state.page), Math.max(0, n - 1));
   draw();
 }
 $("main").addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) loadLayout(); });
@@ -324,7 +330,7 @@ const followHash = () => {
   const m = hashMove(wanted(), state); if (!m) return;
   if (m.rig) { showRig(m.rig, { seat: m.seat, page: m.page }); return; }
   state.seat = ""; state.page = state.layout ? Math.min(m.page, Math.max(0, state.layout.pages.length - 1)) : m.page;
-  if (state.layout) draw();
+  if (state.layout) draw(); else pageIntent = m.page;
 };
 addEventListener("hashchange", followHash);
 try { if (window.parent !== window) window.parent.addEventListener("hashchange", () => { history.replaceState(null, "", "#"); followHash(); }); } catch { /* another origin: only the frame's own address */ }
@@ -370,7 +376,9 @@ async function poll() {
     if (!baseline && gen > applied) {
       watchStops(b.op);
       const out = applyOp(b.op, { rigs: state.rigs, agents: state.agents });
-      if (out.rig) await showRig(out.rig, { seat: out.seat ?? "", focus: !!out.focus });
+      // Not awaited: a layout read that hangs never holds the next poll, so a newer Watch is always fetched (an older read's answer
+      // is dropped by loadLayout's generation check).
+      if (out.rig) showRig(out.rig, { seat: out.seat ?? "", focus: !!out.focus }).catch(() => {});
     }
     applied = Math.max(applied, gen);
   }

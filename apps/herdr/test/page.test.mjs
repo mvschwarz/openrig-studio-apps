@@ -13,7 +13,7 @@ test("a seat named in the link decides the page; a page-only link still opens it
     loadLayout,
     /const seatShown = !!state\.seat && r\.body\.pages\.some\(\(pg\) => panesOf\(pg\)\.some\(\(x\) => x\.seat === state\.seat\)\);/,
   );
-  assert.match(loadLayout, /seatShown \? pageOf\(r\.body, state\.seat\) : page \?\? state\.page/);
+  assert.match(loadLayout, /seatShown \? pageOf\(r\.body, state\.seat\) : asked \?\? state\.page/);
 });
 
 test("a layout answer for a rig that's no longer selected, or from an older request, is dropped before it's drawn", () => {
@@ -169,4 +169,107 @@ test("a Watch for the seat this page types into ends that typing at once even wh
     );
     assert.equal(shown, 0, "a refused op shows nothing");
   }
+});
+
+test("a layout read that never settles doesn't hold the next drive-op poll: the op's rig and seat are shown and the poll goes on", async () => {
+  const vm = await import("node:vm");
+  const { applyOp, rigsOf } = await import("../vendor/herdr/layout.js");
+  const seat = "team-lead@team";
+  const agents = [{ id: seat, rig: "team", state: "running", about: { thisMachine: true } }];
+  const shows = [],
+    timers = [];
+  const c = vm.createContext({
+    SURFACE: "herdr",
+    URLSearchParams,
+    Number,
+    Math,
+    marker: null,
+    applied: 0,
+    baseline: false,
+    setTimeout: (f, ms) => timers.push(ms),
+    state: { rigs: rigsOf(agents), agents, rig: "team", seat: "", focus: "", typing: "" },
+    live: new Map(),
+    applyOp,
+    connect: () => {},
+    api: async () => ({ status: 200, body: { op: { op: "focus", seat, gen: 1 }, marker: "m1" } }),
+    showRig: (rig, opts) => {
+      shows.push([rig, opts.seat, opts.focus]);
+      return new Promise(() => {}); // a same-rig layout read that never answers
+    },
+  });
+  const src = [
+    html.match(/\nfunction watchStops\([^]*?\n\}/)?.[0] ?? "",
+    html.match(/async function poll\(\) \{[^]*?\n\}/)[0],
+    "this.poll = poll;",
+  ].join("\n");
+  vm.runInContext(src, c);
+  const outcome = await Promise.race([
+    c.poll().then(() => "done"),
+    new Promise((r) => setTimeout(() => r("held"), 200)),
+  ]);
+  assert.equal(outcome, "done", "the poll isn't held by the read");
+  assert.deepEqual(shows, [["team", seat, true]], "the op reached showRig with its rig and seat");
+  assert.deepEqual(timers, [1000], "the next poll is scheduled, so a newer Watch is fetched");
+  assert.equal(c.applied, 1);
+});
+
+test("the latest page asked for while a layout loads wins over an earlier request's page", async () => {
+  const vm = await import("node:vm");
+  const { hashMove, routeOf, panesOf, pageOf, changedSeats } =
+    await import("../vendor/herdr/layout.js");
+  const leaf = (seat) => ({ type: "pane", seat });
+  const layout = {
+    ok: true,
+    pages: [{ root: leaf("a@team") }, { root: leaf("b@team") }, { root: leaf("c@team") }],
+  };
+  let answer;
+  const pending = new Promise((r) => {
+    answer = r;
+  });
+  let hash = "#rig=team&page=3";
+  const drawn = [];
+  const c = vm.createContext({
+    URLSearchParams,
+    Math,
+    state: {
+      agents: [],
+      rigs: [{ rig: "team" }],
+      layout: null,
+      rig: "dev",
+      page: 0,
+      seat: "",
+      focus: "",
+      typing: "",
+    },
+    live: new Map(),
+    layoutGen: 0,
+    $: () => ({ innerHTML: "" }),
+    esc: (t) => String(t),
+    W: { loading: "", unread: "", again: "" },
+    say() {},
+    drop() {},
+    drawRigs() {},
+    draw: () => drawn.push(c.state.page),
+    api: () => pending,
+    hashMove,
+    panesOf,
+    pageOf,
+    changedSeats,
+    wanted: () => routeOf(hash),
+  });
+  const src = [
+    html.match(/\nlet pageIntent = [^\n]*/)?.[0] ?? "",
+    html.match(/async function showRig\([^]*?\n\}/)[0],
+    html.match(/async function loadLayout\(\{ page \} = \{\}\) \{[^]*?\n\}/)[0],
+    html.match(/const followHash = \(\) => \{[^]*?\n\};/)[0],
+    "this.followHash = followHash; this.state = state;",
+  ].join("\n");
+  vm.runInContext(src, c);
+  c.followHash(); // another rig, page 3: a layout read starts
+  hash = "#rig=team&page=2";
+  c.followHash(); // page 2 asked for while it loads
+  answer({ status: 200, body: layout });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(c.state.page, 1, "page 2 stays selected");
+  assert.equal(drawn.at(-1), 1);
 });
