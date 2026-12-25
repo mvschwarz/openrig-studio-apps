@@ -18,6 +18,7 @@ import {
   teamLayout,
   KERNEL_WORDS,
   startsFrom,
+  withRuntime,
   watchable,
 } from "../vendor/rig-architect/view.js";
 import { designKey as providerDesignKey } from "../../../providers/studio-rig-architect/team.mjs";
@@ -140,6 +141,22 @@ test("watchable: a running team links to Observatory only when this Studio has i
   assert.equal(watchable(apps({ id: "files" })), false);
   for (const bad of [null, {}, { apps: "x" }, { ok: false, status: 0 }])
     assert.equal(watchable(bad), false);
+});
+
+test("withRuntime: one seat moves to the other runtime, with its own note; the rest of the team is the same", () => {
+  const before = team();
+  const r = withRuntime(before, "review.r1", "claude-code");
+  assert.equal(r.note, "Independent reviewer (r1) now runs on Claude Code.");
+  assert.equal(r.team.pods[1].members[0].runtime, "claude-code");
+  assert.equal(before.pods[1].members[0].runtime, "codex", "the team it was given is unchanged");
+  assert.deepEqual(r.team.pods[0], before.pods[0]);
+  assert.deepEqual(r.team.pods[1].members[1], before.pods[1].members[1]);
+  assert.deepEqual(headcount(r.team), { count: "3 agents", on: "3 on Claude Code" });
+  assert.equal(signIns(r.team), "Claude");
+  // Nothing to change: the same runtime, an unknown runtime or a seat that isn't there.
+  assert.equal(withRuntime(before, "review.r1", "codex"), null);
+  assert.equal(withRuntime(before, "review.r1", "gpt"), null);
+  assert.equal(withRuntime(before, "review.nobody", "claude-code"), null);
 });
 
 test("drive ops: show-team, use-rig, select and check; start is refused, so only the person's click starts a team", () => {

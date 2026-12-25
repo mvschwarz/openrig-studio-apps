@@ -240,6 +240,25 @@ export const clock = (ms) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+/**
+ * The team with one seat on the other runtime (the seat panel's "Runs on" choice), and its note ("QA (review) now runs on Claude
+ * Code."), so a person with only one sign-in can still start any starter team. -> { team, note } or null when nothing changes.
+ */
+export function withRuntime(team, key, runtime) {
+  if (!RUNTIME_WORD[runtime]) return null;
+  const seat = seatsOf(team).find((s) => s.key === key);
+  if (!seat || seat.runtime === runtime) return null;
+  const pods = team.pods.map((p) =>
+    p.id !== seat.pod
+      ? p
+      : { ...p, members: p.members.map((m) => (m.id === seat.id ? { ...m, runtime } : m)) },
+  );
+  return {
+    team: { ...team, pods },
+    note: `${roleName(seat.agent) || seat.id} (${seat.id}) now runs on ${RUNTIME_WORD[runtime]}.`,
+  };
+}
+
 /** Studio's app list (/api/studio/apps) has Observatory, not archived: a running team then links to it, where the person watches it work. */
 export const watchable = (r) =>
   Array.isArray(r?.apps) && r.apps.some((a) => a?.id === "observatory" && a.archived !== true);
