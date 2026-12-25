@@ -65,6 +65,8 @@ export function seatState(n) {
   const life = n?.lifecycleState;
   if (n?.intentionallyStopped || life === "stopped" || n?.sessionStatus === "exited")
     return { kind: "offline", cls: "offline", at: null };
+  // A plain terminal isn't an agent: its activity is a guess from its screen, so an open one reads "Running" (Agents' word for on).
+  if (n?.runtime === "terminal") return { kind: "unknown", cls: "unknown", at: null };
   const d = n?.activityState?.display;
   // Core's node read names it lastActivityAt (rig ps --nodes --json --full); lastActivity is kept for an older answer.
   const lastRaw = n?.lastActivityAt ?? n?.lastActivity;

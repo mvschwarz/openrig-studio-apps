@@ -251,6 +251,15 @@ test("team: each seat's state in Agents' terms, from Core's own arbitrated activ
     seatState({ lifecycleState: "running", activityState: { display: "idle" } }).cls,
     "idle",
   );
+  // A plain terminal isn't an agent: an open one reads "Running", never Core's working/idle guess from its screen.
+  for (const display of ["working", "idle", "needs-input"])
+    assert.equal(
+      stateWords(
+        seatState({ runtime: "terminal", lifecycleState: "running", activityState: { display } }),
+      ),
+      "Running",
+    );
+  assert.equal(seatState({ runtime: "terminal", sessionStatus: "exited" }).kind, "offline");
 });
 
 test("a team name is checked before it reaches the rig command line", async () => {
