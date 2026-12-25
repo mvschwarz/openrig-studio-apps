@@ -247,15 +247,17 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
   for (const x of rows)
     if (x?.closureTarget && byId.has(String(x.closureTarget)))
       cameFrom.set(String(x.closureTarget), x);
+  // At most 50 steps back, counted, and never round a loop: odd data (two rows naming each other) ends the walk, never hangs the read.
   const origin = (x) => {
-    const seen = new Set();
+    const seen = new Set([x]);
     let cur = x;
-    for (;;) {
-      seen.add(cur);
+    for (let step = 0; step < 50; step++) {
       const prev = byId.get(String(cur.handedOffFrom ?? "")) ?? cameFrom.get(String(cur.qitemId));
-      if (!prev || seen.has(prev) || seen.size > 50) return cur;
+      if (!prev || seen.has(prev)) break;
+      seen.add(prev);
       cur = prev;
     }
+    return cur;
   };
   const text = (v) => (typeof v === "string" ? v.slice(0, 200) : "");
   const named = new Set();

@@ -435,6 +435,47 @@ test("finished work is named by the task it started as: a built-then-checked tas
   assert.equal(r.handoffs, 2);
 });
 
+test("following a chain back always ends: a loop in the rows and a very long chain are both bounded", async () => {
+  const nodes = [{ canonicalSessionName: "build@pantry", runtime: "claude-code" }];
+  const row = (id, from, extra = {}) => ({
+    qitemId: id,
+    summary: `row ${id}`,
+    sourceSession: "owner@pantry",
+    destinationSession: "build@pantry",
+    state: "done",
+    closureReason: "no-follow-on",
+    handedOffFrom: from,
+    tsUpdated: "2026-12-25T06:40:00.000Z",
+    ...extra,
+  });
+  // Two rows naming each other: Core never makes this, but the read must not hang on it.
+  const loop = [row("a", "b"), row("b", "a")];
+  const r = await outcomes(
+    "pantry",
+    { since: "2026-12-25T06:30:00.000Z" },
+    { run: async (args) => ({ ok: true, value: args[0] === "ps" ? nodes : loop }) },
+  );
+  assert.equal(r.ok, true);
+  assert.ok(r.finished.length >= 1 && r.finished.length <= 2);
+  // A straight chain of 80 steps ends 50 steps back, as one line.
+  const long = Array.from({ length: 80 }, (_, i) =>
+    row(
+      `r${i}`,
+      i ? `r${i - 1}` : undefined,
+      i < 79 ? { closureReason: "handed_off_to", state: "done" } : {},
+    ),
+  );
+  const l = await outcomes(
+    "pantry",
+    { since: "2026-12-25T06:30:00.000Z" },
+    { run: async (args) => ({ ok: true, value: args[0] === "ps" ? nodes : long }) },
+  );
+  assert.deepEqual(
+    l.finished.map((x) => x.task ?? x.summary),
+    ["row r29"],
+  );
+});
+
 test("outcomes reads handed-off rows too: Core never leaves a handoff in done", async () => {
   const rec = recorded();
   await outcomes("cafe", { since: "2026-12-24T12:04:18Z" }, rec);
