@@ -32,6 +32,7 @@
       "terminal",
       "accounts",
       "rig-architect",
+      "herdr",
       "observatory"
     ]
   },
@@ -48,6 +49,7 @@
     "apps/terminal/",
     "apps/accounts/",
     "apps/rig-architect/",
+    "apps/herdr/",
     "apps/observatory/",
     "providers/lib/",
     "providers/studio-rig-architect/",
