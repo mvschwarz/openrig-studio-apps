@@ -18,6 +18,7 @@ import {
   teamLayout,
   KERNEL_WORDS,
   startsFrom,
+  watchable,
 } from "../vendor/rig-architect/view.js";
 import { designKey as providerDesignKey } from "../../../providers/studio-rig-architect/team.mjs";
 
@@ -125,6 +126,20 @@ test("changeNote: added, removed and changed seats in one line; nothing when not
     "Added Independent reviewer (r2). Removed Synthesizer (notes). Changed Independent reviewer (r1).",
   );
   assert.equal(changeNote(a, team()), "");
+});
+
+test("watchable: a running team links to Observatory only when this Studio has it, and not archived", () => {
+  const apps = (...x) => ({ apps: x });
+  assert.equal(watchable(apps({ id: "files" }, { id: "observatory", archived: false })), true);
+  assert.equal(
+    watchable(apps({ id: "observatory", archived: null })),
+    true,
+    "an unreadable archive isn't a reason to hide it",
+  );
+  assert.equal(watchable(apps({ id: "observatory", archived: true })), false);
+  assert.equal(watchable(apps({ id: "files" })), false);
+  for (const bad of [null, {}, { apps: "x" }, { ok: false, status: 0 }])
+    assert.equal(watchable(bad), false);
 });
 
 test("drive ops: show-team, use-rig, select and check; start is refused, so only the person's click starts a team", () => {
