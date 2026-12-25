@@ -92,6 +92,9 @@
   .said { position:absolute; z-index:4; left:50%; bottom:20px; transform:translateX(-50%); max-width:min(560px, calc(100% - 380px)); padding:10px 16px; border-radius:8px; background:var(--or-popover, #1d1d1a);
     box-shadow:inset 0 0 0 1px var(--or-selected-ring, #3d3d36), 0 8px 24px rgba(0,0,0,.35); font-size:15px; line-height:22px; text-align:center; text-wrap:balance; pointer-events:none; }
   .said:empty { display:none; }
+  /* A narrow canvas (the chat beside the app, a 1280 px screen split): the note takes the canvas's width and sits above the zoom bar. */
+  .gc-canvas { container-type:inline-size; }
+  @container (max-width: 760px) { .said { max-width:calc(100% - 40px); bottom:64px; } }
   /* The first screen: what a team could do, drawn. */
   #begin { padding:48px 40px 40px; max-width:1160px; margin:0 auto; }
   #begin h1 { margin:0 0 6px; font-size:28px; line-height:36px; font-weight:500; letter-spacing:-.01em; }
@@ -153,7 +156,7 @@
   <div class="lib"><h2>Agents</h2><ul id="agents"></ul></div>
 </section>
 <script type="module">
-import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=20f4098ce6b44900630db02972ebf26765b6550d4573b99fdba65fca36a5a44f";
+import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
 import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=1a474815c4054270f754870433c7579fcbd53a1e28f950e4f6b4efac98607c12";
 
 const SURFACE = "rig-architect";
@@ -226,6 +229,16 @@ function shownStates() {
 const seats = () => (state.team?.pods ?? []).flatMap((p) => p.members.map((m) => ({ ...m, key: `${p.id}.${m.id}`, podLabel: p.label || p.id })));
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let drawn = "";
+// Marks a person pinned to the cards follow them: once the diagram has moved (a fit, a zoom, a drag, a redraw that moves the cards),
+// this Studio is asked to measure them again (the app contract's annotation-refresh). One nudge per settled move; same origin only.
+// A nudge waits for the latest deadline asked for, so a quick one never cuts short the wait for the cards' move.
+let nudgeTimer = 0, nudgeDue = 0;
+function nudgeMarks(ms = 0) {
+  if (window.parent === window) return;
+  nudgeDue = Math.max(Date.now() + ms, nudgeDue);
+  clearTimeout(nudgeTimer);
+  nudgeTimer = setTimeout(() => { nudgeDue = 0; try { window.parent.postMessage({ t: "annotation-refresh" }, location.origin); } catch { /* no parent to tell */ } }, nudgeDue - Date.now());
+}
 // The cards are rebuilt only when the design changes; a state or a selection is set on the cards that are there, so they move from
 // one look to the next.
 function drawCanvas() {
@@ -238,7 +251,8 @@ function drawCanvas() {
     const from = new Map([...was].map(([k, n]) => [k, [n.offsetLeft, n.offsetTop]]));
     const oldW = Number(stage.querySelector(".gc-content")?.dataset.w) || 0;
     stage.innerHTML = plain; drawn = plain;
-    undoCanvas(); undoCanvas = installCanvas($("canvas"));
+    undoCanvas(); undoCanvas = installCanvas($("canvas"), { onView: () => nudgeMarks() });
+    nudgeMarks(800);   // after the cards' move below has played
     if (was.size && !calm.matches) {
       // Same middle, wider or narrower: positions are compared from the middle, as the canvas keeps the team centered.
       const shift = ((Number(stage.querySelector(".gc-content")?.dataset.w) || 0) - oldW) / 2;
