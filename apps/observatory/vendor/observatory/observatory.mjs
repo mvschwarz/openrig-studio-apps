@@ -230,7 +230,7 @@ function drawTiles() {
             .map((x) => {
               const isNew = !first && !seen.has(`done ${x.id}`);
               seen.set(`done ${x.id}`, true);
-              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
+              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.task ? `${x.task}: ${x.summary}` : x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.task || x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
             })
             .join("")}</ul>`
         : "") + `<p class="obs-note">${esc(outcomesLine(o))}</p>`;

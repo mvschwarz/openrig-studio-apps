@@ -239,15 +239,39 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
   const mine = rows.filter(
     (x) => x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? "")),
   );
+  // Work handed on (built, then checked, then its findings handed back) finishes on its chain's last row, so it's named by the row
+  // it started as: the person's task, not the last step's words. Each row names the one it came from (handedOffFrom), or is the
+  // successor its predecessor's close names (closureTarget). Followed within this same read, never past it.
+  const byId = new Map(rows.filter((x) => x?.qitemId).map((x) => [String(x.qitemId), x]));
+  const cameFrom = new Map();
+  for (const x of rows)
+    if (x?.closureTarget && byId.has(String(x.closureTarget)))
+      cameFrom.set(String(x.closureTarget), x);
+  const origin = (x) => {
+    const seen = new Set();
+    let cur = x;
+    for (;;) {
+      seen.add(cur);
+      const prev = byId.get(String(cur.handedOffFrom ?? "")) ?? cameFrom.get(String(cur.qitemId));
+      if (!prev || seen.has(prev) || seen.size > 50) return cur;
+      cur = prev;
+    }
+  };
+  const text = (v) => (typeof v === "string" ? v.slice(0, 200) : "");
+  const named = new Set();
   const finished = mine
     .filter((x) => x.state === "done" && FINISHED_CLOSES.has(String(x.closureReason ?? "")))
-    .map((x) => ({
+    .sort((a, b) => String(b.tsUpdated ?? "").localeCompare(String(a.tsUpdated ?? "")))
+    .map((x) => ({ x, from: origin(x) }))
+    // One line per task: a chain that closed twice is still one piece of work, named at its latest close.
+    .filter(({ from }) => !named.has(from) && named.add(from))
+    .map(({ x, from }) => ({
       id: String(x.qitemId ?? ""),
-      summary: typeof x.summary === "string" ? x.summary.slice(0, 200) : "",
+      summary: text(x.summary),
+      ...(from !== x && text(from.summary) ? { task: text(from.summary) } : {}),
       by: x.destinationSession,
       at: x.tsUpdated ?? null,
-    }))
-    .sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    }));
   const handoffs = mine.filter(
     (x) => x.state === "handed-off" || x.closureReason === "handed_off_to",
   ).length;

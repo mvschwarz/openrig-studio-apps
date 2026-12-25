@@ -359,6 +359,82 @@ test("outcomes: only terminal closes by the team's agents count; handoffs are st
   assert.equal(r.complete, true);
 });
 
+test("finished work is named by the task it started as: a built-then-checked task reads as the person's task, once", async () => {
+  // The chain a live two-agent team makes: the person's task -> the builder hands it to review -> the reviewer hands its findings back
+  // -> the builder closes them. Only the last row closes done; it's the task that's finished.
+  const at = (m) => `2026-12-25T06:3${m}:00.000Z`;
+  const rows = [
+    {
+      qitemId: "task",
+      summary: "Pantry: add and list",
+      sourceSession: "owner@pantry",
+      destinationSession: "build@pantry",
+      state: "done",
+      closureReason: "handed_off_to",
+      closureTarget: "review",
+      tsUpdated: at(2),
+    },
+    {
+      qitemId: "review",
+      summary: "Review Pantry add and list (commit 1a889a1)",
+      sourceSession: "build@pantry",
+      destinationSession: "review@pantry",
+      state: "done",
+      closureReason: "handed_off_to",
+      closureTarget: "build@pantry",
+      handedOffTo: "build@pantry",
+      tsUpdated: at(3),
+    },
+    {
+      qitemId: "qa",
+      summary: "QA of 1a889a1 (add and list): pass, four low findings",
+      sourceSession: "review@pantry",
+      destinationSession: "build@pantry",
+      state: "done",
+      closureReason: "no-follow-on",
+      handedOffFrom: "review",
+      tsUpdated: at(5),
+    },
+    // A second close in the same chain names the same task once.
+    {
+      qitemId: "qa2",
+      summary: "Follow-up to the QA",
+      sourceSession: "review@pantry",
+      destinationSession: "build@pantry",
+      state: "done",
+      closureReason: "no-follow-on",
+      handedOffFrom: "review",
+      tsUpdated: at(6),
+    },
+    // Work that was never handed on keeps its own words.
+    {
+      qitemId: "solo",
+      summary: "Write the README",
+      sourceSession: "owner@pantry",
+      destinationSession: "review@pantry",
+      state: "done",
+      closureReason: "no-follow-on",
+      tsUpdated: at(4),
+    },
+  ];
+  const nodes = [
+    { canonicalSessionName: "build@pantry", runtime: "claude-code" },
+    { canonicalSessionName: "review@pantry", runtime: "claude-code" },
+  ];
+  const run = async (args) => ({ ok: true, value: args[0] === "ps" ? nodes : rows });
+  const r = await outcomes("pantry", { since: "2026-12-25T06:30:00.000Z" }, { run });
+  assert.deepEqual(
+    r.finished.map((x) => [x.task ?? x.summary, x.by]),
+    [
+      ["Pantry: add and list", "build@pantry"],
+      ["Write the README", "review@pantry"],
+    ],
+  );
+  // The last step's own words stay with it, for the row's tooltip.
+  assert.equal(r.finished[0].summary, "Follow-up to the QA");
+  assert.equal(r.handoffs, 2);
+});
+
 test("outcomes reads handed-off rows too: Core never leaves a handoff in done", async () => {
   const rec = recorded();
   await outcomes("cafe", { since: "2026-12-24T12:04:18Z" }, rec);
