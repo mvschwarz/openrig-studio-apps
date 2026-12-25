@@ -54,13 +54,15 @@ export const clock = (iso) => {
     : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 };
 const dayMonth = (d) => `${d.getDate()} ${d.toLocaleDateString("en-GB", { month: "short" })}`;
-/** Agents' idle words (Studio's locations.mjs idleWords): "Idle for 3 min" within the hour, "Idle since 1:05 PM" later that day,
+/** Agents' idle words (Studio's locations.mjs idleWords), except "Idle" in the first minute: "Idle for 3 min" within the hour, "Idle since 1:05 PM" later that day,
  *  "Idle since 23 Dec" before it. */
 export function idleWords(iso, now = Date.now()) {
   const d = new Date(iso ?? "");
   if (Number.isNaN(d.getTime())) return "Idle";
   const mins = Math.floor((now - d.getTime()) / 60_000);
-  if (mins >= 0 && mins < 60) return `Idle for ${Math.max(1, mins)} min`;
+  // In its first minute just "Idle": a team started seconds ago shouldn't read "Idle for 1 min" on every agent.
+  if (mins >= 0 && mins < 1) return "Idle";
+  if (mins >= 1 && mins < 60) return `Idle for ${mins} min`;
   if (d.toDateString() === new Date(now).toDateString()) return `Idle since ${clock(iso)}`;
   return `Idle since ${dayMonth(d)}`;
 }

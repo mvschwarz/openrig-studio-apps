@@ -247,8 +247,11 @@ main {
   font-size: 15px;
   line-height: 22px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 .obs-axisrow {
   border-top: 0;

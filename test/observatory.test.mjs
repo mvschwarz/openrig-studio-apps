@@ -251,6 +251,15 @@ test("team: each seat's state in Agents' terms, from Core's own arbitrated activ
     seatState({ lifecycleState: "running", activityState: { display: "idle" } }).cls,
     "idle",
   );
+  // A plain terminal isn't an agent: an open one reads "Running", never Core's working/idle guess from its screen.
+  for (const display of ["working", "idle", "needs-input"])
+    assert.equal(
+      stateWords(
+        seatState({ runtime: "terminal", lifecycleState: "running", activityState: { display } }),
+      ),
+      "Running",
+    );
+  assert.equal(seatState({ runtime: "terminal", sessionStatus: "exited" }).kind, "offline");
 });
 
 test("a team name is checked before it reaches the rig command line", async () => {
@@ -348,6 +357,123 @@ test("outcomes: only terminal closes by the team's agents count; handoffs are st
   );
   assert.equal(r.handoffs, 1);
   assert.equal(r.complete, true);
+});
+
+test("finished work is named by the task it started as: a built-then-checked task reads as the person's task, once", async () => {
+  // The chain a live two-agent team makes: the person's task -> the builder hands it to review -> the reviewer hands its findings back
+  // -> the builder closes them. Only the last row closes done; it's the task that's finished.
+  const at = (m) => `2026-12-25T06:3${m}:00.000Z`;
+  const rows = [
+    {
+      qitemId: "task",
+      summary: "Pantry: add and list",
+      sourceSession: "owner@pantry",
+      destinationSession: "build@pantry",
+      state: "done",
+      closureReason: "handed_off_to",
+      closureTarget: "review",
+      tsUpdated: at(2),
+    },
+    {
+      qitemId: "review",
+      summary: "Review Pantry add and list (commit 1a889a1)",
+      sourceSession: "build@pantry",
+      destinationSession: "review@pantry",
+      state: "done",
+      closureReason: "handed_off_to",
+      closureTarget: "build@pantry",
+      handedOffTo: "build@pantry",
+      tsUpdated: at(3),
+    },
+    {
+      qitemId: "qa",
+      summary: "QA of 1a889a1 (add and list): pass, four low findings",
+      sourceSession: "review@pantry",
+      destinationSession: "build@pantry",
+      state: "done",
+      closureReason: "no-follow-on",
+      handedOffFrom: "review",
+      tsUpdated: at(5),
+    },
+    // A second close in the same chain names the same task once.
+    {
+      qitemId: "qa2",
+      summary: "Follow-up to the QA",
+      sourceSession: "review@pantry",
+      destinationSession: "build@pantry",
+      state: "done",
+      closureReason: "no-follow-on",
+      handedOffFrom: "review",
+      tsUpdated: at(6),
+    },
+    // Work that was never handed on keeps its own words.
+    {
+      qitemId: "solo",
+      summary: "Write the README",
+      sourceSession: "owner@pantry",
+      destinationSession: "review@pantry",
+      state: "done",
+      closureReason: "no-follow-on",
+      tsUpdated: at(4),
+    },
+  ];
+  const nodes = [
+    { canonicalSessionName: "build@pantry", runtime: "claude-code" },
+    { canonicalSessionName: "review@pantry", runtime: "claude-code" },
+  ];
+  const run = async (args) => ({ ok: true, value: args[0] === "ps" ? nodes : rows });
+  const r = await outcomes("pantry", { since: "2026-12-25T06:30:00.000Z" }, { run });
+  assert.deepEqual(
+    r.finished.map((x) => [x.task ?? x.summary, x.by]),
+    [
+      ["Pantry: add and list", "build@pantry"],
+      ["Write the README", "review@pantry"],
+    ],
+  );
+  // The last step's own words stay with it, for the row's tooltip.
+  assert.equal(r.finished[0].summary, "Follow-up to the QA");
+  assert.equal(r.handoffs, 2);
+});
+
+test("following a chain back always ends: a loop in the rows and a very long chain are both bounded", async () => {
+  const nodes = [{ canonicalSessionName: "build@pantry", runtime: "claude-code" }];
+  const row = (id, from, extra = {}) => ({
+    qitemId: id,
+    summary: `row ${id}`,
+    sourceSession: "owner@pantry",
+    destinationSession: "build@pantry",
+    state: "done",
+    closureReason: "no-follow-on",
+    handedOffFrom: from,
+    tsUpdated: "2026-12-25T06:40:00.000Z",
+    ...extra,
+  });
+  // Two rows naming each other: Core never makes this, but the read must not hang on it.
+  const loop = [row("a", "b"), row("b", "a")];
+  const r = await outcomes(
+    "pantry",
+    { since: "2026-12-25T06:30:00.000Z" },
+    { run: async (args) => ({ ok: true, value: args[0] === "ps" ? nodes : loop }) },
+  );
+  assert.equal(r.ok, true);
+  assert.ok(r.finished.length >= 1 && r.finished.length <= 2);
+  // A straight chain of 80 steps ends 50 steps back, as one line.
+  const long = Array.from({ length: 80 }, (_, i) =>
+    row(
+      `r${i}`,
+      i ? `r${i - 1}` : undefined,
+      i < 79 ? { closureReason: "handed_off_to", state: "done" } : {},
+    ),
+  );
+  const l = await outcomes(
+    "pantry",
+    { since: "2026-12-25T06:30:00.000Z" },
+    { run: async (args) => ({ ok: true, value: args[0] === "ps" ? nodes : long }) },
+  );
+  assert.deepEqual(
+    l.finished.map((x) => x.task ?? x.summary),
+    ["row r29"],
+  );
 });
 
 test("outcomes reads handed-off rows too: Core never leaves a handoff in done", async () => {
@@ -455,9 +581,9 @@ test("state words match Studio's Agents pages", () => {
     "Waiting at a prompt · 1 min",
   );
   assert.equal(stateWords({ kind: "asked", at: null }, now), "Needs you");
-  // Agents' idleWords: within the hour, minutes (at least 1); later that day, the clock; before it, the date.
+  // Agents' idleWords: in the first minute 'Idle', then within the hour, minutes; later that day, the clock; before it, the date.
   assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:05:00.000Z" }, now), "Idle for 2 min");
-  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:06:50.000Z" }, now), "Idle for 1 min");
+  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:05:50.000Z" }, now), "Idle for 1 min");
   const later = new Date(2026, 11, 24, 15, 0).getTime();
   const sameDay = new Date(2026, 11, 24, 13, 5).toISOString();
   assert.equal(
@@ -469,6 +595,8 @@ test("state words match Studio's Agents pages", () => {
     "Idle since 23 Dec",
   );
   assert.equal(stateWords({ kind: "idle", at: null }, now), "Idle");
+  // In its first minute an idle seat reads "Idle", so ten seconds after a start it doesn't read "Idle for 1 min".
+  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:06:50.000Z" }, now), "Idle");
   // The strip's axis uses the same clock as Agents (no leading zero), never a second format.
   const one = new Date(2026, 11, 24, 13, 5).toISOString();
   assert.equal(

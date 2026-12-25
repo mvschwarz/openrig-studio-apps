@@ -65,6 +65,8 @@ export function seatState(n) {
   const life = n?.lifecycleState;
   if (n?.intentionallyStopped || life === "stopped" || n?.sessionStatus === "exited")
     return { kind: "offline", cls: "offline", at: null };
+  // A plain terminal isn't an agent: its activity is a guess from its screen, so an open one reads "Running" (Agents' word for on).
+  if (n?.runtime === "terminal") return { kind: "unknown", cls: "unknown", at: null };
   const d = n?.activityState?.display;
   // Core's node read names it lastActivityAt (rig ps --nodes --json --full); lastActivity is kept for an older answer.
   const lastRaw = n?.lastActivityAt ?? n?.lastActivity;
@@ -237,15 +239,41 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
   const mine = rows.filter(
     (x) => x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? "")),
   );
+  // Work handed on (built, then checked, then its findings handed back) finishes on its chain's last row, so it's named by the row
+  // it started as: the person's task, not the last step's words. Each row names the one it came from (handedOffFrom), or is the
+  // successor its predecessor's close names (closureTarget). Followed within this same read, never past it.
+  const byId = new Map(rows.filter((x) => x?.qitemId).map((x) => [String(x.qitemId), x]));
+  const cameFrom = new Map();
+  for (const x of rows)
+    if (x?.closureTarget && byId.has(String(x.closureTarget)))
+      cameFrom.set(String(x.closureTarget), x);
+  // At most 50 steps back, counted, and never round a loop: odd data (two rows naming each other) ends the walk, never hangs the read.
+  const origin = (x) => {
+    const seen = new Set([x]);
+    let cur = x;
+    for (let step = 0; step < 50; step++) {
+      const prev = byId.get(String(cur.handedOffFrom ?? "")) ?? cameFrom.get(String(cur.qitemId));
+      if (!prev || seen.has(prev)) break;
+      seen.add(prev);
+      cur = prev;
+    }
+    return cur;
+  };
+  const text = (v) => (typeof v === "string" ? v.slice(0, 200) : "");
+  const named = new Set();
   const finished = mine
     .filter((x) => x.state === "done" && FINISHED_CLOSES.has(String(x.closureReason ?? "")))
-    .map((x) => ({
+    .sort((a, b) => String(b.tsUpdated ?? "").localeCompare(String(a.tsUpdated ?? "")))
+    .map((x) => ({ x, from: origin(x) }))
+    // One line per task: a chain that closed twice is still one piece of work, named at its latest close.
+    .filter(({ from }) => !named.has(from) && named.add(from))
+    .map(({ x, from }) => ({
       id: String(x.qitemId ?? ""),
-      summary: typeof x.summary === "string" ? x.summary.slice(0, 200) : "",
+      summary: text(x.summary),
+      ...(from !== x && text(from.summary) ? { task: text(from.summary) } : {}),
       by: x.destinationSession,
       at: x.tsUpdated ?? null,
-    }))
-    .sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    }));
   const handoffs = mine.filter(
     (x) => x.state === "handed-off" || x.closureReason === "handed_off_to",
   ).length;
