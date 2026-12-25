@@ -121,6 +121,7 @@
   dl.seat { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; font-size:13px; }
   dl.seat dt { color:var(--c-muted); }
   dl.seat dd { margin:0; }
+  dl.seat .runs { display:inline-flex; gap:6px; flex-wrap:wrap; } dl.seat .runs .btn { padding:2px 10px; font-size:13px; }
   @media (max-width: 760px) { body { height:auto; min-height:100vh; } main { grid-template-columns:1fr; grid-template-rows:none; flex:none; } aside { box-shadow:inset 0 1px 0 var(--c-line); max-height:none; } .gc-canvas { height:60vh; } .said { max-width:calc(100% - 32px); bottom:76px; } #begin { padding:24px 16px; } }
 </style>
 </head>
@@ -157,7 +158,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
-import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=1a474815c4054270f754870433c7579fcbd53a1e28f950e4f6b4efac98607c12";
+import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, withRuntime, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=659c2e72fb34a08bf9a5f0d4939b1b1cc03280b6e7003c03970de399079f2fc9";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -314,8 +315,13 @@ function drawSeat() {
   const st = shownStates()[s.key];
   $("seatname").textContent = roleName(s.agent) || s.id;
   $("seatjob").textContent = part?.job ?? "";
-  $("seatinfo").innerHTML = [["Called", `${s.id}, in ${s.podLabel}`], ["Runs on", RUNTIME_WORD[s.runtime] ?? s.runtime],
-    ["Comes from", s.from ? `the public ${s.from} rig` : "added here"], ...(st ? [["Now", STATE_WORD[st]]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  // Before the team starts, what a seat runs on is the person's choice: every starter has a Codex seat, and a machine may have only
+  // its Claude sign-in (or only Codex). Once started, it's a fact of the running team.
+  const runsOn = state.start ? esc(RUNTIME_WORD[s.runtime] ?? s.runtime)
+    : `<span class="runs" role="group" aria-label="Runs on">${Object.entries(RUNTIME_WORD).map(([rt, w]) =>
+      `<button class="btn" type="button" data-runtime="${esc(rt)}" aria-pressed="${s.runtime === rt}">${esc(w)}</button>`).join("")}</span>`;
+  $("seatinfo").innerHTML = [["Called", esc(`${s.id}, in ${s.podLabel}`)], ["Runs on", runsOn],
+    ["Comes from", esc(s.from ? `the public ${s.from} rig` : "added here")], ...(st ? [["Now", esc(STATE_WORD[st])]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
 }
 function drawProblems() {
   // Once this team is starting, its own rig is on the machine: the list is about starting it, so it steps aside.
@@ -479,6 +485,12 @@ $("stage").addEventListener("click", (e) => {
   if (!b) return;
   state.selected = state.selected === b.dataset.seat ? "" : b.dataset.seat;
   state.fresh = new Set(); draw();
+});
+$("seatinfo").addEventListener("click", (e) => {
+  const rt = e.target.closest("[data-runtime]")?.dataset.runtime;
+  if (!rt || !state.team || state.start) return;
+  const r = withRuntime(state.team, state.selected, rt);
+  if (r) setTeam(r.team, r.note);
 });
 $("problems").addEventListener("click", (e) => {
   const name = e.target.closest("[data-rename]")?.dataset.rename;
