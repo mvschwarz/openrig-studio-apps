@@ -464,9 +464,9 @@ test("state words match Studio's Agents pages", () => {
     "Waiting at a prompt · 1 min",
   );
   assert.equal(stateWords({ kind: "asked", at: null }, now), "Needs you");
-  // Agents' idleWords: within the hour, minutes (at least 1); later that day, the clock; before it, the date.
+  // Agents' idleWords: in the first minute 'Idle', then within the hour, minutes; later that day, the clock; before it, the date.
   assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:05:00.000Z" }, now), "Idle for 2 min");
-  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:06:50.000Z" }, now), "Idle for 1 min");
+  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:05:50.000Z" }, now), "Idle for 1 min");
   const later = new Date(2026, 11, 24, 15, 0).getTime();
   const sameDay = new Date(2026, 11, 24, 13, 5).toISOString();
   assert.equal(
@@ -478,6 +478,8 @@ test("state words match Studio's Agents pages", () => {
     "Idle since 23 Dec",
   );
   assert.equal(stateWords({ kind: "idle", at: null }, now), "Idle");
+  // In its first minute an idle seat reads "Idle", so ten seconds after a start it doesn't read "Idle for 1 min".
+  assert.equal(stateWords({ kind: "idle", at: "2026-12-24T12:06:50.000Z" }, now), "Idle");
   // The strip's axis uses the same clock as Agents (no leading zero), never a second format.
   const one = new Date(2026, 11, 24, 13, 5).toISOString();
   assert.equal(
