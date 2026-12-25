@@ -89,8 +89,10 @@ export function layoutGraph(regions, lead = null) {
 /**
  * The canvas's moves: drag to move, ⌘/Ctrl + scroll (a trackpad's pinch) to zoom at the pointer, scroll to move, the buttons, + − 0 keys.
  * A node's link opens only on a click that didn't move. Returns its undo. @param {HTMLElement} root .gc-canvas
+ * @param {{ onView?: (() => void) | null }} [opts] onView: called once the view has settled after anything moved it (a fit, a zoom, a drag,
+ *   a re-fit after a redraw), so marks pinned to its boxes can be measured again.
  */
-export function installCanvas(root) {
+export function installCanvas(root, { onView = null } = {}) {
   const stage = /** @type {HTMLElement | null} */ (root.querySelector(".gc-stage"));
   if (!stage || /** @type {any} */ (root).__gc) return () => {};
   /** @type {any} */ (root).__gc = true;
@@ -99,7 +101,10 @@ export function installCanvas(root) {
   const kept = /** @type {any} */ (root).__gcView;
   let x = kept?.x ?? 0, y = kept?.y ?? 0, k = kept?.k ?? 1, moved = false, touched = !!kept?.touched;
   const label = root.querySelector("[data-gc-zoom-label]");
-  const apply = () => { stage.style.transform = `translate(${x}px, ${y}px) scale(${k})`; if (label) label.textContent = `${Math.round(k * 100)}%`; /** @type {any} */ (root).__gcView = { x, y, k, touched }; };
+  // One call per settled move: a drag or a scroll applies many times, and onView hears once, 120 ms after the last.
+  let viewTimer = /** @type {any} */ (0);
+  const settled = () => { if (typeof onView !== "function") return; clearTimeout(viewTimer); viewTimer = setTimeout(() => { viewTimer = 0; try { onView(); } catch { /* the caller's */ } }, 120); };
+  const apply = () => { stage.style.transform = `translate(${x}px, ${y}px) scale(${k})`; if (label) label.textContent = `${Math.round(k * 100)}%`; /** @type {any} */ (root).__gcView = { x, y, k, touched }; settled(); };
   const view = () => root.getBoundingClientRect();
   const fit = () => { const v = view(); if (v.width < 50 || v.height < 50) return; const { cw, ch } = dims();
     k = Math.max(0.2, Math.min(1, (v.width - 48) / cw, (v.height - 48) / ch)); x = (v.width - cw * k) / 2; y = Math.max(24, (v.height - ch * k) / 2); apply(); };
@@ -129,6 +134,6 @@ export function installCanvas(root) {
     if (e.key === "+" || e.key === "=") zoomAt(1.25, v.width / 2, v.height / 2); else if (e.key === "-") zoomAt(0.8, v.width / 2, v.height / 2); else if (e.key === "0") fit(); else return; e.preventDefault(); };
   root.addEventListener("pointerdown", down); root.addEventListener("pointermove", move); root.addEventListener("pointerup", up); root.addEventListener("pointercancel", up);
   root.addEventListener("click", click, true); root.addEventListener("wheel", wheel, { passive: false }); root.addEventListener("click", btn); root.addEventListener("keydown", key);
-  return () => { ro?.disconnect(); mo?.disconnect(); for (const [t, f] of /** @type {[string, any][]} */ ([["pointerdown", down], ["pointermove", move], ["pointerup", up], ["pointercancel", up], ["wheel", wheel], ["click", btn], ["keydown", key]])) root.removeEventListener(t, f);
+  return () => { clearTimeout(viewTimer); ro?.disconnect(); mo?.disconnect(); for (const [t, f] of /** @type {[string, any][]} */ ([["pointerdown", down], ["pointermove", move], ["pointerup", up], ["pointercancel", up], ["wheel", wheel], ["click", btn], ["keydown", key]])) root.removeEventListener(t, f);
     root.removeEventListener("click", click, true); /** @type {any} */ (root).__gc = false; };
 }
