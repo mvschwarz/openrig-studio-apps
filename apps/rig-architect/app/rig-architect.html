@@ -158,7 +158,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
-import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, withRuntime, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=659c2e72fb34a08bf9a5f0d4939b1b1cc03280b6e7003c03970de399079f2fc9";
+import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=aa0f5e955233e72877a222317c6f3ce0773dc46bced2f5f65a60c83251e1be2c";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -166,7 +166,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, ok: false, why: "This Studio didn't answer." }; } };
 const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true, last: null, said: "", folder: "", ownFolder: false, folderWhy: "" };
+const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true, last: null, said: "", folder: "", ownFolder: false, folderWhy: "", watch: false };
 const FOLDER_KEY = "rig-architect.folder";
 try { state.folder = localStorage.getItem(FOLDER_KEY) ?? ""; } catch { /* no storage: typed each time */ }
 
@@ -388,7 +388,9 @@ function drawStart() {
     const took = s.here ? s.doneAt - s.at : s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
     el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big">${clock(took)}<small>to start</small></span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
       + (session && !leadListed(session) ? `<button class="btn primary" type="button" disabled>Give the lead its first task</button><p class="meta">Studio is adding ${esc(t.name)} to Agents. It takes a few seconds.</p>`
-        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">${slow.has(session) ? "Studio may take a moment more to list it. If its page says so, look again shortly. " : ""}The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`) + `</div>`;
+        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">${slow.has(session) ? "Studio may take a moment more to list it. If its page says so, look again shortly. " : ""}The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`)
+      // Observatory opens on the team started last, so this lands on the team just started: who's working, what coordinating costs, what got done.
+      + (state.watch ? `<p class="meta"><a href="/apps/observatory" target="_top">Watch it work in Observatory</a></p>` : "") + `</div>`;
     return;
   }
   const waitingOnYou = (s?.seats ?? []).filter((x) => x.state === "attention");
@@ -585,6 +587,8 @@ async function resume(t) {
   setTeam(t, " "); state.notes = []; state.said = ""; draw();
   if (state.start) follow();
 }
+// Whether this Studio has Observatory, read once: a running team links to it. No answer is no link, never an error.
+api("/api/studio/apps").then((r) => { state.watch = watchable(r); drawStart(); });
 api("/api/rig-architect/team").then((r) => {
   if (!r.ok || !r.team || state.team || !drawable(r.team)) { state.loading = false; draw(); return; }
   return resume(r.team);

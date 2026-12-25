@@ -259,6 +259,10 @@ export function withRuntime(team, key, runtime) {
   };
 }
 
+/** Studio's app list (/api/studio/apps) has Observatory, not archived: a running team then links to it, where the person watches it work. */
+export const watchable = (r) =>
+  Array.isArray(r?.apps) && r.apps.some((a) => a?.id === "observatory" && a.archived !== true);
+
 /** What changed from one team to the next, in one line ("Added Independent reviewer (r2). Removed QA (qa)."), or "". */
 export function changeNote(prev, next) {
   const before = new Map(seatsOf(prev).map((s) => [s.key, s])),
