@@ -394,6 +394,11 @@ test("the provider answers its four verbs over HTTP from the rig command, and re
       `const k=v.slice(0,2).join(" ");process.stdout.write(JSON.stringify(k==="ps --json"?a.ps:k==="ps --nodes"?a.nodes:k==="telemetry overhead"?a.overhead:k==="queue list"?a.done:null));`,
     { mode: 0o755 },
   );
+  // On Windows `rig` is a rig.cmd shim that names the script to run.
+  if (process.platform === "win32") {
+    fs.copyFileSync(path.join(bin, "rig"), path.join(bin, "rig.cjs"));
+    fs.writeFileSync(path.join(bin, "rig.cmd"), '@node "%~dp0\\rig.cjs" %*\r\n');
+  }
   const port = await freePort();
   const child = spawn(
     process.execPath,
