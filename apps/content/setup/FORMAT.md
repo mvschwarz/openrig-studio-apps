@@ -36,6 +36,16 @@ Between two `---` lines at the top, one `key: value` per line:
 Replies also carry `target-url`, `target-id`, `parent-id`, `container-url` (the video or original post), `source-author` and
 `source-read-at`. Only real ids: if one isn't readable, leave it out and say so in Context.
 
+A reply the person can approve has a `target-url` and finished words: no blank for them to fill (`[X hours]`, `[time]`, `[about 30%]`).
+Writing holds any other one ("Held") and can't approve it, so look the fact up, or say in Context what you couldn't find and leave the
+sentence out. Writing also writes these on replies; leave them alone: `saved-edit` (the person saved their own words; theirs are in Reply
+and yours in `## Proposed`), `later` (set aside by the person, with their note in Feedback), `deferred-in`, and the decision fields.
+
+When the person sends a reply back for a rewrite, you get a message naming the file and quoting their note. Rewrite the Reply from that
+note and save the file with `status: needs_approval` right away; don't ask whether to make the changes. If the file has a `## Proposed`
+section, the Reply holds the person's own words: start from them, and when you save, delete the `## Proposed` section and the
+`saved-edit` line, since the new words are yours. If you're told the person took a rewrite back, leave that file as it is.
+
 ## The sections
 `## ` headings are the parts Writing shows, in this order:
 

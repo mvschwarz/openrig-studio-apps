@@ -57,22 +57,23 @@ test("an emptied edit isn't approved; an unchanged one is approved as written", 
   const c = vm.createContext({
     P: { section: () => ({ text: "Open at 9." }) },
     $: (id) => el[id] ?? null,
-    sitting: { editing: "k", noting: false, skipped: new Set() },
-    holdOf: () => "",
-    undoLast() {},
-    repliesView() {},
+    replyOf: () => "Open at 9.",
+    proposedOf: () => null,
+    savedEdit: () => false,
+    holdOf: () => null,
+    sameWords: (a, b) => String(a ?? "").trim() === String(b ?? "").trim(),
     decide: (r, d) => calls.push(d),
     rqSaid: (t) => calls.push(`said: ${t}`),
   });
   vm.runInContext(
-    `${between("// An edit whose words are the reply's own", "const rqSaid =")}\nthis.rqKey = rqKey;`,
+    `${between("function approveCard(r) {", "// After a save, a decision or an undo")}\nthis.approveCard = approveCard;`,
     c,
   );
-  c.rqKey("y", { key: "k", piece: {} });
+  c.approveCard({ key: "k", piece: {} });
   assert.equal(calls.length, 1);
   assert.match(calls[0], /^said: The reply is empty, so it wasn't approved\./);
   el.rqedit.value = "Open at 9.\n";
-  c.rqKey("y", { key: "k", piece: {} });
+  c.approveCard({ key: "k", piece: {} });
   assert.equal(calls[1], "approved");
 });
 

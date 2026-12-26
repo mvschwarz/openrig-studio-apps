@@ -383,7 +383,7 @@ test("a reply decided in the queue: each decision has its own id; approve keeps 
       }),
     /send has started/,
   );
-  // Rewrite: back to the writer with a note; decision and this round's proposal cleared.
+  // Rewrite: back to the writer with a note; the decision cleared. Proposed stays (the agent drops it when it saves its rewrite).
   const rw = P.decideReply(ed, {
     decision: "rewrite",
     id: "d-eeeeee",
@@ -401,7 +401,7 @@ test("a reply decided in the queue: each decision has its own id; approve keeps 
     ],
     ["draft", "rewrite", undefined, undefined],
   );
-  assert.equal(P.section(pr, "proposed"), null);
+  assert.equal(P.section(pr, "proposed").text, P.section(P.parsePiece(ed), "proposed").text);
   assert.match(
     P.section(pr, "feedback").text,
     /- 2026-12-15T22:50Z avery \(on Reply\): Shorter, and link the plans page\./,
@@ -434,4 +434,274 @@ test("a reply decided in the queue: each decision has its own id; approve keeps 
     { approved: 1, edited: 1, rewrite: 1, decided: 3, asWritten: 1 / 3 },
     "ok: approved; un: edited then undone (0); rw: edited then rewrite (edited 1 + rewrite 1); df: deferred (0)",
   );
+});
+
+test("an agent's name for people: the machine's own team by the names Studio shows, any other agent by its short name", () => {
+  assert.equal(P.agentName("advisor-lead@kernel"), "Advisor");
+  assert.equal(P.agentName("advisor-lead"), "Advisor");
+  assert.equal(P.agentName("operator-agent@kernel"), "Operator");
+  assert.equal(P.agentName("queue-worker@kernel"), "Queue worker");
+  assert.equal(
+    P.agentName("advisor-lead@team"),
+    "advisor-lead",
+    "another rig's seat of that name keeps its own name",
+  );
+  assert.equal(P.agentName("writer@team"), "writer");
+  assert.equal(P.agentName("toString"), "toString");
+  assert.equal(P.agentName(null), "");
+});
+
+// A reply approved in the Replies queue stays approved in the list and on its page: the decision's own write (status, the Decisions
+// log, decision-revision) is not an edit after approval. Approving there used to read "Changed since approval" at once.
+test("a reply approved or fixed-and-approved in the queue reads Approved; a later edit to its Reply reads Changed since approval", async () => {
+  const C = await import("../apps/content/vendor/content/content.js");
+  const rev = async (t) => sha(await P.approvalInput(P.parsePiece(t), [], sha));
+  const at = "2026-12-24T08:52Z",
+    stand = async (t) => {
+      const e = P.pieceEntry({ path: "replies/r.md", text: t });
+      return C.standing(e, await rev(t));
+    };
+  const ok = P.decideReply(REPLY, {
+    decision: "approved",
+    id: "d-aaaaaa",
+    at,
+    revision: await rev(REPLY),
+  });
+  assert.deepEqual([(await stand(ok)).label, (await stand(ok)).holds], ["Approved", true]);
+  const fixed = "Yes: ten agents, free.",
+    r1 = await rev(REPLY.replace("Yes, it covers ten agents.", fixed));
+  const ed = P.decideReply(REPLY, {
+    decision: "edited",
+    id: "d-bbbbbb",
+    at,
+    reply: fixed,
+    revision: r1,
+  });
+  assert.deepEqual(
+    [(await stand(ed)).label, (await stand(ed)).holds],
+    ["Approved", true],
+    "fix and approve",
+  );
+  const noted = P.setSection(ok, "feedback", "- a later note");
+  assert.equal((await stand(noted)).label, "Approved", "a note isn't an edit to what was approved");
+  const changed = P.setSection(ok, "reply", "Something else entirely.");
+  assert.equal(
+    (await stand(changed)).label,
+    "Changed since approval",
+    "an edit to the Reply after approval still says so",
+  );
+  const un = P.decideReply(ok, { decision: "undone", id: "d-cccccc", at, undoes: "d-aaaaaa" });
+  assert.notEqual((await stand(un)).label, "Approved", "undone: no longer approved");
+});
+
+test("a reply saved without deciding: the agent's words kept in Proposed once, the person's in Reply, no decision; an approved reply waits again", async () => {
+  const h = (t) => P.parsePiece(t).header,
+    sec = (t, s) => P.section(P.parsePiece(t), s)?.text ?? null,
+    at = "2026-12-26T10:10Z";
+  const s1 = P.saveReply(REPLY, "Yes: ten agents, free.");
+  assert.equal(sec(s1, "proposed"), "Yes, it covers ten agents.");
+  assert.equal(sec(s1, "reply"), "Yes: ten agents, free.");
+  assert.deepEqual([h(s1).status, h(s1).decision], ["needs_approval", undefined]);
+  assert.equal(
+    h(s1)["saved-edit"],
+    P.wordsMark("Yes: ten agents, free."),
+    "marked with the person's saved words",
+  );
+  assert.equal(P.savedWordsHold(P.parsePiece(s1)), true);
+  assert.equal(sec(s1, "decisions"), null, "a save isn't a decision: no log line");
+  // A second save keeps the agent's words in Proposed, never the person's first save.
+  const s2 = P.saveReply(s1, "Yes: ten agents, and it's free.");
+  assert.equal(sec(s2, "proposed"), "Yes, it covers ten agents.");
+  assert.equal(sec(s2, "reply"), "Yes: ten agents, and it's free.");
+  // Unchanged words are no save; the agent's own words back drop Proposed and the mark.
+  assert.equal(P.saveReply(s2, "Yes: ten agents, and it's free."), s2);
+  const back = P.saveReply(s2, "Yes, it covers ten agents.");
+  assert.equal(sec(back, "proposed"), null);
+  assert.equal(h(back)["saved-edit"], undefined);
+  assert.equal(sec(back, "reply"), "Yes, it covers ten agents.");
+  // On an approved reply: it waits again at once, its decision cleared (no stuck "Changed since approval").
+  const ok = P.decideReply(REPLY, {
+    decision: "approved",
+    id: "d-aaaaaa",
+    at,
+    revision: "a".repeat(64),
+  });
+  const reopened = P.saveReply(ok, "Yes: ten agents, free.");
+  assert.deepEqual(
+    [
+      h(reopened).status,
+      h(reopened).decision,
+      h(reopened)["decision-id"],
+      h(reopened)["decision-revision"],
+    ],
+    ["needs_approval", undefined, undefined, undefined],
+  );
+  assert.throws(
+    () => P.saveReply(P.setHeader(REPLY, { send: "sending" }), "x"),
+    /send has started/,
+  );
+  assert.throws(() => P.saveReply(REPLY, "   "), /empty/);
+  assert.throws(() => P.saveReply(PIECE, "x"), /not a reply/);
+});
+
+test("approving after a save keeps the agent's words in Proposed; its undo keeps the person's saved words, a one-step edit's undo restores the agent's", async () => {
+  const sec = (t, s) => P.section(P.parsePiece(t), s)?.text ?? null,
+    h = (t) => P.parsePiece(t).header,
+    at = "2026-12-26T10:12Z",
+    rv = "b".repeat(64);
+  const saved = P.saveReply(REPLY, "Yes: ten agents, free.");
+  const ed = P.decideReply(saved, {
+    decision: "edited",
+    id: "d-bbbbbb",
+    at,
+    reply: "Yes: ten agents, free.",
+    revision: rv,
+  });
+  assert.equal(
+    sec(ed, "proposed"),
+    "Yes, it covers ten agents.",
+    "the agent's words, not the person's saved ones",
+  );
+  assert.equal(sec(ed, "reply"), "Yes: ten agents, free.");
+  const un = P.decideReply(ed, { decision: "undone", id: "d-cccccc", at, undoes: "d-bbbbbb" });
+  assert.equal(sec(un, "reply"), "Yes: ten agents, free.", "the saved words stay");
+  assert.equal(sec(un, "proposed"), "Yes, it covers ten agents.");
+  assert.deepEqual(
+    [h(un).status, h(un).decision, h(un)["decision-id"]],
+    ["needs_approval", undefined, undefined],
+  );
+  // A one-step edit (no save before it) undoes back to the agent's words, as before.
+  const one = P.decideReply(REPLY, {
+    decision: "edited",
+    id: "d-dddddd",
+    at,
+    reply: "Yes: ten agents, free.",
+    revision: rv,
+  });
+  const un1 = P.decideReply(one, { decision: "undone", id: "d-eeeeee", at, undoes: "d-dddddd" });
+  assert.equal(sec(un1, "reply"), "Yes, it covers ten agents.");
+  assert.equal(sec(un1, "proposed"), null);
+  // A rewrite keeps the person's saved words and the agent's in Proposed (the agent drops Proposed and saved-edit when it saves its
+  // rewrite), so an undo of the rewrite comes back to exactly the saved round, and approving it then is still the person's edit.
+  const rw = P.decideReply(P.setHeader(saved, { later: at }), {
+    decision: "rewrite",
+    id: "d-ffffff",
+    at,
+    who: "avery",
+    note: "Shorter.",
+  });
+  assert.equal(sec(rw, "proposed"), sec(saved, "proposed"));
+  assert.equal(sec(rw, "reply"), sec(saved, "reply"));
+  assert.equal(h(rw)["saved-edit"], h(saved)["saved-edit"]);
+  assert.equal(h(rw).later, undefined, "a Later mark is cleared");
+  const back = P.decideReply(rw, { decision: "undone", id: "d-ffffxx", at, undoes: "d-ffffff" });
+  assert.equal(sec(back, "reply"), sec(saved, "reply"));
+  assert.equal(sec(back, "proposed"), sec(saved, "proposed"));
+  assert.equal(h(back).status, "needs_approval");
+});
+
+test("a writer that rewrites Reply but leaves Proposed and saved-edit behind: its words are the agent's again, never approved as the person's edit", () => {
+  const sec = (t, s) => P.section(P.parsePiece(t), s)?.text ?? null,
+    h = (t) => P.parsePiece(t).header,
+    at = "2026-12-26T13:50Z",
+    rv = "c".repeat(64);
+  const saved = P.saveReply(REPLY, "Yes: ten agents, free.");
+  // The writer saves its rewrite into Reply and forgets the rest (status back to waiting, Proposed and saved-edit left as they were).
+  const left = P.setHeader(
+    P.setSection(
+      P.decideReply(saved, {
+        decision: "rewrite",
+        id: "d-rwrwrw",
+        at,
+        who: "avery",
+        note: "Shorter.",
+      }),
+      "reply",
+      "Free for ten agents.",
+    ),
+    { status: "needs_approval" },
+  );
+  assert.equal(P.savedWordsHold(P.parsePiece(left)), false, "the saved words no longer hold");
+  // Approved as written: the agent's words, and the leftovers go.
+  const ok = P.decideReply(left, { decision: "approved", id: "d-okokok", at, revision: rv });
+  assert.equal(sec(ok, "reply"), "Free for ten agents.");
+  assert.equal(sec(ok, "proposed"), null);
+  assert.equal(h(ok)["saved-edit"], undefined);
+  // Edited: Proposed is the writer's new words (stashed afresh), never the stale ones.
+  const ed = P.decideReply(left, {
+    decision: "edited",
+    id: "d-edited",
+    at,
+    reply: "Free, for up to ten agents.",
+    revision: rv,
+  });
+  assert.equal(sec(ed, "proposed"), "Free for ten agents.");
+  assert.equal(sec(ed, "reply"), "Free, for up to ten agents.");
+  // A new save stashes the writer's new words too, marked with the person's.
+  const s2 = P.saveReply(left, "Free, for up to ten agents.");
+  assert.equal(sec(s2, "proposed"), "Free for ten agents.");
+  assert.equal(h(s2)["saved-edit"], P.wordsMark("Free, for up to ten agents."));
+  // The old plain mark still holds; a mark of other words doesn't; line endings and the ends' spaces don't change a mark.
+  assert.equal(P.savedWordsHold(P.parsePiece(P.setHeader(saved, { "saved-edit": true }))), true);
+  assert.equal(P.wordsMark("a\r\nb  "), P.wordsMark("a\nb"));
+  assert.notEqual(P.wordsMark("Yes."), P.wordsMark("No."));
+});
+
+test("Later: set aside with a note, outlasting the batch (later) and letting this batch close (deferred-in); Bring back clears both; neither is a decision", () => {
+  const sec = (t, s) => P.section(P.parsePiece(t), s)?.text ?? null,
+    h = (t) => P.parsePiece(t).header,
+    at = "2026-12-26T10:15Z";
+  const batch = "replies-youtube-channel-20261226T100000Z";
+  const lt = P.decideReply(REPLY, {
+    decision: "later",
+    id: "d-gggggg",
+    at,
+    who: "avery",
+    note: "Check the pricing page first.",
+    batch,
+  });
+  assert.deepEqual(
+    [h(lt).status, h(lt).later, h(lt)["deferred-in"], h(lt)["decision-id"]],
+    ["needs_approval", at, batch, undefined],
+  );
+  assert.match(
+    sec(lt, "feedback"),
+    /- 2026-12-26T10:15Z avery \(on Later\): Check the pricing page first\./,
+  );
+  // Not in a batch: later only. No note: no Feedback line.
+  const solo = P.decideReply(REPLY, { decision: "later", id: "d-hhhhhh", at });
+  assert.deepEqual([h(solo).later, h(solo)["deferred-in"]], [at, undefined]);
+  assert.equal(sec(solo, "feedback"), "");
+  const bk = P.decideReply(lt, { decision: "back", id: "d-iiiiii", at });
+  assert.deepEqual(
+    [h(bk).later, h(bk)["deferred-in"], h(bk).status],
+    [undefined, undefined, "needs_approval"],
+  );
+  assert.deepEqual(P.replyRate([lt, solo, bk].map((t) => ({ piece: P.parsePiece(t) }))), {
+    approved: 0,
+    edited: 0,
+    rewrite: 0,
+    decided: 0,
+    asWritten: null,
+  });
+});
+
+test("save W1, approve an edit W2, undo: W2 stays (the mark moves to the approved words), for any caller of piece.js", () => {
+  const sec = (t, x) => P.section(P.parsePiece(t), x)?.text ?? null,
+    h = (t) => P.parsePiece(t).header,
+    at = "2026-12-26T14:55Z";
+  const w1 = P.saveReply(REPLY, "Person W1.");
+  const w2 = P.decideReply(w1, {
+    decision: "edited",
+    id: "d-w2w2w2",
+    at,
+    reply: "Person W2.",
+    revision: "d".repeat(64),
+  });
+  assert.equal(h(w2)["saved-edit"], P.wordsMark("Person W2."));
+  assert.equal(sec(w2, "proposed"), "Yes, it covers ten agents.");
+  const un = P.decideReply(w2, { decision: "undone", id: "d-unw2w2", at, undoes: "d-w2w2w2" });
+  assert.equal(sec(un, "reply"), "Person W2.");
+  assert.equal(sec(un, "proposed"), "Yes, it covers ten agents.");
+  assert.equal(h(un).status, "needs_approval");
 });
