@@ -15,7 +15,7 @@
 // that question differently.
 import fs from "node:fs";
 import path from "node:path";
-import { rigJson } from "../lib/local-daemon.mjs";
+import { createRigRunner } from "../lib/local-daemon.mjs";
 
 const DEFAULT_INTERVAL = 10000;
 
@@ -46,7 +46,7 @@ const stateOf = (n) => {
 // emptiness). Collapsing them into one empty list would make a dead tab look
 // like a quiet one.
 export async function buildLiveState(options = {}) {
-  const runRig = options.runRig || ((args) => rigJson(args));
+  const runRig = options.runRig || createRigRunner();
   const psResult = await runRig(["ps", "--nodes", "-A", "--json"]);
   if (!psResult.ok) {
     return {
