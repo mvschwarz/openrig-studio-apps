@@ -10,6 +10,8 @@ import {
   EARLIER_WINDOW,
   MAX_SUFFIX,
   OMIT_CLAUDE,
+  CALL_TIMEOUT_MS,
+  RECORD_READ_TIMEOUT_MS,
 } from "../lib/box-chat.mjs";
 import { omitServe } from "./omit-serve.mjs";
 import fs from "node:fs";
@@ -3761,4 +3763,40 @@ test("omit: an earlier session pages back the same with snapshots left out, boun
       `${mode}: ${bytes(omitted)} bytes crossed, not ${bytes(plain)}`,
     );
   }
+});
+
+test("a record read waits past Core's 30 s forward deadline (35 s); other calls keep 15 s", async (t) => {
+  // Each call() makes its signal just before its fetch, so the n-th deadline belongs to the n-th call the fixture saw.
+  const deadlines = [],
+    timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => (deadlines.push(ms), timeout.call(AbortSignal, ms));
+  t.after(() => (AbortSignal.timeout = timeout));
+  const f = fixture();
+  const n = f.nodes[1],
+    seat = n.canonicalSessionName,
+    { rec } = denseRecord(n.resumeToken);
+  f.records[seat] = rec.toString("utf8");
+  const agent = (await f.api.handle(f.req, "roster"))[1].groups[0].agents.find(
+    (a) => a.seat === seat,
+  );
+  let [code, o] = await f.read(agent);
+  assert.equal(code, 200);
+  [code, o] = await f.read(agent, { before: o.olderFrom, generation: o.generation });
+  assert.equal(code, 200);
+  assert.equal(deadlines.length, f.calls.length);
+  const record = f.calls
+    .map((c, i) => [c.url, deadlines[i]])
+    .filter(([u]) => /generation-record/.test(u));
+  assert.ok(record.length >= 3, "the newest window and a page back read the record");
+  assert.ok(
+    record.every(([, ms]) => ms === RECORD_READ_TIMEOUT_MS && ms > 30_000),
+    JSON.stringify(record),
+  );
+  const other = f.calls
+    .map((c, i) => [c.url, deadlines[i]])
+    .filter(([u]) => !/generation-record/.test(u));
+  assert.ok(
+    other.length > 0 && other.every(([, ms]) => ms === CALL_TIMEOUT_MS),
+    JSON.stringify(other),
+  );
 });

@@ -119,6 +119,11 @@ const pageRefusal = ({ before, after }) => {
 // sinceBytes to min(totalBytes, sinceBytes + MAX_SUFFIX), or, from a Core that takes untilBytes, to min(untilBytes, totalBytes) under the
 // same cap. Mirrors Core's own cap, so a page back can ask for exactly the bytes that end where it ends.
 export const MAX_SUFFIX = 8 * 1024 * 1024;
+// How long box-chat waits for Core: CALL_TIMEOUT_MS for a call, RECORD_READ_TIMEOUT_MS for a conversation record read. Core forwards a paired
+// machine's record read with its own 30 s deadline (READ_THROUGH_RECORD_TIMEOUT_MS; a paired machine over a slow link, ~0.92 MB/s,
+// measured), so a record read waits past it: Core's answer, or its refusal, arrives before box-chat gives up.
+export const CALL_TIMEOUT_MS = 15_000,
+  RECORD_READ_TIMEOUT_MS = 35_000;
 // Claude Code record lines a Conversation never reads, asked to be left out of a read beside sinceBytes (Core's omit): file snapshots and
 // request logs can be most of a long record's bytes. Never "attachment": a message that reached Claude Code mid-turn is recorded only as
 // one. Core's untilBytes and the window from sinceBytes stay in record bytes with omit.
@@ -864,7 +869,7 @@ export function createBoxChat({
 }) {
   // A send that was accepted: the host's own hook when it passes one; nothing more here.
   const accepted = onAccepted || (() => {});
-  async function call(path, init = {}, timeoutMs = 15000) {
+  async function call(path, init = {}, timeoutMs = CALL_TIMEOUT_MS) {
     try {
       const r = await fetchImpl(daemon + path, {
         ...init,
@@ -1289,7 +1294,7 @@ export function createBoxChat({
         session: id,
         ...(node.host ? { host: node.host } : {}),
       });
-    const meta = await call(base + q);
+    const meta = await call(base + q, {}, RECORD_READ_TIMEOUT_MS);
     if (meta.status === 404 && meta.body?.error === "record_gone")
       return [200, { ...identity, session: id, gone: true, messages: [] }];
     if (unsupported(meta))
@@ -1337,7 +1342,7 @@ export function createBoxChat({
       if (until === undefined) q.delete("untilBytes");
       else q.set("untilBytes", String(until));
       if (meta.body.runtime === "claude-code") q.set("omit", OMIT_CLAUDE);
-      const got = await call(base + q);
+      const got = await call(base + q, {}, RECORD_READ_TIMEOUT_MS);
       // Padded here, before any check of the served length against a record offset (readPageBack's).
       return got.status !== 200 ||
         !ok(got.body) ||
@@ -1734,7 +1739,7 @@ export function createBoxChat({
         expectedNativeId: expectedIdentity.nativeId,
       });
       let endpoint = `/api/sessions/${encodeURIComponent(agent.seat)}/generation-record-expected?`;
-      let meta = await call(endpoint + query),
+      let meta = await call(endpoint + query, {}, RECORD_READ_TIMEOUT_MS),
         legacy = false;
       // Core 0.7.2 exposes the original record contract. Only a missing newer route
       // selects it; identity refusals and unreadable records never trigger a fallback.
@@ -1742,7 +1747,7 @@ export function createBoxChat({
         legacy = true;
         endpoint = `/api/sessions/${encodeURIComponent(agent.seat)}/generation-record?`;
         for (const key of [...query.keys()]) query.delete(key);
-        meta = await call(endpoint);
+        meta = await call(endpoint, {}, RECORD_READ_TIMEOUT_MS);
       }
       // Core answers 409 record_identity_unverified for a seat whose native conversation it can't confirm
       // yet (e.g. a Codex process whose logs gave no thread id). Say that plainly; it isn't slowness, and the Terminal still works.
@@ -1796,7 +1801,7 @@ export function createBoxChat({
         if (until === undefined) query.delete("untilBytes");
         else query.set("untilBytes", String(until));
         if (expectedIdentity.runtime === "claude-code") query.set("omit", OMIT_CLAUDE);
-        const got = await call(endpoint + query);
+        const got = await call(endpoint + query, {}, RECORD_READ_TIMEOUT_MS);
         if (identityPending(got)) return { refused: identityPendingAnswer() };
         if (got.status !== 200) return { refused: recordError(got.status, got) };
         if (
