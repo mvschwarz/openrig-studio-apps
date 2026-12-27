@@ -27,6 +27,7 @@ import {
   bucketWords,
   outcomesLine,
   leadLine,
+  workMoved,
   focusKey,
   focusTarget,
   inOrder,
@@ -766,6 +767,61 @@ test("the team in a sentence: who works, who waits, what's finished; idle only w
   assert.equal(unread.words, "Nobody is working right now.");
   assert.equal(leadLine(team(seat("offline")), done(3), none).words, "This team is stopped.");
   assert.equal(leadLine(null).words, "");
+});
+
+// The seats and the work are read every 3 and 6 s, what finished every 15 s. Right after a team's last rows closed, a frame could still
+// read "Both agents are up, with nothing to do yet. Give one a first task" over a team that had just finished.
+test("a team whose last row closed under 15 s ago never reads 'nothing to do yet' while what finished is still coming", () => {
+  const seat = (id) => ({
+    logicalId: id,
+    session: `${id.replace(".", "-")}@t`,
+    runtime: "claude-code",
+    state: { kind: "idle" },
+    work: { assigned: 0, pending: 0 },
+  });
+  const team = { ok: true, seats: [seat("dev.build"), seat("dev.review")] };
+  const emptyNow = { ok: true, items: [] };
+  // The frame's own reads: fresh seats and work (nothing open), the finished read from before the rows closed (2 handoffs, 0 finished).
+  const stale = { ok: true, finished: [], handoffs: 2, complete: true };
+  const l = leadLine(team, stale, emptyNow);
+  assert.equal(l.idle, false, "work has moved between agents: never offered a first task");
+  assert.equal(l.words, "Nobody is working right now.");
+  // A row closed with no handoff on the way: the work read sees it go, and the page reads what finished at once.
+  const before = {
+    ok: true,
+    items: [{ seat: "dev-build@t", summary: "Add pantry scale", at: "2026-12-27T22:03:20.890Z" }],
+  };
+  assert.equal(workMoved(before, emptyNow), true, "a row closed");
+  assert.equal(workMoved(emptyNow, before), true, "a row taken up");
+  assert.equal(
+    workMoved(before, {
+      ok: true,
+      items: [{ ...before.items[0], summary: "QA PASS: pantry scale" }],
+    }),
+    true,
+    "handed on",
+  );
+  assert.equal(
+    workMoved(before, { ok: true, items: [{ ...before.items[0] }] }),
+    false,
+    "the same work: no extra read",
+  );
+  assert.equal(workMoved(null, emptyNow), false, "the first read isn't a change");
+  assert.equal(workMoved(before, { ok: false }), false, "a failed read isn't a change");
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /if \(workMoved\(before, st\.work\)\) refresh\(\["outcomes"\]\);/,
+    "the page re-reads what finished when the work moves",
+  );
+  // A team that has never handed anything on, with nothing open, is still offered its first task.
+  assert.equal(
+    leadLine(team, { ok: true, finished: [], handoffs: 0, complete: true }, emptyNow).idle,
+    true,
+  );
 });
 
 test("agents in order: the lead, then the rest, terminals last; and what each has in hand", () => {

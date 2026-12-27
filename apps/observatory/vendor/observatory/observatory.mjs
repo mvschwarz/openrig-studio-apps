@@ -15,6 +15,7 @@ import {
   focusTarget,
   inOrder,
   leadLine,
+  workMoved,
   outcomesLine,
   pct,
   seatOverheadWords,
@@ -24,7 +25,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=96a7ea00b6eb010f878b53e05040e188dc615e444547e63a5a17e758a677f6dd";
+} from "/vendor/observatory/model.mjs?v=48761c4c504e3eaf0d7f30506414e08c2bd69b00f1efbe680cb1219652c698a6";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -107,7 +108,11 @@ async function readWork() {
   const rig = st.rig;
   if (!rig) return;
   const r = await get(`/api/observatory/work?${q({ rig })}`);
-  if (st.rig === rig) st.work = keep(st.work, r);
+  if (st.rig !== rig) return r.ok;
+  const before = st.work;
+  st.work = keep(st.work, r);
+  // Work taken up, handed on or closed: what finished is read now, not at its next 15 s tick.
+  if (workMoved(before, st.work)) refresh(["outcomes"]);
   return r.ok;
 }
 async function readOverhead() {

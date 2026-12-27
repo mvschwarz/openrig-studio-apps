@@ -146,12 +146,15 @@ export function leadLine(team, outcomes, work) {
   ).length;
   if (queued && !w.working)
     out.push(`${queued} ${queued === 1 ? "agent has" : "agents have"} work waiting.`);
-  // "Nothing to do" only when every read answered in full: an unread or capped queue isn't an empty one.
+  // "Nothing to do" only when every read answered in full: an unread or capped queue isn't an empty one. And never once work has moved
+  // between agents: the finished read comes slower than the seats and the work, so a team that has just finished can show idle seats and
+  // an empty queue for a few seconds before its finished work arrives.
   const idle =
     !w.working &&
     !w.waiting &&
     !queued &&
     done === 0 &&
+    !(outcomes?.handoffs > 0) &&
     outcomes?.complete !== false &&
     !!work?.ok &&
     !work.capped &&
@@ -164,6 +167,18 @@ export function leadLine(team, outcomes, work) {
   if (!out.length) out.push("Nobody is working right now.");
   if (done) out.push(`${done} piece${done === 1 ? "" : "s"} of work finished.`);
   return { words: out.join(" "), idle: false };
+}
+
+/**
+ * Whether the work read changed what an agent has in hand since the last one: a row taken up, handed on or closed. The page then reads
+ * what finished at once, rather than at its slower schedule, so the first line never says "nothing to do" over work that just finished.
+ */
+export function workMoved(before, after) {
+  if (!before?.ok || !after?.ok) return false;
+  const key = (x) => `${x.seat}\u0000${x.summary}\u0000${x.at ?? ""}`;
+  const a = new Set(before.items.map(key)),
+    b = new Set(after.items.map(key));
+  return a.size !== b.size || [...a].some((k) => !b.has(k));
 }
 
 /** The team as a person reads it: its lead first, then each pod's agents, and plain terminals last. */
