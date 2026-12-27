@@ -182,6 +182,19 @@ export function workMoved(before, after) {
   return a.size !== b.size || [...a].some((k) => !b.has(k));
 }
 
+/** How long the Observatory provider shares one read's answer (observatory-server.mjs once(): a pending read, or a settled one for 2 s). */
+export const OUTCOMES_SHARE_MS = 2000;
+/**
+ * After the work read moved at movedAt: whether the finished read that just landed (sent at startedAt) can predate the move, so the page
+ * must read what finished once more. The provider shares a read's answer for shareMs, and an outcomes read already out when the work moved
+ * answers from before it. Returns null when that read was sent far enough after the move (or nothing moved), else how long to wait until a read
+ * is sure to be fresh.
+ */
+export function outcomesAgainIn(movedAt, startedAt, now, shareMs = OUTCOMES_SHARE_MS) {
+  if (!movedAt || startedAt >= movedAt + shareMs) return null;
+  return Math.max(0, movedAt + shareMs + 100 - now);
+}
+
 /** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
 export function hasWork(team, work) {
   if (work?.ok && work.items.length) return true;

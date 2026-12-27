@@ -17,6 +17,7 @@ import {
   leadLine,
   workMoved,
   hasWork,
+  outcomesAgainIn,
   outcomesLine,
   pct,
   seatOverheadWords,
@@ -26,7 +27,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=f19f4ecea3cfd1acd06d2a252456e7ede48f5aecbab66e31559e42fd2eb0bcb8";
+} from "/vendor/observatory/model.mjs?v=d79d6015371bfac9da12beb0c85c70a00ce1dde0fab42e38683952b031a657db";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -46,6 +47,11 @@ const st = {
   outcomes: null,
   // This team has had work since the page started showing it (hasWork): from then on it's never offered its first task (leadLine).
   hadWork: false,
+  // When the work read last moved (a finished read must come after it), the one follow-up read waiting for it, and which showing of a team
+  // this is (an answer for an earlier showing of the same team is dropped).
+  movedAt: 0,
+  againTimer: 0,
+  visit: 0,
   seat: null,
   narration: "",
   readAt: 0,
@@ -93,6 +99,7 @@ async function readTeams() {
     st.rig = next;
     st.team = st.work = st.overhead = st.outcomes = null;
     st.hadWork = false;
+    newVisit();
     st.seat = null;
     // What changed is judged within one team: another team's seats share logical ids (orch.lead) but not their history.
     seen.clear();
@@ -120,8 +127,18 @@ async function readWork() {
   st.work = keep(st.work, r);
   st.hadWork ||= hasWork(st.team, st.work);
   // Work taken up, handed on or closed: what finished is read now, not at its next 15 s tick.
-  if (workMoved(before, st.work)) refresh(["outcomes"]);
+  if (workMoved(before, st.work)) {
+    st.movedAt = Date.now();
+    refresh(["outcomes"]);
+  }
   return r.ok;
+}
+// Another team, or the same one shown again: what was waiting for the last showing is dropped.
+function newVisit() {
+  st.visit++;
+  st.movedAt = 0;
+  clearTimeout(st.againTimer);
+  st.againTimer = 0;
 }
 async function readOverhead() {
   const rig = st.rig;
@@ -144,8 +161,20 @@ async function readOutcomes() {
       };
     return false;
   }
+  const visit = st.visit,
+    startedAt = Date.now();
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
-  if (st.rig === rig) st.outcomes = keep(st.outcomes, r);
+  if (st.rig !== rig || st.visit !== visit) return r.ok;
+  st.outcomes = keep(st.outcomes, r);
+  // This answer may come from before the work moved (a read already out, or the provider's shared answer): read once more when a read is
+  // sure to be fresh. A refresh skipped because this read was out comes back here, so nothing waits for the next 15 s tick.
+  const again = outcomesAgainIn(st.movedAt, startedAt, Date.now());
+  if (again === null) st.movedAt = 0;
+  else if (!st.againTimer)
+    st.againTimer = setTimeout(() => {
+      st.againTimer = 0;
+      refresh(["outcomes"]);
+    }, again);
   return r.ok;
 }
 
@@ -415,6 +444,7 @@ async function showTeam(rig) {
   st.fixedTeam = true;
   st.team = st.work = st.overhead = st.outcomes = null;
   st.hadWork = false;
+  newVisit();
   seen.clear();
   lit.clear();
   st.seat = null;

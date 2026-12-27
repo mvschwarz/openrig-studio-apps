@@ -29,6 +29,8 @@ import {
   leadLine,
   workMoved,
   hasWork,
+  outcomesAgainIn,
+  OUTCOMES_SHARE_MS,
   focusKey,
   focusTarget,
   inOrder,
@@ -815,7 +817,7 @@ test("a team whose last row closed under 15 s ago never reads 'nothing to do yet
   );
   assert.match(
     page,
-    /if \(workMoved\(before, st\.work\)\) refresh\(\["outcomes"\]\);/,
+    /if \(workMoved\(before, st\.work\)\) \{\n\s+st\.movedAt = Date\.now\(\);\n\s+refresh\(\["outcomes"\]\);/,
     "the page re-reads what finished when the work moves",
   );
   // A team that has never handed anything on, with nothing open, is still offered its first task.
@@ -894,6 +896,58 @@ test("a team that had work, even one that never handed any on, is never offered 
     "both ways the team changes",
   );
   assert.match(page, /leadLine\(st\.team, st\.outcomes, st\.work, st\.hadWork\)/);
+});
+
+// The finished read the work's move asks for can still answer from before the move: one already out when the work moved, or the provider's
+// shared answer (a pending read, or a settled one for 2 s). The page reads once more when a read is sure to be fresh.
+test("after the work moves, a finished read that may predate it is followed by one that can't", () => {
+  assert.equal(
+    OUTCOMES_SHARE_MS,
+    2000,
+    "the provider's share window (observatory-server.mjs once())",
+  );
+  const moved = 100_000;
+  assert.equal(outcomesAgainIn(0, 90_000, 101_000), null, "nothing moved: no follow-up");
+  assert.equal(
+    outcomesAgainIn(moved, 95_000, 101_000),
+    1100,
+    "a read already out when the work moved: again just past the share window",
+  );
+  assert.equal(
+    outcomesAgainIn(moved, moved + 10, moved + 300),
+    1800,
+    "the read the move asked for, maybe a shared answer: again too",
+  );
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500),
+    null,
+    "a read sent after the window: fresh, done",
+  );
+  assert.equal(outcomesAgainIn(moved, 95_000, moved + 5000), 0, "already past the window: at once");
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /st\.movedAt = Date\.now\(\);\n\s+refresh\(\["outcomes"\]\);/,
+    "the work's move is remembered and asks for a read",
+  );
+  assert.match(
+    page,
+    /const again = outcomesAgainIn\(st\.movedAt, startedAt, Date\.now\(\)\);/,
+    "every finished read checks itself on landing",
+  );
+  assert.match(
+    page,
+    /if \(st\.rig !== rig \|\| st\.visit !== visit\) return r\.ok;/,
+    "an answer for an earlier showing of the team is dropped",
+  );
+  assert.equal(
+    page.match(/st\.hadWork = false;\n\s+newVisit\(\);/g)?.length,
+    2,
+    "both team changes start a new showing",
+  );
 });
 
 test("agents in order: the lead, then the rest, terminals last; and what each has in hand", () => {
