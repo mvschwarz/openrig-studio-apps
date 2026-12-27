@@ -758,7 +758,7 @@ test("all-rigs: a send to a seat that is gone while its rig is stale is refused 
 test("a send Core holds (outcome retained) is not delivered: 409 held, plain reason, text kept; any reason code maps", async () => {
   for (const [code, words] of [
     ["draft_input_unknown", "couldn't confirm its input is free"],
-    ["draft_input_busy", "unsent text in its input"],
+    ["draft_input_busy", "half-typed message in its terminal, so this is waiting"],
     ["target_needs_input", "waiting on a question"],
     [undefined, "couldn't confirm its input is free"],
   ]) {
@@ -786,7 +786,7 @@ test("a send Core holds (outcome retained) is not delivered: 409 held, plain rea
     // A draft: Core types it once the input clears (no "send again", which would deliver it twice). Anything else: send again.
     if (code?.startsWith("draft_")) {
       assert.equal(out.waits, true);
-      assert.match(out.reason, /it goes once that clears/);
+      assert.match(out.reason, /it goes once/);
     } else {
       assert.equal(out.waits, false);
       assert.match(out.reason, /your text is kept/);
@@ -816,7 +816,10 @@ test("a send Core holds (outcome retained) is not delivered: 409 held, plain rea
         conversation: lab.conversation,
       });
       assert.equal(out.heldId, heldId);
-      assert.match(out.reason, /an earlier message to it is still waiting/);
+      assert.match(
+        out.reason,
+        /An earlier message to it is waiting on a half-typed message in its terminal/,
+      );
     }
   }
   const f = fixture(),

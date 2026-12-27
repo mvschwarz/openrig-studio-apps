@@ -165,9 +165,9 @@ const sendReasons = {
 };
 // Why Core held a message (outcome 'retained'), for a person: the target's input or runtime guard, never a cross-rig rule.
 const heldWhy = {
-  draft_input_busy: "it has unsent text in its input",
-  draft_input_changed: "it has unsent text in its input",
-  override_input_present: "it has unsent text in its input",
+  draft_input_busy: "it has a half-typed message in its terminal",
+  draft_input_changed: "it has a half-typed message in its terminal",
+  override_input_present: "it has a half-typed message in its terminal",
   target_needs_input: "it's waiting on a question",
   wait_for_idle_timeout: "it stayed busy",
   draft_input_unknown: "OpenRig couldn't confirm its input is free",
@@ -189,6 +189,18 @@ const heldWaits = new Set([
   "draft_input_changed",
   "draft_held_behind_earlier",
 ]);
+// What a waiting held message says, in the words every Studio uses for it (the conversation's held line): what holds it, and that
+// it goes by itself.
+const waitSays = {
+  draft_input_busy:
+    "It has a half-typed message in its terminal, so this is waiting. Nothing was typed yet; it goes once that's sent or cleared.",
+  draft_input_changed:
+    "It has a half-typed message in its terminal, so this is waiting. Nothing was typed yet; it goes once that's sent or cleared.",
+  draft_input_unknown:
+    "OpenRig couldn't confirm its input is free, so this is waiting. Nothing was typed yet; it goes once it is.",
+  draft_held_behind_earlier:
+    "An earlier message to it is waiting on a half-typed message in its terminal, so this one waits too. Nothing was typed yet; it goes once that's sent or cleared.",
+};
 function sendResponse(sent) {
   const code =
     typeof sent.body?.reason === "string" && Object.hasOwn(sendReasons, sent.body.reason)
@@ -1582,7 +1594,7 @@ export function createBoxChat({
         },
       ];
     // Core can answer ok:true with outcome 'retained' when it HOLDS a message at a pre-input refusal: nothing was typed. That's not
-    // delivered: say so, with the reason in plain words, and keep the text, never 'accepted'. For a draft (the agent has unsent text in
+    // delivered: say so, with the reason in plain words, and keep the text, never 'accepted'. For a draft (the agent has a half-typed message in
     // its own input), Core types it by itself once that clears (`waits`); for other reasons nothing replays it, and the person sends
     // again. The reason code and the held message's id go back too, so a Studio can say which and offer what Core allows.
     if (sent.body.outcome === "retained") {
@@ -1601,7 +1613,7 @@ export function createBoxChat({
           heldId,
           waits,
           reason: waits
-            ? `OpenRig is holding it because ${why}. Nothing was typed into its terminal yet; it goes once that clears.`
+            ? waitSays[code]
             : `OpenRig held it because ${why}. Nothing was typed into its terminal. Send again when it's free; your text is kept.`,
         },
       ];
