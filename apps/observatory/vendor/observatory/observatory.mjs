@@ -24,7 +24,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=894542cacd53af49d21979b9e69fa6fae652b497e334bd978c4882643f13426f";
+} from "/vendor/observatory/model.mjs?v=96a7ea00b6eb010f878b53e05040e188dc615e444547e63a5a17e758a677f6dd";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -230,7 +230,7 @@ function drawTiles() {
             .map((x) => {
               const isNew = !first && !seen.has(`done ${x.id}`);
               seen.set(`done ${x.id}`, true);
-              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
+              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.task ? `${x.task}: ${x.summary}` : x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.task || x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
             })
             .join("")}</ul>`
         : "") + `<p class="obs-note">${esc(outcomesLine(o))}</p>`;
