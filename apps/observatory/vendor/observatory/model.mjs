@@ -122,7 +122,7 @@ const everyone = (n) => (n === 2 ? "Both agents" : `All ${n} agents`);
  * The page's first line, the team in a sentence or two: who's working, who's waiting on the person, what's finished. A team that is up
  * with nothing to do says so (idle: true), so the page can offer the one next step.
  */
-export function leadLine(team, outcomes, work) {
+export function leadLine(team, outcomes, work, hadWork = false) {
   if (!team?.ok) return { words: "", idle: false };
   const w = workingLine(team.seats);
   if (!w.of) return { words: "There are no agents in this team.", idle: false };
@@ -146,15 +146,16 @@ export function leadLine(team, outcomes, work) {
   ).length;
   if (queued && !w.working)
     out.push(`${queued} ${queued === 1 ? "agent has" : "agents have"} work waiting.`);
-  // "Nothing to do" only when every read answered in full: an unread or capped queue isn't an empty one. And never once work has moved
-  // between agents: the finished read comes slower than the seats and the work, so a team that has just finished can show idle seats and
-  // an empty queue for a few seconds before its finished work arrives.
+  // "Nothing to do" only when every read answered in full: an unread or capped queue isn't an empty one. And never for a team that has
+  // had work (hadWork: the page saw some, taken or waiting) or has moved work between agents: the finished read comes slower than the seats
+  // and the work, so a team that has just finished can show idle seats and an empty queue for a few seconds before its finished work arrives.
   const idle =
     !w.working &&
     !w.waiting &&
     !queued &&
     done === 0 &&
     !(outcomes?.handoffs > 0) &&
+    !hadWork &&
     outcomes?.complete !== false &&
     !!work?.ok &&
     !work.capped &&
@@ -179,6 +180,18 @@ export function workMoved(before, after) {
   const a = new Set(before.items.map(key)),
     b = new Set(after.items.map(key));
   return a.size !== b.size || [...a].some((k) => !b.has(k));
+}
+
+/** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
+export function hasWork(team, work) {
+  if (work?.ok && work.items.length) return true;
+  return (
+    !!team?.ok &&
+    team.seats.some(
+      (s) =>
+        s.runtime !== "terminal" && ((s.work?.pending || 0) > 0 || (s.work?.assigned || 0) > 0),
+    )
+  );
 }
 
 /** The team as a person reads it: its lead first, then each pod's agents, and plain terminals last. */

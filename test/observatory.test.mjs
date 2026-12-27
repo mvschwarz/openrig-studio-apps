@@ -28,6 +28,7 @@ import {
   outcomesLine,
   leadLine,
   workMoved,
+  hasWork,
   focusKey,
   focusTarget,
   inOrder,
@@ -822,6 +823,77 @@ test("a team whose last row closed under 15 s ago never reads 'nothing to do yet
     leadLine(team, { ok: true, finished: [], handoffs: 0, complete: true }, emptyNow).idle,
     true,
   );
+});
+
+// The same moment for a team that never handed anything on: its reads look like a new team's (idle seats, an empty
+// queue, nothing finished and no handoffs in a finished read from before its last row closed), so only the page's memory that it had work
+// tells them apart.
+test("a team that had work, even one that never handed any on, is never offered its first task again", () => {
+  const seat = (id, work = { assigned: 0, pending: 0 }, kind = "idle") => ({
+    logicalId: id,
+    session: `${id.replace(".", "-")}@t`,
+    runtime: "claude-code",
+    state: { kind },
+    work,
+  });
+  const team = { ok: true, seats: [seat("dev.solo")] };
+  const emptyNow = { ok: true, items: [] };
+  const stale = { ok: true, finished: [], handoffs: 0, complete: true };
+  assert.equal(
+    leadLine(team, stale, emptyNow).idle,
+    true,
+    "without the memory, it reads as a new team",
+  );
+  const l = leadLine(team, stale, emptyNow, true);
+  assert.equal(l.idle, false, "it had work: never 'nothing to do yet'");
+  assert.equal(l.words, "Nobody is working right now.");
+  // What counts as having had work: something in hand, or waiting for a seat (a row closed before anyone took it up counts too).
+  assert.equal(
+    hasWork(team, {
+      ok: true,
+      items: [{ seat: "dev-solo@t", summary: "Add pantry scale", at: null }],
+    }),
+    true,
+    "in hand",
+  );
+  assert.equal(
+    hasWork({ ok: true, seats: [seat("dev.solo", { assigned: 0, pending: 1 })] }, emptyNow),
+    true,
+    "waiting",
+  );
+  assert.equal(
+    hasWork({ ok: true, seats: [seat("dev.solo", { assigned: 1, pending: 0 })] }, emptyNow),
+    true,
+    "assigned",
+  );
+  assert.equal(hasWork(team, emptyNow), false, "nothing yet");
+  assert.equal(
+    hasWork(
+      { ok: true, seats: [{ ...seat("dev.sh", { pending: 3 }), runtime: "terminal" }] },
+      emptyNow,
+    ),
+    false,
+    "a plain terminal's count isn't work",
+  );
+  assert.equal(hasWork(null, { ok: false }), false, "unread reads say nothing");
+  // The page keeps it per team: set from both reads, cleared whenever the page shows another team, and given to the first line.
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.equal(
+    page.match(/st\.hadWork \|\|= hasWork\(st\.team, st\.work\);/g)?.length,
+    2,
+    "the seats' read and the work read",
+  );
+  assert.equal(
+    page.match(
+      /st\.team = st\.work = st\.overhead = st\.outcomes = null;\n\s+st\.hadWork = false;/g,
+    )?.length,
+    2,
+    "both ways the team changes",
+  );
+  assert.match(page, /leadLine\(st\.team, st\.outcomes, st\.work, st\.hadWork\)/);
 });
 
 test("agents in order: the lead, then the rest, terminals last; and what each has in hand", () => {

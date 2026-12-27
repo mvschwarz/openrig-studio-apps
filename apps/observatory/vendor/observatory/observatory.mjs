@@ -16,6 +16,7 @@ import {
   inOrder,
   leadLine,
   workMoved,
+  hasWork,
   outcomesLine,
   pct,
   seatOverheadWords,
@@ -25,7 +26,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=48761c4c504e3eaf0d7f30506414e08c2bd69b00f1efbe680cb1219652c698a6";
+} from "/vendor/observatory/model.mjs?v=f19f4ecea3cfd1acd06d2a252456e7ede48f5aecbab66e31559e42fd2eb0bcb8";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -43,6 +44,8 @@ const st = {
   work: null,
   overhead: null,
   outcomes: null,
+  // This team has had work since the page started showing it (hasWork): from then on it's never offered its first task (leadLine).
+  hadWork: false,
   seat: null,
   narration: "",
   readAt: 0,
@@ -89,6 +92,7 @@ async function readTeams() {
   if (next !== st.rig) {
     st.rig = next;
     st.team = st.work = st.overhead = st.outcomes = null;
+    st.hadWork = false;
     st.seat = null;
     // What changed is judged within one team: another team's seats share logical ids (orch.lead) but not their history.
     seen.clear();
@@ -101,7 +105,10 @@ async function readTeam() {
   const rig = st.rig;
   if (!rig) return;
   const r = await get(`/api/observatory/team?${q({ rig })}`);
-  if (st.rig === rig) st.team = keep(st.team, r);
+  if (st.rig === rig) {
+    st.team = keep(st.team, r);
+    st.hadWork ||= hasWork(st.team, st.work);
+  }
   return r.ok;
 }
 async function readWork() {
@@ -111,6 +118,7 @@ async function readWork() {
   if (st.rig !== rig) return r.ok;
   const before = st.work;
   st.work = keep(st.work, r);
+  st.hadWork ||= hasWork(st.team, st.work);
   // Work taken up, handed on or closed: what finished is read now, not at its next 15 s tick.
   if (workMoved(before, st.work)) refresh(["outcomes"]);
   return r.ok;
@@ -190,7 +198,7 @@ const glow = (key, now, start = false) => {
 };
 
 function drawLead() {
-  const l = leadLine(st.team, st.outcomes, st.work);
+  const l = leadLine(st.team, st.outcomes, st.work, st.hadWork);
   const lead =
     st.team?.ok && st.team.seats.find((s) => String(s.logicalId).endsWith(".lead"))?.session;
   $("lead").innerHTML = st.team?.ok
@@ -406,6 +414,7 @@ async function showTeam(rig) {
   st.rig = rig;
   st.fixedTeam = true;
   st.team = st.work = st.overhead = st.outcomes = null;
+  st.hadWork = false;
   seen.clear();
   lit.clear();
   st.seat = null;
