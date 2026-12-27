@@ -435,6 +435,39 @@ test("finished work is named by the task it started as: a built-then-checked tas
   assert.equal(r.handoffs, 2);
 });
 
+test("only a handoff's target is the task's next step: a row an escalation or a replacement names keeps its own words", async () => {
+  const nodes = [{ canonicalSessionName: "build@pantry", runtime: "claude-code" }];
+  const row = (id, summary, extra = {}) => ({
+    qitemId: id,
+    summary,
+    sourceSession: "owner@pantry",
+    destinationSession: "build@pantry",
+    state: "done",
+    closureReason: "no-follow-on",
+    tsUpdated: "2026-12-25T06:40:00.000Z",
+    ...extra,
+  });
+  const rows = [
+    // Core lets other closes name a target too: these name other work, not this task's next step.
+    row("stuck", "Pantry: add and list", { closureReason: "escalation", closureTarget: "ops" }),
+    row("ops", "Restart the database", { tsUpdated: "2026-12-25T06:41:00.000Z" }),
+    row("old", "Pantry: search", { closureReason: "superseded", closureTarget: "new" }),
+    row("new", "Pantry: search and filter", { tsUpdated: "2026-12-25T06:42:00.000Z" }),
+    // A handoff's target still is.
+    row("start", "Pantry: delete", { closureReason: "handed_off_to", closureTarget: "next" }),
+    row("next", "Check the delete", { tsUpdated: "2026-12-25T06:43:00.000Z" }),
+  ];
+  const r = await outcomes(
+    "pantry",
+    { since: "2026-12-25T06:30:00.000Z" },
+    { run: async (args) => ({ ok: true, value: args[0] === "ps" ? nodes : rows }) },
+  );
+  assert.deepEqual(
+    r.finished.map((x) => x.task ?? x.summary),
+    ["Pantry: delete", "Pantry: search and filter", "Restart the database"],
+  );
+});
+
 test("following a chain back always ends: a loop in the rows and a very long chain are both bounded", async () => {
   const nodes = [{ canonicalSessionName: "build@pantry", runtime: "claude-code" }];
   const row = (id, from, extra = {}) => ({
