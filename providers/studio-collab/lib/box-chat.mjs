@@ -199,7 +199,7 @@ const waitSays = {
   draft_input_unknown:
     "OpenRig couldn't confirm its input is free, so this is waiting. Nothing was typed yet; it goes once it is.",
   draft_held_behind_earlier:
-    "An earlier message to it is waiting on a half-typed message in its terminal, so this one waits too. Nothing was typed yet; it goes once that's sent or cleared.",
+    "An earlier message to it is still waiting, so this one waits too. Nothing was typed yet; it goes after that one.",
 };
 function sendResponse(sent) {
   const code =

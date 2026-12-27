@@ -816,10 +816,7 @@ test("a send Core holds (outcome retained) is not delivered: 409 held, plain rea
         conversation: lab.conversation,
       });
       assert.equal(out.heldId, heldId);
-      assert.match(
-        out.reason,
-        /An earlier message to it is waiting on a half-typed message in its terminal/,
-      );
+      assert.match(out.reason, /An earlier message to it is still waiting, so this one waits too/);
     }
   }
   const f = fixture(),
