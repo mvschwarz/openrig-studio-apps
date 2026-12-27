@@ -241,11 +241,16 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
   );
   // Work handed on (built, then checked, then its findings handed back) finishes on its chain's last row, so it's named by the row
   // it started as: the person's task, not the last step's words. Each row names the one it came from (handedOffFrom), or is the
-  // successor its predecessor's close names (closureTarget). Followed within this same read, never past it.
+  // successor its predecessor's handoff names (closureTarget on a handed_off_to close). Followed within this same read, never past it.
+  // Other closes can name a target too (an escalation, a replacement); that row is other work, not this task's next step.
   const byId = new Map(rows.filter((x) => x?.qitemId).map((x) => [String(x.qitemId), x]));
   const cameFrom = new Map();
   for (const x of rows)
-    if (x?.closureTarget && byId.has(String(x.closureTarget)))
+    if (
+      x?.closureReason === "handed_off_to" &&
+      x.closureTarget &&
+      byId.has(String(x.closureTarget))
+    )
       cameFrom.set(String(x.closureTarget), x);
   // At most 50 steps back, counted, and never round a loop: odd data (two rows naming each other) ends the walk, never hangs the read.
   const origin = (x) => {
