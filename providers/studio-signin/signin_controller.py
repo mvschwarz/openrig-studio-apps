@@ -63,7 +63,11 @@ TOKEN_ENV = {'claude': {'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROP
 ENV_NAME = re.compile(r'[A-Z][A-Z0-9_]{0,63}')
 TOKEN_NAMES = frozenset().union(*TOKEN_ENV.values())
 REASONS = FAC.FAILURE_REASONS
-LINK_WAIT_S, VERIFY_WAIT_S, LINK_TTL_S = 20.0, 30.0, 600
+LINK_WAIT_S, VERIFY_WAIT_S, LINK_TTL_S = 20.0, 30.0, 900
+# How long a Claude sign-in stays open for its code. The person may first sign in to claude.ai, then approve, then copy the code back;
+# ten minutes ran out on a slow approval and the code was wasted. `claude auth login` itself still waited after 45 minutes, so the
+# limit here is this record's. Codex's is LINK_TTL_S: its device code ends at 15 minutes by itself, so the record ends with it.
+CLAUDE_LINK_TTL_S = 1800
 VERIFY_STALE_S = 600   # still verifying after this long: the login didn't finish (lost to a restart, say), so the page offers Start again
 DEVICE_HOSTS = ('https://auth.openai.com/',)
 USER_CODE = re.compile(r'\b[A-Z0-9]{4,8}-[A-Z0-9]{4,8}\b')
@@ -1614,7 +1618,7 @@ class Box:
             self._tmux('set-option', '-w', '-t', f'={pane}:', 'remain-on-exit', 'on', check=True)
             self._tmux('respawn-pane', '-k', '-t', f'={pane}:', *argv, check=True)
             a = {'attemptId': aid, 'instanceId': self.box, 'provider': provider, 'requestedBy': self.requested_by, 'status': 'waiting',
-                 'createdAt': _iso(now), 'expiresAt': _iso(now + LINK_TTL_S), 'pane': pane, 'intendedAccount': email,
+                 'createdAt': _iso(now), 'expiresAt': _iso(now + (CLAUDE_LINK_TTL_S if provider == 'claude' else LINK_TTL_S)), 'pane': pane, 'intendedAccount': email,
                  'flow': 'browser-code-return' if provider == 'claude' else 'device-auth', 'verificationUrl': None, 'userCode': None,
                  'codeReturn': 'inbox' if provider == 'claude' else None,
                  'priorSignedIn': prior[0], 'priorAccount': prior[1],
@@ -1756,7 +1760,10 @@ class Box:
         if ex is None: return self.view(a)                                        # the person hasn't approved yet
         if ex not in (0, 'gone'):
             self._end(a.get('pane'))
-            return self.view(self._settle(a['attemptId'], a['status'], status='failed', failure={'reason': 'login_process_ended'}, verificationUrl=None, userCode=None)[0])
+            # Its device code ends at 15 minutes and the login with it: at or past expiresAt that's the code running out (expired).
+            exp = FAC._ts(a.get('expiresAt'))
+            ran_out = exp is not None and self.clock() >= exp - 30
+            return self.view(self._settle(a['attemptId'], a['status'], status='failed', failure={'reason': 'login_process_ended'}, **({'expired': True} if ran_out else {}), verificationUrl=None, userCode=None)[0])
         # The login ended on its own: only now does what it wrote in its scratch home replace the agents' sign-in, and only while
         # this attempt is still open, checked under the same lock as superseding an attempt.
         fd = self._lock()
@@ -1794,7 +1801,8 @@ class Box:
             if exp is None or exp > now: continue
             if a['provider'] == 'codex' and self._advance_codex(a)['status'] != 'waiting': continue
             # Still open (a start, a check or another read may have settled it meanwhile, and then this writes nothing).
-            if self._settle(a['attemptId'], 'waiting', status='failed', failure={'reason': 'login_process_ended'}, verificationUrl=None, userCode=None)[1]:
+            # expired: the page says the link ran out (and offers a fresh start), not that the sign-in stopped by itself.
+            if self._settle(a['attemptId'], 'waiting', status='failed', failure={'reason': 'login_process_ended'}, expired=True, verificationUrl=None, userCode=None)[1]:
                 self._end(a.get('pane'))
         # Codex scratch homes of attempts that are no longer open (ended, expired, refused or replaced) are removed here, on the read,
         # under the one lock: a start creates its scratch home and publishes its attempt inside that lock, so a read can never remove
@@ -1840,6 +1848,8 @@ class Box:
                 'account': a.get('account'), 'accountId': a.get('accountId'), 'mode': a.get('mode'), 'target': a.get('target'),
                 'intendedAccount': a.get('intendedAccount'), 'reason': reason if reason in REASONS else ('failed' if reason else None),
                 'ambiguous': a.get('ambiguous') is True,
+                # A failed sign-in whose link ran out (expiresAt passed while it waited), as opposed to a login that ended by itself.
+                'expired': a['status'] == 'failed' and a.get('expired') is True,
                 # Claude only, once verified: set | not_requested | failed | unfinished (None for older records and Codex).
                 'activation': a.get('activation') if a.get('activation') in ('set', 'not_requested', 'failed', 'unfinished') else None,
                 **({'stale': True, 'interrupted': interrupted} if stale else {})}
