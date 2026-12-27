@@ -178,7 +178,17 @@ const heldWhy = {
   target_runtime_conflict: "its runtime didn't match",
   session_missing: "its session wasn't found",
   tmux_unavailable: "its terminal isn't reachable",
+  draft_held_behind_earlier: "an earlier message to it is still waiting",
+  typing_guard_enabled: "its typing guard is holding messages",
 };
+// The held reasons Core types the message for by itself once the agent's input is clear (draft-aware delivery: its outbox-handler's
+// draft-eligible set). The person's message is waiting, not lost; sending it again would deliver it twice.
+const heldWaits = new Set([
+  "draft_input_busy",
+  "draft_input_unknown",
+  "draft_input_changed",
+  "draft_held_behind_earlier",
+]);
 function sendResponse(sent) {
   const code =
     typeof sent.body?.reason === "string" && Object.hasOwn(sendReasons, sent.body.reason)
@@ -1571,18 +1581,28 @@ export function createBoxChat({
           reason: `The Studio didn't confirm this send. ${response.summary} Check the conversation before trying again.`,
         },
       ];
-    // For a seat on another rig, Core can answer ok:true with outcome 'retained' when it HOLDS a message at a
-    // pre-input refusal. Nothing was typed and nothing replays it. That's not delivered: say so, with the reason in plain words, and keep
-    // the text, never 'accepted'.
+    // Core can answer ok:true with outcome 'retained' when it HOLDS a message at a pre-input refusal: nothing was typed. That's not
+    // delivered: say so, with the reason in plain words, and keep the text, never 'accepted'. For a draft (the agent has unsent text in
+    // its own input), Core types it by itself once that clears (`waits`); for other reasons nothing replays it, and the person sends
+    // again. The reason code and the held message's id go back too, so a Studio can say which and offer what Core allows.
     if (sent.body.outcome === "retained") {
-      const why = heldWhy[sent.body.reason] ?? "OpenRig couldn't confirm its input is free";
+      const code = typeof sent.body.reason === "string" ? sent.body.reason : null;
+      const why = heldWhy[code] ?? "OpenRig couldn't confirm its input is free";
+      const waits = heldWaits.has(code);
+      const id = Array.isArray(sent.body.outboxIds) ? sent.body.outboxIds[0] : null;
+      const heldId = typeof id === "string" && /^[A-Za-z0-9._:-]{1,120}$/.test(id) ? id : null;
       return [
         409,
         {
           result: "held",
           request_id: body.request_id,
           sendResponse: response.facts,
-          reason: `OpenRig held it because ${why}. Nothing was typed into its terminal. Send again when it's free; your text is kept.`,
+          code,
+          heldId,
+          waits,
+          reason: waits
+            ? `OpenRig is holding it because ${why}. Nothing was typed into its terminal yet; it goes once that clears.`
+            : `OpenRig held it because ${why}. Nothing was typed into its terminal. Send again when it's free; your text is kept.`,
         },
       ];
     }

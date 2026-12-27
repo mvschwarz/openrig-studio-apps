@@ -780,9 +780,44 @@ test("a send Core holds (outcome retained) is not delivered: 409 held, plain rea
     });
     assert.equal(status, 409);
     assert.equal(out.result, "held");
+    assert.equal(out.code, code ?? null);
     assert.match(out.reason, new RegExp(words));
     assert.match(out.reason, /Nothing was typed/);
-    assert.match(out.reason, /your text is kept/);
+    // A draft: Core types it once the input clears (no "send again", which would deliver it twice). Anything else: send again.
+    if (code?.startsWith("draft_")) {
+      assert.equal(out.waits, true);
+      assert.match(out.reason, /it goes once that clears/);
+    } else {
+      assert.equal(out.waits, false);
+      assert.match(out.reason, /your text is kept/);
+    }
+  }
+  // The held message's id comes back for the Studio to act on (Core's outboxIds), never anything else it might hold.
+  {
+    const f = fixture({ agentRigs: "all" }),
+      lab = (await f.roster()).groups
+        .find((g) => g.rig === "lab")
+        .agents.find((a) => a.seat === "lead@lab");
+    for (const [outboxIds, heldId] of [
+      [["guard-send-0b1c2d3e"], "guard-send-0b1c2d3e"],
+      [['has spaces; or quotes"'], null],
+      [undefined, null],
+    ]) {
+      f.setSendBody({
+        ok: true,
+        sent: false,
+        outcome: "retained",
+        reason: "draft_held_behind_earlier",
+        ...(outboxIds ? { outboxIds } : {}),
+      });
+      const [, out] = await f.api.handle({ method: "POST", headers: {} }, lab.key, {
+        text: "hi",
+        request_id: "request-held-0002",
+        conversation: lab.conversation,
+      });
+      assert.equal(out.heldId, heldId);
+      assert.match(out.reason, /an earlier message to it is still waiting/);
+    }
   }
   const f = fixture(),
     a = (await f.roster()).groups[0].agents[0];
