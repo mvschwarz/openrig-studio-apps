@@ -27,6 +27,12 @@ import {
   bucketWords,
   outcomesLine,
   leadLine,
+  workMoved,
+  hasWork,
+  sawWork,
+  outcomesAgainIn,
+  moveClock,
+  OUTCOMES_SHARE_MS,
   focusKey,
   focusTarget,
   inOrder,
@@ -768,6 +774,303 @@ test("the team in a sentence: who works, who waits, what's finished; idle only w
   assert.equal(leadLine(null).words, "");
 });
 
+// The seats and the work are read every 3 and 6 s, what finished every 15 s. Right after a team's last rows closed, a frame could still
+// read "Both agents are up, with nothing to do yet. Give one a first task" over a team that had just finished.
+test("a team whose last row closed under 15 s ago never reads 'nothing to do yet' while what finished is still coming", () => {
+  const seat = (id) => ({
+    logicalId: id,
+    session: `${id.replace(".", "-")}@t`,
+    runtime: "claude-code",
+    state: { kind: "idle" },
+    work: { assigned: 0, pending: 0 },
+  });
+  const team = { ok: true, seats: [seat("dev.build"), seat("dev.review")] };
+  const emptyNow = { ok: true, items: [] };
+  // The frame's own reads: fresh seats and work (nothing open), the finished read from before the rows closed (2 handoffs, 0 finished).
+  const stale = { ok: true, finished: [], handoffs: 2, complete: true };
+  const l = leadLine(team, stale, emptyNow);
+  assert.equal(l.idle, false, "work has moved between agents: never offered a first task");
+  assert.equal(l.words, "Nobody is working right now.");
+  // A row closed with no handoff on the way: the work read sees it go, and the page reads what finished at once.
+  const before = {
+    ok: true,
+    items: [{ seat: "dev-build@t", summary: "Add pantry scale", at: "2026-12-27T22:03:20.890Z" }],
+  };
+  assert.equal(workMoved(before, emptyNow), true, "a row closed");
+  assert.equal(workMoved(emptyNow, before), true, "a row taken up");
+  assert.equal(
+    workMoved(before, {
+      ok: true,
+      items: [{ ...before.items[0], summary: "QA PASS: pantry scale" }],
+    }),
+    true,
+    "handed on",
+  );
+  assert.equal(
+    workMoved(before, { ok: true, items: [{ ...before.items[0] }] }),
+    false,
+    "the same work: no extra read",
+  );
+  assert.equal(workMoved(null, emptyNow), false, "the first read isn't a change");
+  assert.equal(workMoved(before, { ok: false }), false, "a failed read isn't a change");
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /if \(workMoved\(before, st\.work\)\) \{\n\s+st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+refresh\(\["outcomes"\]\);/,
+    "the page re-reads what finished when the work moves",
+  );
+  // A team that has never handed anything on, with nothing open, is still offered its first task.
+  assert.equal(
+    leadLine(team, { ok: true, finished: [], handoffs: 0, complete: true }, emptyNow).idle,
+    true,
+  );
+});
+
+// The same moment for a team that never handed anything on: its reads look like a new team's (idle seats, an empty
+// queue, nothing finished and no handoffs in a finished read from before its last row closed), so only the page's memory that it had work
+// tells them apart.
+test("a team that had work, even one that never handed any on, is never offered its first task again", () => {
+  const seat = (id, work = { assigned: 0, pending: 0 }, kind = "idle") => ({
+    logicalId: id,
+    session: `${id.replace(".", "-")}@t`,
+    runtime: "claude-code",
+    state: { kind },
+    work,
+  });
+  const team = { ok: true, seats: [seat("dev.solo")] };
+  const emptyNow = { ok: true, items: [] };
+  const stale = { ok: true, finished: [], handoffs: 0, complete: true };
+  assert.equal(
+    leadLine(team, stale, emptyNow).idle,
+    true,
+    "without the memory, it reads as a new team",
+  );
+  const l = leadLine(team, stale, emptyNow, true);
+  assert.equal(l.idle, false, "it had work: never 'nothing to do yet'");
+  assert.equal(l.words, "Nobody is working right now.");
+  // What counts as having had work: something in hand, or waiting for a seat (a row closed before anyone took it up counts too).
+  assert.equal(
+    hasWork(team, {
+      ok: true,
+      items: [{ seat: "dev-solo@t", summary: "Add pantry scale", at: null }],
+    }),
+    true,
+    "in hand",
+  );
+  assert.equal(
+    hasWork({ ok: true, seats: [seat("dev.solo", { assigned: 0, pending: 1 })] }, emptyNow),
+    true,
+    "waiting",
+  );
+  assert.equal(
+    hasWork({ ok: true, seats: [seat("dev.solo", { assigned: 1, pending: 0 })] }, emptyNow),
+    true,
+    "assigned",
+  );
+  assert.equal(hasWork(team, emptyNow), false, "nothing yet");
+  assert.equal(
+    hasWork(
+      { ok: true, seats: [{ ...seat("dev.sh", { pending: 3 }), runtime: "terminal" }] },
+      emptyNow,
+    ),
+    false,
+    "a plain terminal's count isn't work",
+  );
+  assert.equal(hasWork(null, { ok: false }), false, "unread reads say nothing");
+  // The page keeps it per team: set from both reads, cleared whenever the page shows another team, and given to the first line.
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.equal(
+    page.match(/st\.hadWork \|\|= hasWork\(st\.team, st\.work\);/g)?.length,
+    2,
+    "the seats' read and the work read",
+  );
+  assert.equal(
+    page.match(
+      /st\.team = st\.work = st\.overhead = st\.outcomes = null;\n\s+st\.hadWork = false;/g,
+    )?.length,
+    2,
+    "both ways the team changes",
+  );
+  assert.match(page, /leadLine\(st\.team, st\.outcomes, st\.work, st\.hadWork\)/);
+});
+
+// The finished read the work's move asks for can still answer from before the move: one already out when the work moved, or the provider's
+// shared answer (a pending read, or a settled one for 2 s). The page reads once more when a read is sure to be fresh.
+test("after the work moves, a finished read that may predate it is followed by one that can't", () => {
+  assert.equal(
+    OUTCOMES_SHARE_MS,
+    2000,
+    "the provider's share window (observatory-server.mjs once())",
+  );
+  const moved = 100_000;
+  assert.equal(outcomesAgainIn(0, 90_000, 101_000), null, "nothing moved: no follow-up");
+  // A read already out when the work moved lands at 101_000: its answer is shared for 2 s from then, so the move's clock restarts there and
+  // the follow-up comes just past that (2100), not 1100 ms later from the move (it would get the same old answer).
+  assert.equal(
+    moveClock(moved, 95_000, 101_000),
+    101_000,
+    "a read that began before the move restarts the clock when it lands",
+  );
+  assert.equal(outcomesAgainIn(moveClock(moved, 95_000, 101_000), 95_000, 101_000), 2100);
+  assert.equal(
+    moveClock(moved, moved + 10, moved + 300),
+    moved,
+    "a read sent after the move keeps the move's clock",
+  );
+  assert.equal(moveClock(0, 95_000, 101_000), 0, "nothing moved: nothing to restart");
+  assert.equal(
+    outcomesAgainIn(moved, moved + 10, moved + 300),
+    1800,
+    "the read the move asked for, maybe a shared answer: again too",
+  );
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500),
+    null,
+    "a read sent after the window: fresh, done",
+  );
+  assert.equal(
+    outcomesAgainIn(moved, moved + 10, moved + 5000),
+    0,
+    "already past the window: at once",
+  );
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+refresh\(\["outcomes"\]\);/,
+    "the work's move is remembered and asks for a read",
+  );
+  assert.match(
+    page,
+    /const clock = moveClock\(st\.movedAt, startedAt, Date\.now\(\)\);\n\s+if \(clock !== st\.movedAt\) \{\n(.*\n){0,2}\s+st\.movedAt = clock;\n\s+clearTimeout\(st\.againTimer\);/,
+    "a read from before the move restarts the move's clock and drops a follow-up timed from the move",
+  );
+  assert.match(
+    page,
+    /const again = outcomesAgainIn\(\s*st\.movedAt,\s*startedAt,\s*Date\.now\(\),\s*OUTCOMES_SHARE_MS,\s*r\.ok,\s*st\.againTries,?\s*\);\n\s+if \(!r\.ok && again !== null\) st\.againTries \+= 1;/,
+    "every finished read checks itself on landing",
+  );
+  assert.match(
+    page,
+    /if \(st\.rig !== rig \|\| st\.visit !== visit\) return false;/,
+    "an answer for an earlier showing of the team is dropped",
+  );
+  assert.equal(
+    page.match(/st\.hadWork = false;\n\s+newVisit\(\);/g)?.length,
+    2,
+    "both team changes start a new showing",
+  );
+});
+
+// Each read's answer applies only to the showing that asked for it (A, then B, then A again: the first A's slow answer is dropped), and the
+// check comes before the answer is stored. The page has no stand-in browser, so the order is checked in each read's own source.
+test("every read checks it's still the same showing of the same team before it stores its answer", () => {
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  const body = (name) => {
+    const i = page.indexOf(`async function ${name}()`);
+    assert.ok(i >= 0, name);
+    return page.slice(i, page.indexOf("\n}\n", i));
+  };
+  for (const [name, store] of [
+    ["readTeam", "st.team = keep("],
+    ["readWork", "st.work = keep("],
+    ["readOutcomes", "st.outcomes = keep("],
+    ["readOverhead", "st.overhead = keep("],
+  ]) {
+    const b = body(name);
+    assert.match(b, /visit = st\.visit/, `${name} notes which showing asked`);
+    const guard = b.search(/st\.visit !== visit|st\.visit === visit/);
+    assert.ok(guard >= 0, `${name} checks the showing`);
+    assert.ok(guard < b.indexOf(store), `${name} checks before it stores`);
+  }
+});
+
+// A follow-up finished read that fails keeps the work's move and tries again after the share window, never in a loop with no delay.
+test("a failed finished read keeps the move and tries again after the share window", () => {
+  const moved = 100_000;
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500, OUTCOMES_SHARE_MS, false),
+    OUTCOMES_SHARE_MS + 100,
+    "failed: again",
+  );
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500, OUTCOMES_SHARE_MS, true),
+    null,
+    "fresh and answered: done",
+  );
+  assert.equal(
+    outcomesAgainIn(0, 0, 5000, OUTCOMES_SHARE_MS, false),
+    null,
+    "nothing moved: nothing to retry",
+  );
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /const again = outcomesAgainIn\(\s*st\.movedAt,\s*startedAt,\s*Date\.now\(\),\s*OUTCOMES_SHARE_MS,\s*r\.ok,\s*st\.againTries,?\s*\);\n\s+if \(!r\.ok && again !== null\) st\.againTries \+= 1;/,
+  );
+  // Once per move: a second failure arms no timer; the page keeps the move, and the next scheduled read that answers clears it.
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500, OUTCOMES_SHARE_MS, false, 1),
+    null,
+    "a second failure: no timer",
+  );
+  assert.match(
+    page,
+    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;/,
+    "a new move gets its one retry back",
+  );
+});
+
+// CodeRabbit at f7cbd58: two answers of one showing can land out of order, and a follow-up timer can outlive its move.
+test("a handoff once seen stays seen for the showing; a new move or a failed read re-arms the follow-up; a second failure keeps the move", () => {
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  const i = page.indexOf("async function readOutcomes()");
+  const b = page.slice(i, page.indexOf("\n}\n", i));
+  // Latched after the showing check, from the answer just stored: an older empty answer can't bring the first-task line back.
+  const latch = b.search(/st\.hadWork \|\|= sawWork\(st\.outcomes\);/);
+  assert.ok(latch > b.indexOf("st.outcomes = keep("), "latched from the stored answer");
+  assert.ok(b.search(/st\.visit !== visit/) < latch, "only for the showing that asked");
+  // A failed read re-arms from the failure (an older timer would spend the move's one retry on a cached failure); a retry still waiting
+  // to run is armed again, not spent.
+  assert.match(
+    b,
+    /if \(!r\.ok\) \{\n\s+if \(st\.againTimer\) st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+\}/,
+  );
+  // A second failure keeps the move: only a read that answered clears it.
+  assert.match(
+    b,
+    /if \(again === null\) \{\n\s+if \(r\.ok\) st\.movedAt = 0;\n\s+\} else if \(!st\.againTimer\)/,
+  );
+  // A new move drops the old move's follow-up timer and gets its one retry back.
+  assert.match(
+    page,
+    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+refresh\(\["outcomes"\]\);/,
+  );
+  // What counts as work seen in an answer: a handoff or something finished.
+  assert.equal(sawWork({ ok: true, finished: [], handoffs: 1 }), true);
+  assert.equal(sawWork({ ok: true, finished: [{}], handoffs: 0 }), true);
+  assert.equal(sawWork({ ok: true, finished: [], handoffs: 0 }), false);
+  assert.equal(sawWork({ ok: false }), false);
+  assert.equal(sawWork(null), false);
+});
+
 test("agents in order: the lead, then the rest, terminals last; and what each has in hand", () => {
   const s = (logicalId, runtime = "codex") => ({ logicalId, runtime, session: `${logicalId}@t` });
   assert.deepEqual(
@@ -953,4 +1256,122 @@ test("the page marks the agent link with its own key and restores focus by key, 
   assert.match(page, /target="_top" data-focus="agent"/);
   assert.match(page, /data-i="\$\{i\}"/);
   assert.doesNotMatch(page, /querySelectorAll\(FOCUSABLE\)\[/, "no positional lookup");
+});
+
+// The page's own read functions, run with controlled answers: each is taken from the page as written and given a stand-in state, fetch and
+// timers, so these check what the code does, not how it reads.
+async function pageReads() {
+  const model = await import("../apps/observatory/vendor/observatory/model.mjs");
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  const fn = (name) =>
+    page.match(new RegExp(`async function ${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`))[0];
+  const src = ["readTeam", "readWork", "readOverhead", "readOutcomes"].map(fn).join("\n");
+  return (env) =>
+    new Function(
+      "st",
+      "get",
+      "refresh",
+      "setTimeout",
+      "clearTimeout",
+      "since",
+      "q",
+      "keep",
+      "BUCKETS",
+      "workMoved",
+      "hasWork",
+      "sawWork",
+      "outcomesAgainIn",
+      "OUTCOMES_SHARE_MS",
+      "moveClock",
+      `${src}\nreturn { readTeam, readWork, readOverhead, readOutcomes };`,
+    )(
+      env.st,
+      env.get,
+      env.refresh,
+      env.setTimeout,
+      env.clearTimeout,
+      () => "2026-12-28T00:00:00Z",
+      () => "",
+      (p, r) => (r.ok || !p?.ok ? r : p),
+      12,
+      model.workMoved,
+      model.hasWork,
+      model.sawWork,
+      model.outcomesAgainIn,
+      model.OUTCOMES_SHARE_MS,
+      model.moveClock,
+    );
+}
+function readEnv() {
+  const timers = new Map();
+  let next = 1;
+  const pending = [];
+  const env = {
+    st: {
+      rig: "r",
+      visit: 1,
+      team: null,
+      work: null,
+      overhead: null,
+      outcomes: null,
+      movedAt: 0,
+      againTries: 0,
+      againTimer: 0,
+      hadWork: false,
+    },
+    get: () => new Promise((resolve) => pending.push(resolve)),
+    refresh: () => {},
+    setTimeout: (f) => {
+      const id = next++;
+      timers.set(id, f);
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
+  };
+  return { env, timers, pending };
+}
+
+test("a read whose answer was for an earlier showing never counts as Live", async () => {
+  const make = await pageReads();
+  for (const name of ["readTeam", "readWork", "readOverhead", "readOutcomes"]) {
+    const { env, pending } = readEnv();
+    const reads = make(env);
+    const out = reads[name]();
+    await Promise.resolve();
+    env.st.visit = 2; // the person switched teams while the read was out
+    pending[0]({ ok: true, team: { seats: [] }, items: [], handoffs: 0 });
+    assert.equal(await out, false, `${name}: a discarded answer returns false`);
+  }
+});
+
+test("two failed reads after one move keep the one retry; a failed retry ends the move's tries", async () => {
+  const make = await pageReads();
+  const { env, timers, pending } = readEnv();
+  const reads = make(env);
+  env.st.movedAt = Date.now() - 10; // the work moved just now; both reads below start after it
+  const a = reads.readOutcomes(),
+    b = reads.readOutcomes();
+  await Promise.resolve();
+  pending[0]({ ok: false, reason: "unreachable" });
+  await a;
+  assert.equal(timers.size, 1, "the first failure arms the retry");
+  pending[1]({ ok: false, reason: "unreachable" });
+  await b;
+  assert.equal(timers.size, 1, "the second original failure re-arms it, never cancels it");
+  // The retry runs (its timer clears itself first, as the page's does) and fails: no more tries.
+  const [[id, fire]] = [...timers];
+  timers.delete(id);
+  env.st.againTimer = 0;
+  assert.equal(typeof fire, "function");
+  const c = reads.readOutcomes();
+  await Promise.resolve();
+  pending[2]({ ok: false, reason: "unreachable" });
+  await c;
+  assert.equal(timers.size, 0, "a retry that failed arms nothing");
+  assert.ok(env.st.movedAt > 0, "the move is kept for the next scheduled read");
 });
