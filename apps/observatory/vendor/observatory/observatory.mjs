@@ -15,6 +15,12 @@ import {
   focusTarget,
   inOrder,
   leadLine,
+  workMoved,
+  hasWork,
+  sawWork,
+  outcomesAgainIn,
+  OUTCOMES_SHARE_MS,
+  moveClock,
   outcomesLine,
   pct,
   seatOverheadWords,
@@ -24,7 +30,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=96a7ea00b6eb010f878b53e05040e188dc615e444547e63a5a17e758a677f6dd";
+} from "/vendor/observatory/model.mjs?v=e9b1f5d66027e7a78f6064a462952696e4e6d3076f69844a27506fe3b271ff24";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -42,6 +48,15 @@ const st = {
   work: null,
   overhead: null,
   outcomes: null,
+  // This team has had work since the page started showing it (hasWork): from then on it's never offered its first task (leadLine).
+  hadWork: false,
+  // When the work read last moved (a finished read must come after it), the one follow-up read waiting for it, and which showing of a team
+  // this is (an answer for an earlier showing of the same team is dropped).
+  movedAt: 0,
+  againTimer: 0,
+  // The failed-read retries spent on the current move (at most one).
+  againTries: 0,
+  visit: 0,
   seat: null,
   narration: "",
   readAt: 0,
@@ -88,6 +103,8 @@ async function readTeams() {
   if (next !== st.rig) {
     st.rig = next;
     st.team = st.work = st.overhead = st.outcomes = null;
+    st.hadWork = false;
+    newVisit();
     st.seat = null;
     // What changed is judged within one team: another team's seats share logical ids (orch.lead) but not their history.
     seen.clear();
@@ -95,26 +112,53 @@ async function readTeams() {
   }
   return teams.ok;
 }
-// Each read applies its answer only if the page still shows the team it asked about, so a slow answer never lands on another team.
+// Each read applies its answer only if the page still shows the same showing of the team it asked about, so a slow answer never lands on
+// another team, or on the same team shown again since (A, then B, then A).
 async function readTeam() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/team?${q({ rig })}`);
-  if (st.rig === rig) st.team = keep(st.team, r);
+  // An answer for an earlier showing is dropped, and isn't news for this one: only an applied answer counts as Live.
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.team = keep(st.team, r);
+  st.hadWork ||= hasWork(st.team, st.work);
   return r.ok;
 }
 async function readWork() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/work?${q({ rig })}`);
-  if (st.rig === rig) st.work = keep(st.work, r);
+  if (st.rig !== rig || st.visit !== visit) return false;
+  const before = st.work;
+  st.work = keep(st.work, r);
+  st.hadWork ||= hasWork(st.team, st.work);
+  // Work taken up, handed on or closed: what finished is read now, not at its next 15 s tick.
+  if (workMoved(before, st.work)) {
+    st.movedAt = Date.now();
+    st.againTries = 0;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+    refresh(["outcomes"]);
+  }
   return r.ok;
 }
+// Another team, or the same one shown again: what was waiting for the last showing is dropped.
+function newVisit() {
+  st.visit++;
+  st.movedAt = 0;
+  st.againTries = 0;
+  clearTimeout(st.againTimer);
+  st.againTimer = 0;
+}
 async function readOverhead() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/overhead?${q({ rig, buckets: BUCKETS })}`);
-  if (st.rig === rig) st.overhead = keep(st.overhead, r);
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.overhead = keep(st.overhead, r);
   return r.ok;
 }
 async function readOutcomes() {
@@ -131,8 +175,46 @@ async function readOutcomes() {
       };
     return false;
   }
+  const visit = st.visit,
+    startedAt = Date.now();
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
-  if (st.rig === rig) st.outcomes = keep(st.outcomes, r);
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.outcomes = keep(st.outcomes, r);
+  // Work once seen stays seen for this showing: two answers can land out of order, and an older empty one mustn't offer the first task.
+  st.hadWork ||= sawWork(st.outcomes);
+  // This answer may come from before the work moved (a read already out, or the provider's shared answer): read once more when a read is
+  // sure to be fresh. A refresh skipped because this read was out comes back here, so nothing waits for the next 15 s tick.
+  const clock = moveClock(st.movedAt, startedAt, Date.now());
+  if (clock !== st.movedAt) {
+    // A read that began before the move: its answer is shared from now, so a follow-up timed from the move would get it again.
+    st.movedAt = clock;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+  }
+  // A failed read tries once more after the share window, once per move, armed from this failure: a timer left from earlier would fire into
+  // the provider's cached failure. A retry still waiting to run is armed again from this failure, not spent: only a retry that ran and
+  // failed ends the move's tries (its timer has cleared itself by then). That failure keeps the move; a read that answers fresh clears it.
+  if (!r.ok) {
+    if (st.againTimer) st.againTries = 0;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+  }
+  const again = outcomesAgainIn(
+    st.movedAt,
+    startedAt,
+    Date.now(),
+    OUTCOMES_SHARE_MS,
+    r.ok,
+    st.againTries,
+  );
+  if (!r.ok && again !== null) st.againTries += 1;
+  if (again === null) {
+    if (r.ok) st.movedAt = 0;
+  } else if (!st.againTimer)
+    st.againTimer = setTimeout(() => {
+      st.againTimer = 0;
+      refresh(["outcomes"]);
+    }, again);
   return r.ok;
 }
 
@@ -185,7 +267,7 @@ const glow = (key, now, start = false) => {
 };
 
 function drawLead() {
-  const l = leadLine(st.team, st.outcomes, st.work);
+  const l = leadLine(st.team, st.outcomes, st.work, st.hadWork);
   const lead =
     st.team?.ok && st.team.seats.find((s) => String(s.logicalId).endsWith(".lead"))?.session;
   $("lead").innerHTML = st.team?.ok
@@ -401,6 +483,8 @@ async function showTeam(rig) {
   st.rig = rig;
   st.fixedTeam = true;
   st.team = st.work = st.overhead = st.outcomes = null;
+  st.hadWork = false;
+  newVisit();
   seen.clear();
   lit.clear();
   st.seat = null;
