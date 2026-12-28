@@ -1053,9 +1053,9 @@ test("names: the spec's display name first, the kernel's named rows, else the me
   );
 });
 
-test("the provider passes the spec's display names on (rig.displayName, node.displayName), trimmed and bounded, or null", async () => {
+test("the provider passes the spec's labels on as display names (rig.label, node.label), trimmed and bounded, or null", async () => {
   const rows = [
-    { name: "starter", status: "running", nodeCount: 2, displayName: "  Build and check " },
+    { name: "starter", status: "running", nodeCount: 2, label: "  Build and check " },
     { name: "kernel", status: "running", nodeCount: 4 },
   ];
   const nodes = [
@@ -1064,7 +1064,7 @@ test("the provider passes the spec's display names on (rig.displayName, node.dis
       logicalId: "dev.build",
       canonicalSessionName: "dev-build@starter",
       runtime: "claude-code",
-      displayName: "Builder",
+      label: "Builder",
       startupCompletedAt: "2026-12-24T12:00:00.000Z",
     },
     {
@@ -1072,7 +1072,7 @@ test("the provider passes the spec's display names on (rig.displayName, node.dis
       logicalId: "dev.review",
       canonicalSessionName: "dev-review@starter",
       runtime: "codex",
-      displayName: "",
+      label: "",
       startupCompletedAt: "2026-12-24T12:00:01.000Z",
     },
   ];
@@ -1098,7 +1098,7 @@ test("the provider passes the spec's display names on (rig.displayName, node.dis
     "an empty name is no name",
   );
   const long = await team("starter", {
-    run: async () => ({ ok: true, value: [{ ...nodes[0], displayName: "x".repeat(200) }] }),
+    run: async () => ({ ok: true, value: [{ ...nodes[0], label: "x".repeat(200) }] }),
   });
   assert.equal(long.seats[0].displayName.length, 80);
 });

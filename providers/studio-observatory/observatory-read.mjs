@@ -47,11 +47,8 @@ export async function teams({ run = rigJson } = {}) {
     seats: Number(x.nodeCount) || 0,
     startedAt: started.get(String(x.name)) ?? null,
     kernel: x.name === "kernel",
-    // The team's own display name from its spec, when Core passes one ("Build and check").
-    displayName:
-      typeof x.displayName === "string" && x.displayName.trim()
-        ? x.displayName.trim().slice(0, 80)
-        : null,
+    // The team's own display name: its spec's label, as `rig ps --json` gives it ("Build and check").
+    displayName: typeof x.label === "string" && x.label.trim() ? x.label.trim().slice(0, 80) : null,
   }));
   out.sort(
     (a, b) =>
@@ -101,11 +98,9 @@ export async function team(rig, { run = rigJson } = {}) {
         pod: logicalId.includes(".") ? logicalId.split(".")[0] : null,
         session: typeof n.canonicalSessionName === "string" ? n.canonicalSessionName : null,
         runtime: typeof n.runtime === "string" ? n.runtime : null,
-        // The seat's own display name from its team's spec, when Core passes one ("Builder", "Checker").
+        // The seat's own display name: its spec member's label, as `rig ps --nodes --json --full` gives it ("Builder", "Checker").
         displayName:
-          typeof n.displayName === "string" && n.displayName.trim()
-            ? n.displayName.trim().slice(0, 80)
-            : null,
+          typeof n.label === "string" && n.label.trim() ? n.label.trim().slice(0, 80) : null,
         model: typeof n.modelObservation?.model === "string" ? n.modelObservation.model : null,
         state: seatState(n),
         work: {

@@ -234,7 +234,7 @@ export function hasWork(team, work) {
 }
 
 /**
- * One name for each thing, everywhere: the team's and each seat's own display name from the team's spec
+ * One name for each thing, everywhere: the team's and each seat's own display name (its spec's label)
  * when Core passes one; for the kernel, whose spec has none, its names here; otherwise the team's name and the seat's member name (with
  * its pod beside it). Addresses and ids keep their own spelling.
  */
