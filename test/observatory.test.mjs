@@ -818,7 +818,7 @@ test("a team whose last row closed under 15 s ago never reads 'nothing to do yet
   );
   assert.match(
     page,
-    /if \(workMoved\(before, st\.work\)\) \{\n\s+st\.movedAt = Date\.now\(\);\n\s+refresh\(\["outcomes"\]\);/,
+    /if \(workMoved\(before, st\.work\)\) \{\n\s+st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+refresh\(\["outcomes"\]\);/,
     "the page re-reads what finished when the work moves",
   );
   // A team that has never handed anything on, with nothing open, is still offered its first task.
@@ -944,7 +944,7 @@ test("after the work moves, a finished read that may predate it is followed by o
   );
   assert.match(
     page,
-    /st\.movedAt = Date\.now\(\);\n\s+refresh\(\["outcomes"\]\);/,
+    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+refresh\(\["outcomes"\]\);/,
     "the work's move is remembered and asks for a read",
   );
   assert.match(
@@ -954,7 +954,7 @@ test("after the work moves, a finished read that may predate it is followed by o
   );
   assert.match(
     page,
-    /const again = outcomesAgainIn\(st\.movedAt, startedAt, Date\.now\(\), OUTCOMES_SHARE_MS, r\.ok\);/,
+    /const again = outcomesAgainIn\(\s*st\.movedAt,\s*startedAt,\s*Date\.now\(\),\s*OUTCOMES_SHARE_MS,\s*r\.ok,\s*st\.againTries,?\s*\);\n\s+if \(!r\.ok && again !== null\) st\.againTries \+= 1;/,
     "every finished read checks itself on landing",
   );
   assert.match(
@@ -985,6 +985,7 @@ test("every read checks it's still the same showing of the same team before it s
     ["readTeam", "st.team = keep("],
     ["readWork", "st.work = keep("],
     ["readOutcomes", "st.outcomes = keep("],
+    ["readOverhead", "st.overhead = keep("],
   ]) {
     const b = body(name);
     assert.match(b, /visit = st\.visit/, `${name} notes which showing asked`);
@@ -1018,7 +1019,18 @@ test("a failed finished read keeps the move and tries again after the share wind
   );
   assert.match(
     page,
-    /const again = outcomesAgainIn\(st\.movedAt, startedAt, Date\.now\(\), OUTCOMES_SHARE_MS, r\.ok\);/,
+    /const again = outcomesAgainIn\(\s*st\.movedAt,\s*startedAt,\s*Date\.now\(\),\s*OUTCOMES_SHARE_MS,\s*r\.ok,\s*st\.againTries,?\s*\);\n\s+if \(!r\.ok && again !== null\) st\.againTries \+= 1;/,
+  );
+  // Once per move: a second failure arms no timer (the move stays, and the next 15 s read clears it on its first fresh answer).
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500, OUTCOMES_SHARE_MS, false, 1),
+    null,
+    "a second failure: no timer",
+  );
+  assert.match(
+    page,
+    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;/,
+    "a new move gets its one retry back",
   );
 });
 

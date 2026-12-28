@@ -29,7 +29,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=4dc3fc51a24caccc4e8d932f308ce59487916e0448c23541c5de2d56b62695f6";
+} from "/vendor/observatory/model.mjs?v=3a9a28315f03658f2c48604b2b6aa5e12852464197fd29921d7d9f81d6fbc70d";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -53,6 +53,8 @@ const st = {
   // this is (an answer for an earlier showing of the same team is dropped).
   movedAt: 0,
   againTimer: 0,
+  // The failed-read retries spent on the current move (at most one).
+  againTries: 0,
   visit: 0,
   seat: null,
   narration: "",
@@ -134,6 +136,7 @@ async function readWork() {
   // Work taken up, handed on or closed: what finished is read now, not at its next 15 s tick.
   if (workMoved(before, st.work)) {
     st.movedAt = Date.now();
+    st.againTries = 0;
     refresh(["outcomes"]);
   }
   return r.ok;
@@ -142,14 +145,16 @@ async function readWork() {
 function newVisit() {
   st.visit++;
   st.movedAt = 0;
+  st.againTries = 0;
   clearTimeout(st.againTimer);
   st.againTimer = 0;
 }
 async function readOverhead() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/overhead?${q({ rig, buckets: BUCKETS })}`);
-  if (st.rig === rig) st.overhead = keep(st.overhead, r);
+  if (st.rig === rig && st.visit === visit) st.overhead = keep(st.overhead, r);
   return r.ok;
 }
 async function readOutcomes() {
@@ -181,7 +186,15 @@ async function readOutcomes() {
     st.againTimer = 0;
   }
   // A failed read keeps the move and tries again after the share window (outcomesAgainIn with r.ok false); a fresh answer clears it.
-  const again = outcomesAgainIn(st.movedAt, startedAt, Date.now(), OUTCOMES_SHARE_MS, r.ok);
+  const again = outcomesAgainIn(
+    st.movedAt,
+    startedAt,
+    Date.now(),
+    OUTCOMES_SHARE_MS,
+    r.ok,
+    st.againTries,
+  );
+  if (!r.ok && again !== null) st.againTries += 1;
   if (again === null) st.movedAt = 0;
   else if (!st.againTimer)
     st.againTimer = setTimeout(() => {

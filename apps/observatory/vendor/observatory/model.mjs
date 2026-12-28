@@ -190,10 +190,18 @@ export const OUTCOMES_SHARE_MS = 2000;
  * answers from before it. Returns null when that read was sent far enough after the move (or nothing moved), else how long to wait until a read
  * is sure to be fresh. ok false: that read failed, so again after a share window.
  */
-export function outcomesAgainIn(movedAt, startedAt, now, shareMs = OUTCOMES_SHARE_MS, ok = true) {
+export function outcomesAgainIn(
+  movedAt,
+  startedAt,
+  now,
+  shareMs = OUTCOMES_SHARE_MS,
+  ok = true,
+  tries = 0,
+) {
   if (!movedAt) return null;
-  // A read that failed answered nothing: the move stays, and the page tries again once a share window has passed (never at once, in a loop).
-  if (!ok) return shareMs + 100;
+  // A read that failed answered nothing: the move stays, and the page tries once more after a share window. Once per move: a second failure
+  // arms nothing, and the next scheduled read clears the move on its first fresh answer (never a run of retries, a hidden tab's included).
+  if (!ok) return tries > 0 ? null : shareMs + 100;
   if (startedAt >= movedAt + shareMs) return null;
   return Math.max(0, movedAt + shareMs + 100 - now);
 }
