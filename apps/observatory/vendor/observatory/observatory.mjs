@@ -281,6 +281,12 @@ function drawLead() {
         : esc(unreadable(st.teams, "the teams here"));
 }
 
+/** Who finished a piece of work, by the same one name as its row (seatName), else its session's name. */
+function byName(session) {
+  const seat = st.team?.ok && st.team.seats.find((x) => x.session === session);
+  const kernel = !!(st.teams?.ok && st.teams.teams.find((x) => x.name === st.rig)?.kernel);
+  return seat ? seatName(seat, { kernel }).name : String(session ?? "").split("@")[0];
+}
 /** How many pieces of work the team has finished, as far as the page has read (0 until it has). */
 const finishedCount = () => (st.outcomes?.ok ? st.outcomes.finished.length : 0);
 function drawTiles() {
@@ -320,7 +326,7 @@ function drawTiles() {
             .map((x) => {
               const isNew = !first && !seen.has(`done ${x.id}`);
               seen.set(`done ${x.id}`, true);
-              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.task ? `${x.task}: ${x.summary}` : x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.task || x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
+              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.task ? `${x.task}: ${x.summary}` : x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.task || x.summary || x.id)}</span><small>${esc(byName(x.by))}</small></li>`;
             })
             .join("")}</ul>`
         : "") + `<p class="obs-note">${esc(outcomesLine(o))}</p>`;

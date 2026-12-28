@@ -1042,6 +1042,15 @@ test("names: the spec's display name first, the kernel's named rows, else the me
     /const who = seatName\(seat, /,
     "How it's measured names the seats the same way",
   );
+  assert.match(
+    page,
+    /<small>\$\{esc\(byName\(x\.by\)\)\}<\/small>/,
+    "Finished names who finished each piece the same way",
+  );
+  assert.match(
+    page,
+    /return seat \? seatName\(seat, \{ kernel \}\)\.name : String\(session \?\? ""\)\.split\("@"\)\[0\];/,
+  );
 });
 
 test("the provider passes the spec's display names on (rig.displayName, node.displayName), trimmed and bounded, or null", async () => {
