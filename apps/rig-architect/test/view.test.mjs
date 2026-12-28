@@ -188,6 +188,9 @@ test("drive ops: show-team, use-rig, select and check; start is refused, so only
   assert.equal(seatName({ id: "build", agent: "implementer" }), "Implementer");
   assert.equal(teamTitle({ name: "starter", label: "Build and check" }), "Build and check");
   assert.equal(teamTitle({ name: "starter" }), "starter");
+  // A blank label is no name: the role or the team's name reads instead.
+  assert.equal(seatName({ id: "build", agent: "implementer", label: "   " }), "Implementer");
+  assert.equal(teamTitle({ name: "starter", label: "  " }), "starter");
   assert.match(applyOp({ op: "use-rig", rig: "nope" }, { library }).refused, /no rig called nope/);
   assert.deepEqual(applyOp({ op: "select", seat: "review.r1" }), { select: "review.r1" });
   assert.deepEqual(applyOp({ op: "check" }), { check: true });

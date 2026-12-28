@@ -158,7 +158,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
-import { applyOp, rigTitle, seatName, teamTitle, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=336716ed2280f1eb2456d1dbeb06001c5005a3094973897d57df6dfb6d484f89";
+import { applyOp, rigTitle, seatName, teamTitle, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=7719c61b6599b762699539706608370dafacaea003479fb09a8f8b7b18b5c4c2";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -306,7 +306,7 @@ function seatLabel(key) {
   const [pod, id] = String(key).split(".");
   const p = state.team?.pods?.find((x) => x.id === pod);
   const m = p?.members?.find((x) => x.id === id);
-  return m?.label || (p ? `${id} in ${p.label || p.id}` : key);
+  return (typeof m?.label === "string" && m.label.trim()) || (p ? `${id} in ${p.label || p.id}` : key);
 }
 const AGENTS_LINK = `<a href="/agents" target="_top">Agents</a>`;
 function drawSeat() {

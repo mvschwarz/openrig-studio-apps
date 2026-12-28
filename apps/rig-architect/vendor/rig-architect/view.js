@@ -42,9 +42,10 @@ export const roleName = (agent) =>
     .replace(/^./, (c) => c.toUpperCase());
 
 /** A seat as a person reads it: its spec's label ("Builder"), else its agent's name, else its id. */
-export const seatName = (s) => s?.label || roleName(s?.agent) || s?.id || "";
+export const seatName = (s) =>
+  (typeof s?.label === "string" && s.label.trim()) || roleName(s?.agent) || s?.id || "";
 /** A team as a person reads it: its label ("Build and check"), else its name. */
-export const teamTitle = (t) => t?.label || t?.name || "";
+export const teamTitle = (t) => (typeof t?.label === "string" && t.label.trim()) || t?.name || "";
 
 /**
  * Where everything goes: the seat called lead on top, each pod a column of cards under it (in the team's own order, so a change

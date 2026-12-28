@@ -207,6 +207,16 @@ export function partsFrom(agentRows, rigPreviews) {
 }
 
 /** A public rig as a team the canvas can draw: each member names its library agent (found by folder through `parts`). */
+/** A label cut to LIMITS.label UTF-16 units at a character boundary, so an emoji is never split into a lone surrogate. */
+const cutLabel = (s) => {
+  let out = "";
+  for (const ch of s) {
+    if (out.length + ch.length > LIMITS.label) break;
+    out += ch;
+  }
+  return out;
+};
+
 export function rigAsTeam(rig, parts) {
   const byDir = new Map(parts.map((p) => [p.dir, p.agent]));
   return {
@@ -217,7 +227,7 @@ export function rigAsTeam(rig, parts) {
         .replace(/^[^a-z]+/, "")
         .slice(0, 40) || "team",
     ...(typeof rig.label === "string" && rig.label.trim()
-      ? { label: rig.label.trim().slice(0, LIMITS.label) }
+      ? { label: cutLabel(rig.label.trim()) }
       : {}),
     summary: oneLine(rig.summary),
     pods: (rig.pods ?? []).map((p) => ({
@@ -226,7 +236,7 @@ export function rigAsTeam(rig, parts) {
       members: (p.members ?? []).map((m) => ({
         id: m.id,
         ...(typeof m.label === "string" && m.label.trim()
-          ? { label: m.label.trim().slice(0, LIMITS.label) }
+          ? { label: cutLabel(m.label.trim()) }
           : {}),
         agent: byDir.get(memberDir(m.agentRef, rig.file)) ?? "",
         runtime: m.runtime,

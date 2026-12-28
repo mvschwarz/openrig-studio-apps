@@ -217,6 +217,25 @@ test("labels: a team's and a seat's readable names come from the rig spec, go ba
     undefined,
     "a spec without a label draws none",
   );
+  // A long label is cut at a character boundary: an emoji at the limit is dropped whole, never left as a lone surrogate.
+  const long = "a".repeat(59) + "\u{1F600}";
+  const cut = rigAsTeam(
+    {
+      name: "starter",
+      label: long,
+      pods: [
+        {
+          id: "dev",
+          members: [{ id: "build", label: long, agentRef: "local:x", runtime: "claude-code" }],
+        },
+      ],
+    },
+    [],
+  );
+  for (const label of [cut.label, cut.pods[0].members[0].label]) {
+    assert.equal(label.isWellFormed(), true);
+    assert.equal(label, "a".repeat(59));
+  }
 });
 
 test("memberDir resolves a rig member's agent the way Core does; oneLine takes a spec's first sentence without its lead", () => {
