@@ -15,6 +15,8 @@ import {
   focusTarget,
   inOrder,
   leadLine,
+  seatName,
+  teamName,
   workMoved,
   hasWork,
   sawWork,
@@ -30,7 +32,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=e9b1f5d66027e7a78f6064a462952696e4e6d3076f69844a27506fe3b271ff24";
+} from "/vendor/observatory/model.mjs?v=b9a2f13d19216f1dbbbe31fca2b528014eb51676cb9dd0de13cce49b8fdc9ca0";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -227,7 +229,7 @@ function drawHead() {
     ? list
         .map(
           (t) =>
-            `<option value="${esc(t.name)}"${t.name === st.rig ? " selected" : ""}>${esc(t.name)}${t.running ? "" : " (stopped)"}</option>`,
+            `<option value="${esc(t.name)}"${t.name === st.rig ? " selected" : ""}>${esc(teamName(t))}${t.running ? "" : " (stopped)"}</option>`,
         )
         .join("")
     : `<option>${st.teams ? (st.teams.ok ? "No teams" : "Couldn't read teams") : "Reading…"}</option>`;
@@ -279,6 +281,8 @@ function drawLead() {
         : esc(unreadable(st.teams, "the teams here"));
 }
 
+/** How many pieces of work the team has finished, as far as the page has read (0 until it has). */
+const finishedCount = () => (st.outcomes?.ok ? st.outcomes.finished.length : 0);
 function drawTiles() {
   const ov = st.overhead;
   if (ov?.ok) {
@@ -294,8 +298,12 @@ function drawTiles() {
              (c) => `<li><b>${esc(pct(c.share))}</b><i class="k-${c.key}"></i>${esc(c.plain)}</li>`,
            )
            .join("")}</ul>
-         <p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""} <button class="obs-link" data-open="method">How it's measured</button></p>
+         ${
+           finishedCount() > 0
+             ? `<p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""}: everything but doing the work <button class="obs-link" data-open="method">How it's measured</button></p>
          <p class="obs-note">${esc(h.note)}</p>`
+             : `<p class="obs-note">${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`
+         }`
       : `<p class="obs-note">${esc(h.words)}. ${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`;
   } else
     $("overhead").innerHTML =
@@ -333,11 +341,15 @@ function drawSeats() {
   const now = Date.now();
   // A young team's per-agent shares are nearly all reading in: the calls show, the percentages wait for a settled reading.
   const young = st.overhead?.ok && teamHeadline(st.overhead).young;
+  // No overhead percentage, per agent or for the team, until the team has finished something ("100% coordination overhead" reads as nonsense
+  // over a team that has only read in); the split and the calls show from the start.
+  const shares = !young && finishedCount() > 0;
+  const kernel = !!(st.teams?.ok && st.teams.teams.find((x) => x.name === st.rig)?.kernel);
   const at = clock;
   const rows = inOrder(team.seats).map((s) => {
     const o = seatOverheadWords(ovSeats.get(s.logicalId));
     const bars = strip.get(s.logicalId);
-    const [pod, ...rest] = String(s.logicalId).split(".");
+    const { name, pod } = seatName(s, { kernel });
     const task = doing(s, st.work);
     const plain = s.runtime === "terminal";
     const waits = s.session && (s.state.kind === "asked" || s.state.kind === "prompt");
@@ -358,10 +370,10 @@ function drawSeats() {
     const started = changed(`state ${s.logicalId}`, s.state.kind) && s.state.kind === "working";
     const tookUp = changed(`task ${s.logicalId}`, task) && !!task;
     return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}${plain ? " plain" : ""}${glow(`seat ${s.logicalId}`, now, started || tookUp)}" data-seat="${esc(s.logicalId)}">
-      <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(rest.join(".") || pod)}${rest.length ? `<small>${esc(pod)}</small>` : ""}</div></div>
+      <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(name)}${pod ? `<small>${esc(pod)}</small>` : ""}</div></div>
       <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top" data-focus="agent">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
       <div class="obs-stripcell">${stripHtml}</div>
-      <div class="obs-ov">${o.value ? `${young ? "" : `${esc(o.value)} overhead`}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
+      <div class="obs-ov">${o.value ? `${shares ? `${esc(o.value)} overhead` : ""}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
     </div>`;
   });
   const axis = series.length
@@ -397,9 +409,14 @@ function drawMethod() {
     <table><thead><tr><th>Seat</th><th>Calls</th>${CLASSES.map((c) => `<th>${esc(c.plain)}</th>`).join("")}<th>Overhead</th></tr></thead><tbody>${ov.seats
       .map((s) => {
         const o = seatOverheadWords(s);
+        // The overhead read carries ids only: the name comes from the same seat in the team read.
+        const seat = (st.team?.ok && st.team.seats.find((x) => x.logicalId === s.logicalId)) || s;
+        const who = seatName(seat, {
+          kernel: !!st.teams?.ok && !!st.teams.teams.find((x) => x.name === st.rig)?.kernel,
+        }).name;
         return s.shares
-          ? `<tr><td>${esc(s.logicalId)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
-          : `<tr><td>${esc(s.logicalId)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
+          ? `<tr><td>${esc(who)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
+          : `<tr><td>${esc(who)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
       })
       .join("")}${
       ov.team.shares

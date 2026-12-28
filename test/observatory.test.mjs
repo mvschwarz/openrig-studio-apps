@@ -27,6 +27,9 @@ import {
   bucketWords,
   outcomesLine,
   leadLine,
+  seatName,
+  teamName,
+  KERNEL_NAMES,
   workMoved,
   hasWork,
   sawWork,
@@ -771,7 +774,24 @@ test("the team in a sentence: who works, who waits, what's finished; idle only w
   assert.equal(unread.idle, false, "an unread queue isn't an empty one");
   assert.equal(unread.words, "Nobody is working right now.");
   assert.equal(leadLine(team(seat("offline")), done(3), none).words, "This team is stopped.");
-  assert.equal(leadLine(null).words, "");
+  // Not read yet (the seats, the work or what finished): still reading, never a passing "Nobody is working right now." .
+  assert.equal(leadLine(null).words, "Reading your team…");
+  assert.equal(
+    leadLine(team(seat("idle")), null, none).words,
+    "Reading your team…",
+    "what finished not read yet",
+  );
+  assert.equal(
+    leadLine(team(seat("idle")), done(0), null).words,
+    "Reading your team…",
+    "the work not read yet",
+  );
+  assert.equal(leadLine(team(seat("idle")), done(0), null).idle, false);
+  assert.equal(
+    leadLine({ ok: false }, done(0), none).words,
+    "",
+    "a failed team read is said elsewhere",
+  );
 });
 
 // The seats and the work are read every 3 and 6 s, what finished every 15 s. Right after a team's last rows closed, a frame could still
@@ -968,6 +988,139 @@ test("after the work moves, a finished read that may predate it is followed by o
     2,
     "both team changes start a new showing",
   );
+});
+
+// One name each, everywhere: the spec's display names when Core passes them; the kernel's own here.
+test("names: the spec's display name first, the kernel's named rows, else the member name with its pod", () => {
+  assert.deepEqual(seatName({ logicalId: "dev.build", displayName: "Builder" }), {
+    name: "Builder",
+    pod: "",
+  });
+  assert.deepEqual(
+    seatName({ logicalId: "dev.build" }),
+    { name: "build", pod: "dev" },
+    "no display name yet: as before",
+  );
+  assert.deepEqual(seatName({ logicalId: "solo" }), { name: "solo", pod: "" });
+  const k = (id) => seatName({ logicalId: id }, { kernel: true }).name;
+  assert.deepEqual(["advisor.lead", "operator.agent", "queue.worker", "operator.human"].map(k), [
+    "Advisor",
+    "Operator",
+    "Queue worker",
+    "You, at the terminal",
+  ]);
+  assert.deepEqual(
+    seatName({ logicalId: "advisor.lead" }),
+    { name: "lead", pod: "advisor" },
+    "the kernel's names only on the kernel",
+  );
+  assert.equal(
+    seatName({ logicalId: "advisor.lead", displayName: "Advisor (spec)" }, { kernel: true }).name,
+    "Advisor (spec)",
+    "a spec name wins",
+  );
+  assert.equal(teamName({ name: "starter", displayName: "Build and check" }), "Build and check");
+  assert.equal(teamName({ name: "starter" }), "starter");
+  assert.equal(teamName({ name: "kernel", kernel: true }), KERNEL_NAMES.team);
+  assert.equal(KERNEL_NAMES.team, "Advisor and Operator");
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    />\$\{esc\(teamName\(t\)\)\}\$\{t\.running/,
+    "the picker shows the team's name",
+  );
+  assert.match(
+    page,
+    /const \{ name, pod \} = seatName\(s, \{ kernel \}\);/,
+    "each row shows the seat's name",
+  );
+  assert.match(
+    page,
+    /const who = seatName\(seat, /,
+    "How it's measured names the seats the same way",
+  );
+});
+
+test("the provider passes the spec's display names on (rig.displayName, node.displayName), trimmed and bounded, or null", async () => {
+  const rows = [
+    { name: "starter", status: "running", nodeCount: 2, displayName: "  Build and check " },
+    { name: "kernel", status: "running", nodeCount: 4 },
+  ];
+  const nodes = [
+    {
+      rigName: "starter",
+      logicalId: "dev.build",
+      canonicalSessionName: "dev-build@starter",
+      runtime: "claude-code",
+      displayName: "Builder",
+      startupCompletedAt: "2026-12-24T12:00:00.000Z",
+    },
+    {
+      rigName: "starter",
+      logicalId: "dev.review",
+      canonicalSessionName: "dev-review@starter",
+      runtime: "codex",
+      displayName: "",
+      startupCompletedAt: "2026-12-24T12:00:01.000Z",
+    },
+  ];
+  const run = async (args) => ({
+    ok: true,
+    value: args[0] === "ps" && args.includes("--nodes") ? nodes : rows,
+  });
+  const t = await teams({ run });
+  assert.deepEqual(
+    t.teams.map((x) => [x.name, x.displayName]),
+    [
+      ["starter", "Build and check"],
+      ["kernel", null],
+    ],
+  );
+  const one = await team("starter", { run });
+  assert.deepEqual(
+    one.seats.map((x) => [x.logicalId, x.displayName]),
+    [
+      ["dev.build", "Builder"],
+      ["dev.review", null],
+    ],
+    "an empty name is no name",
+  );
+  const long = await team("starter", {
+    run: async () => ({ ok: true, value: [{ ...nodes[0], displayName: "x".repeat(200) }] }),
+  });
+  assert.equal(long.seats[0].displayName.length, 80);
+});
+
+// No coordination-overhead percentage before the team has finished something ("100% coordination overhead so far" under a 60/40 split of
+// reading in and coordinating reads as nonsense): the split and the calls show from the start, the percentage once there's an outcome to weigh.
+test("the overhead percentage waits for the team's first finished piece of work; the split shows from the start", () => {
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /const finishedCount = \(\) => \(st\.outcomes\?\.ok \? st\.outcomes\.finished\.length : 0\);/,
+  );
+  assert.match(
+    page,
+    /finishedCount\(\) > 0\s+\? `<p class="obs-headline">/,
+    "the team's percentage only once something finished",
+  );
+  assert.match(
+    page,
+    /coordination overhead\$\{h\.young \? " so far" : ""\}: everything but doing the work/,
+    "and it says what it counts",
+  );
+  assert.match(
+    page,
+    /const shares = !young && finishedCount\(\) > 0;/,
+    "each agent's percentage waits too",
+  );
+  assert.match(page, /\$\{shares \? `\$\{esc\(o\.value\)\} overhead` : ""\}/);
 });
 
 // Each read's answer applies only to the showing that asked for it (A, then B, then A again: the first A's slow answer is dropped), and the
