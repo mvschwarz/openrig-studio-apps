@@ -188,7 +188,7 @@ export const OUTCOMES_SHARE_MS = 2000;
  * After the work read moved at movedAt: whether the finished read that just landed (sent at startedAt) can predate the move, so the page
  * must read what finished once more. The provider shares a read's answer for shareMs, and an outcomes read already out when the work moved
  * answers from before it. Returns null when that read was sent far enough after the move (or nothing moved), else how long to wait until a read
- * is sure to be fresh. ok false: that read failed, so again after a share window.
+ * is sure to be fresh. ok false: that read failed, so again after a share window, once per move (tries: the retries already spent).
  */
 export function outcomesAgainIn(
   movedAt,
@@ -199,8 +199,8 @@ export function outcomesAgainIn(
   tries = 0,
 ) {
   if (!movedAt) return null;
-  // A read that failed answered nothing: the move stays, and the page tries once more after a share window. Once per move: a second failure
-  // arms nothing, and the next scheduled read clears the move on its first fresh answer (never a run of retries, a hidden tab's included).
+  // A read that failed answered nothing: the page tries once more after a share window, once per move. A second failure returns null with
+  // nothing armed; the page keeps the move, and the next scheduled read that answers clears it (never a run of retries, a hidden tab's too).
   if (!ok) return tries > 0 ? null : shareMs + 100;
   if (startedAt >= movedAt + shareMs) return null;
   return Math.max(0, movedAt + shareMs + 100 - now);
@@ -212,6 +212,11 @@ export function outcomesAgainIn(
  */
 export const moveClock = (movedAt, startedAt, now) =>
   movedAt && startedAt < movedAt ? now : movedAt;
+
+/** Whether a finished read shows that work has happened: a handoff between agents, or something finished. Latched by the page for the
+ *  showing, so an older answer that lands later (an empty one) never offers the first task again. */
+export const sawWork = (o) =>
+  !!o?.ok && ((Number(o.handoffs) || 0) > 0 || (o.finished?.length ?? 0) > 0);
 
 /** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
 export function hasWork(team, work) {

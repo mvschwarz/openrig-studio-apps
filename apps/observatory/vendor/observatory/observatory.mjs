@@ -17,6 +17,7 @@ import {
   leadLine,
   workMoved,
   hasWork,
+  sawWork,
   outcomesAgainIn,
   OUTCOMES_SHARE_MS,
   moveClock,
@@ -29,7 +30,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=3a9a28315f03658f2c48604b2b6aa5e12852464197fd29921d7d9f81d6fbc70d";
+} from "/vendor/observatory/model.mjs?v=e9b1f5d66027e7a78f6064a462952696e4e6d3076f69844a27506fe3b271ff24";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -137,6 +138,8 @@ async function readWork() {
   if (workMoved(before, st.work)) {
     st.movedAt = Date.now();
     st.againTries = 0;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
     refresh(["outcomes"]);
   }
   return r.ok;
@@ -176,6 +179,8 @@ async function readOutcomes() {
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
   if (st.rig !== rig || st.visit !== visit) return r.ok;
   st.outcomes = keep(st.outcomes, r);
+  // Work once seen stays seen for this showing: two answers can land out of order, and an older empty one mustn't offer the first task.
+  st.hadWork ||= sawWork(st.outcomes);
   // This answer may come from before the work moved (a read already out, or the provider's shared answer): read once more when a read is
   // sure to be fresh. A refresh skipped because this read was out comes back here, so nothing waits for the next 15 s tick.
   const clock = moveClock(st.movedAt, startedAt, Date.now());
@@ -185,7 +190,13 @@ async function readOutcomes() {
     clearTimeout(st.againTimer);
     st.againTimer = 0;
   }
-  // A failed read keeps the move and tries again after the share window (outcomesAgainIn with r.ok false); a fresh answer clears it.
+  // A failed read tries once more after the share window, once per move, armed from this failure: a timer left from earlier would fire into
+  // the provider's cached failure and spend the move's one retry. A second failure arms nothing and keeps the move; a read that answers
+  // fresh clears it.
+  if (!r.ok) {
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+  }
   const again = outcomesAgainIn(
     st.movedAt,
     startedAt,
@@ -195,8 +206,9 @@ async function readOutcomes() {
     st.againTries,
   );
   if (!r.ok && again !== null) st.againTries += 1;
-  if (again === null) st.movedAt = 0;
-  else if (!st.againTimer)
+  if (again === null) {
+    if (r.ok) st.movedAt = 0;
+  } else if (!st.againTimer)
     st.againTimer = setTimeout(() => {
       st.againTimer = 0;
       refresh(["outcomes"]);

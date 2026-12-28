@@ -29,6 +29,7 @@ import {
   leadLine,
   workMoved,
   hasWork,
+  sawWork,
   outcomesAgainIn,
   moveClock,
   OUTCOMES_SHARE_MS,
@@ -818,7 +819,7 @@ test("a team whose last row closed under 15 s ago never reads 'nothing to do yet
   );
   assert.match(
     page,
-    /if \(workMoved\(before, st\.work\)\) \{\n\s+st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+refresh\(\["outcomes"\]\);/,
+    /if \(workMoved\(before, st\.work\)\) \{\n\s+st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+refresh\(\["outcomes"\]\);/,
     "the page re-reads what finished when the work moves",
   );
   // A team that has never handed anything on, with nothing open, is still offered its first task.
@@ -944,7 +945,7 @@ test("after the work moves, a finished read that may predate it is followed by o
   );
   assert.match(
     page,
-    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+refresh\(\["outcomes"\]\);/,
+    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+refresh\(\["outcomes"\]\);/,
     "the work's move is remembered and asks for a read",
   );
   assert.match(
@@ -1021,7 +1022,7 @@ test("a failed finished read keeps the move and tries again after the share wind
     page,
     /const again = outcomesAgainIn\(\s*st\.movedAt,\s*startedAt,\s*Date\.now\(\),\s*OUTCOMES_SHARE_MS,\s*r\.ok,\s*st\.againTries,?\s*\);\n\s+if \(!r\.ok && again !== null\) st\.againTries \+= 1;/,
   );
-  // Once per move: a second failure arms no timer (the move stays, and the next 15 s read clears it on its first fresh answer).
+  // Once per move: a second failure arms no timer; the page keeps the move, and the next scheduled read that answers clears it.
   assert.equal(
     outcomesAgainIn(moved, moved + 2100, moved + 2500, OUTCOMES_SHARE_MS, false, 1),
     null,
@@ -1032,6 +1033,41 @@ test("a failed finished read keeps the move and tries again after the share wind
     /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;/,
     "a new move gets its one retry back",
   );
+});
+
+// CodeRabbit at f7cbd58: two answers of one showing can land out of order, and a follow-up timer can outlive its move.
+test("a handoff once seen stays seen for the showing; a new move or a failed read re-arms the follow-up; a second failure keeps the move", () => {
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  const i = page.indexOf("async function readOutcomes()");
+  const b = page.slice(i, page.indexOf("\n}\n", i));
+  // Latched after the showing check, from the answer just stored: an older empty answer can't bring the first-task line back.
+  const latch = b.search(/st\.hadWork \|\|= sawWork\(st\.outcomes\);/);
+  assert.ok(latch > b.indexOf("st.outcomes = keep("), "latched from the stored answer");
+  assert.ok(b.search(/st\.visit !== visit/) < latch, "only for the showing that asked");
+  // A failed read re-arms from the failure (an older timer would spend the move's one retry on a cached failure).
+  assert.match(
+    b,
+    /if \(!r\.ok\) \{\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+\}/,
+  );
+  // A second failure keeps the move: only a read that answered clears it.
+  assert.match(
+    b,
+    /if \(again === null\) \{\n\s+if \(r\.ok\) st\.movedAt = 0;\n\s+\} else if \(!st\.againTimer\)/,
+  );
+  // A new move drops the old move's follow-up timer and gets its one retry back.
+  assert.match(
+    page,
+    /st\.movedAt = Date\.now\(\);\n\s+st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+refresh\(\["outcomes"\]\);/,
+  );
+  // What counts as work seen in an answer: a handoff or something finished.
+  assert.equal(sawWork({ ok: true, finished: [], handoffs: 1 }), true);
+  assert.equal(sawWork({ ok: true, finished: [{}], handoffs: 0 }), true);
+  assert.equal(sawWork({ ok: true, finished: [], handoffs: 0 }), false);
+  assert.equal(sawWork({ ok: false }), false);
+  assert.equal(sawWork(null), false);
 });
 
 test("agents in order: the lead, then the rest, terminals last; and what each has in hand", () => {
