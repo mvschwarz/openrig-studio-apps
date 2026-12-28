@@ -1039,7 +1039,7 @@ test("names: the spec's display name first, the kernel's named rows, else the me
   );
   assert.match(
     page,
-    /const who = seatName\(seat, /,
+    /const nm = seatName\(seat, \{[\s\S]*?const who = nm\.pod \? `\$\{nm\.name\} · \$\{nm\.pod\}` : nm\.name;/,
     "How it's measured names the seats the same way",
   );
   assert.match(
@@ -1121,8 +1121,8 @@ test("the overhead percentage waits for the team's first finished piece of work;
   );
   assert.match(
     page,
-    /coordination overhead\$\{h\.young \? " so far" : ""\}: everything but doing the work/,
-    "and it says what it counts",
+    /coordination overhead\$\{h\.young \? " so far" : ""\}: coordinating and reading in, out of everything the team spent/,
+    "and it says what it counts: (coordinating + reading in) / everything, as Core computes it",
   );
   assert.match(
     page,

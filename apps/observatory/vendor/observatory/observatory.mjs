@@ -306,7 +306,7 @@ function drawTiles() {
            .join("")}</ul>
          ${
            finishedCount() > 0
-             ? `<p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""}: everything but doing the work <button class="obs-link" data-open="method">How it's measured</button></p>
+             ? `<p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""}: coordinating and reading in, out of everything the team spent <button class="obs-link" data-open="method">How it's measured</button></p>
          <p class="obs-note">${esc(h.note)}</p>`
              : `<p class="obs-note">${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`
          }`
@@ -417,9 +417,11 @@ function drawMethod() {
         const o = seatOverheadWords(s);
         // The overhead read carries ids only: the name comes from the same seat in the team read.
         const seat = (st.team?.ok && st.team.seats.find((x) => x.logicalId === s.logicalId)) || s;
-        const who = seatName(seat, {
+        const nm = seatName(seat, {
           kernel: !!st.teams?.ok && !!st.teams.teams.find((x) => x.name === st.rig)?.kernel,
-        }).name;
+        });
+        // The table names a seat with its pod, so two pods' seats of the same name (two leads) stay apart.
+        const who = nm.pod ? `${nm.name} · ${nm.pod}` : nm.name;
         return s.shares
           ? `<tr><td>${esc(who)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
           : `<tr><td>${esc(who)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
