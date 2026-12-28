@@ -272,6 +272,18 @@ export async function writeLiveState(outDir, options = {}) {
 // has finished, never on a fixed clock: a clock starts a new refresh while a
 // slow one is still reading, which is how an older answer could land last.
 // `interval` 0 runs once. `schedule`/`cancel` are the timer, swappable in tests.
+// While nobody is looking there is nothing to refresh. The runtime keeps <out>/.watched fresh while a page is open or the state
+// is read. No marker means a runtime that doesn't say, and the refresh goes on as before.
+const WATCHED_FOR = 30000,
+  LOOK_EVERY = 1000;
+const watched = (outDir) => {
+  try {
+    return Date.now() - fs.statSync(path.join(outDir, ".watched")).mtimeMs < WATCHED_FOR;
+  } catch {
+    return true;
+  }
+};
+
 export function startLiveState(
   outDir,
   options = {},
@@ -290,7 +302,11 @@ export function startLiveState(
       // leaves the last-written state on screen looking current.
       log.error(`live-state: ${e.message}`);
     }
-    if (!stopped && interval > 0) timer = schedule(tick, interval);
+    if (!stopped && interval > 0) timer = schedule(next, interval);
+  };
+  const next = () => {
+    if (watched(outDir)) return tick();
+    timer = schedule(next, Math.min(LOOK_EVERY, interval));
   };
   const first = tick();
   return {
