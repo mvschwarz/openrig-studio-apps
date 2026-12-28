@@ -12,12 +12,15 @@ import {
   headcount,
   litPods,
   miniTeam,
+  rigTitle,
   roleName,
+  seatName,
   signIns,
   starters,
   teamLayout,
   KERNEL_WORDS,
   startsFrom,
+  teamTitle,
   withRuntime,
   watchable,
 } from "../vendor/rig-architect/view.js";
@@ -170,10 +173,21 @@ test("drive ops: show-team, use-rig, select and check; start is refused, so only
     "a pod without its members list",
   );
   const library = { rigs: [{ name: "code-review", team: team() }] };
+  // A rig picked from the library: said in Changes only (quiet), by the name a person reads, since nothing has started yet.
+  assert.deepEqual(applyOp({ op: "use-rig", rig: "code-review" }, { library }), {
+    team: library.rigs[0].team,
+    note: "Based on Review code.",
+    quiet: true,
+  });
   assert.equal(
-    applyOp({ op: "use-rig", rig: "code-review" }, { library }).note,
-    "Started from the code-review rig.",
+    rigTitle({ name: "starter", team: { label: "Build and check" } }),
+    "Build and check",
   );
+  assert.equal(rigTitle({ name: "own-rig", team: {} }), "own-rig");
+  assert.equal(seatName({ id: "build", agent: "implementer", label: "Builder" }), "Builder");
+  assert.equal(seatName({ id: "build", agent: "implementer" }), "Implementer");
+  assert.equal(teamTitle({ name: "starter", label: "Build and check" }), "Build and check");
+  assert.equal(teamTitle({ name: "starter" }), "starter");
   assert.match(applyOp({ op: "use-rig", rig: "nope" }, { library }).refused, /no rig called nope/);
   assert.deepEqual(applyOp({ op: "select", seat: "review.r1" }), { select: "review.r1" });
   assert.deepEqual(applyOp({ op: "check" }), { check: true });

@@ -3,7 +3,8 @@
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 //
 // A team is what the canvas draws and what the agent beside the app changes:
-//   { name, summary, pods: [{ id, label, members: [{ id, agent, runtime, from }] }], edges: [{ from, to, kind }] }
+//   { name, label?, summary, pods: [{ id, label, members: [{ id, label?, agent, runtime, from }] }], edges: [{ from, to, kind }] }
+// A team's label and a seat's label are the names a person reads ("Build and check", "Builder"); name and ids stay the addresses.
 // Every member is one of the library's public agent specs (agent: its name), started with a runtime (claude-code or codex). `from`
 // is the public rig the seat was taken from, shown on the canvas. It becomes a RigSpec 0.2 file (the format of Core's own library)
 // whose agent_ref is the spec's absolute folder ("path:"), so the file starts from wherever it is saved.
@@ -52,6 +53,8 @@ export function teamProblems(team, agents) {
     (typeof team.summary !== "string" || team.summary.length > LIMITS.summary)
   )
     out.push(`The summary must be text of ${LIMITS.summary} characters at most.`);
+  if (team.label != null && (typeof team.label !== "string" || team.label.length > LIMITS.label))
+    out.push(`The team's label must be text of ${LIMITS.label} characters at most.`);
   const pods = Array.isArray(team.pods) ? team.pods : [];
   if (!pods.length) out.push("The team has no pods.");
   if (pods.length > LIMITS.pods) out.push(`A team has at most ${LIMITS.pods} pods.`);
@@ -82,6 +85,8 @@ export function teamProblems(team, agents) {
       const key = `${p.id}.${m.id}`;
       if (seats.has(key)) out.push(`Two seats are called "${key}".`);
       seats.add(key);
+      if (m.label != null && (typeof m.label !== "string" || m.label.length > LIMITS.label))
+        out.push(`"${key}"'s label must be text of ${LIMITS.label} characters at most.`);
       if (!agents.has(m.agent))
         out.push(`"${key}" names an agent the library doesn't have ("${String(m.agent ?? "")}").`);
       if (!RUNTIMES.includes(m.runtime))
@@ -112,9 +117,13 @@ export function teamProblems(team, agents) {
 const q = (s) => JSON.stringify(String(s));
 
 /** The RigSpec 0.2 text for a team. `agents` maps an agent's name to its spec folder (absolute); `cwd` is the folder every seat works
- *  in (the spec's own folder when none is given). Call teamProblems first. */
-export function teamToSpec(team, agents, cwd = ".") {
+ *  in (the spec's own folder when none is given). Call teamProblems first.
+ *  `rigLabel`: this Core takes a rig spec's top-level label (its library reports one), so the team's label is written too. */
+export function teamToSpec(team, agents, cwd = ".", { rigLabel = false } = {}) {
   const lines = ['version: "0.2"', `name: ${q(team.name)}`];
+  // The team's own label only where Core takes one: an older Core refuses a top-level label ("unknown key label"). Every Core
+  // takes a seat's label.
+  if (rigLabel && team.label) lines.push(`label: ${q(team.label)}`);
   if (team.summary) lines.push(`summary: ${q(team.summary)}`);
   lines.push("pods:");
   for (const p of team.pods) {
@@ -122,6 +131,7 @@ export function teamToSpec(team, agents, cwd = ".") {
     for (const m of p.members) {
       lines.push(
         `      - id: ${q(m.id)}`,
+        ...(m.label ? [`        label: ${q(m.label)}`] : []),
         `        agent_ref: ${q(`path:${agents.get(m.agent)}`)}`,
         `        runtime: ${q(m.runtime)}`,
         '        profile: "default"',
@@ -206,15 +216,22 @@ export function rigAsTeam(rig, parts) {
         .replace(/[^a-z0-9-]/g, "-")
         .replace(/^[^a-z]+/, "")
         .slice(0, 40) || "team",
+    ...(typeof rig.label === "string" && rig.label.trim()
+      ? { label: rig.label.trim().slice(0, LIMITS.label) }
+      : {}),
     summary: oneLine(rig.summary),
     pods: (rig.pods ?? []).map((p) => ({
       id: p.id,
       label: p.label || p.id,
       members: (p.members ?? []).map((m) => ({
         id: m.id,
+        ...(typeof m.label === "string" && m.label.trim()
+          ? { label: m.label.trim().slice(0, LIMITS.label) }
+          : {}),
         agent: byDir.get(memberDir(m.agentRef, rig.file)) ?? "",
         runtime: m.runtime,
-        from: rig.name,
+        // Shown on the card ("from Build and check"): the rig's own label when its spec has one.
+        from: (typeof rig.label === "string" && rig.label.trim()) || rig.name,
       })),
     })),
     edges: (rig.edges ?? []).map((e) => ({ from: e.from, to: e.to, kind: e.kind })),
