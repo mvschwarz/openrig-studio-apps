@@ -188,10 +188,13 @@ export const OUTCOMES_SHARE_MS = 2000;
  * After the work read moved at movedAt: whether the finished read that just landed (sent at startedAt) can predate the move, so the page
  * must read what finished once more. The provider shares a read's answer for shareMs, and an outcomes read already out when the work moved
  * answers from before it. Returns null when that read was sent far enough after the move (or nothing moved), else how long to wait until a read
- * is sure to be fresh.
+ * is sure to be fresh. ok false: that read failed, so again after a share window.
  */
-export function outcomesAgainIn(movedAt, startedAt, now, shareMs = OUTCOMES_SHARE_MS) {
-  if (!movedAt || startedAt >= movedAt + shareMs) return null;
+export function outcomesAgainIn(movedAt, startedAt, now, shareMs = OUTCOMES_SHARE_MS, ok = true) {
+  if (!movedAt) return null;
+  // A read that failed answered nothing: the move stays, and the page tries again once a share window has passed (never at once, in a loop).
+  if (!ok) return shareMs + 100;
+  if (startedAt >= movedAt + shareMs) return null;
   return Math.max(0, movedAt + shareMs + 100 - now);
 }
 

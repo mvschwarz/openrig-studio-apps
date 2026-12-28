@@ -954,7 +954,7 @@ test("after the work moves, a finished read that may predate it is followed by o
   );
   assert.match(
     page,
-    /const again = outcomesAgainIn\(st\.movedAt, startedAt, Date\.now\(\)\);/,
+    /const again = outcomesAgainIn\(st\.movedAt, startedAt, Date\.now\(\), OUTCOMES_SHARE_MS, r\.ok\);/,
     "every finished read checks itself on landing",
   );
   assert.match(
@@ -966,6 +966,59 @@ test("after the work moves, a finished read that may predate it is followed by o
     page.match(/st\.hadWork = false;\n\s+newVisit\(\);/g)?.length,
     2,
     "both team changes start a new showing",
+  );
+});
+
+// Each read's answer applies only to the showing that asked for it (A, then B, then A again: the first A's slow answer is dropped), and the
+// check comes before the answer is stored. The page has no stand-in browser, so the order is checked in each read's own source.
+test("every read checks it's still the same showing of the same team before it stores its answer", () => {
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  const body = (name) => {
+    const i = page.indexOf(`async function ${name}()`);
+    assert.ok(i >= 0, name);
+    return page.slice(i, page.indexOf("\n}\n", i));
+  };
+  for (const [name, store] of [
+    ["readTeam", "st.team = keep("],
+    ["readWork", "st.work = keep("],
+    ["readOutcomes", "st.outcomes = keep("],
+  ]) {
+    const b = body(name);
+    assert.match(b, /visit = st\.visit/, `${name} notes which showing asked`);
+    const guard = b.search(/st\.visit !== visit|st\.visit === visit/);
+    assert.ok(guard >= 0, `${name} checks the showing`);
+    assert.ok(guard < b.indexOf(store), `${name} checks before it stores`);
+  }
+});
+
+// A follow-up finished read that fails keeps the work's move and tries again after the share window, never in a loop with no delay.
+test("a failed finished read keeps the move and tries again after the share window", () => {
+  const moved = 100_000;
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500, OUTCOMES_SHARE_MS, false),
+    OUTCOMES_SHARE_MS + 100,
+    "failed: again",
+  );
+  assert.equal(
+    outcomesAgainIn(moved, moved + 2100, moved + 2500, OUTCOMES_SHARE_MS, true),
+    null,
+    "fresh and answered: done",
+  );
+  assert.equal(
+    outcomesAgainIn(0, 0, 5000, OUTCOMES_SHARE_MS, false),
+    null,
+    "nothing moved: nothing to retry",
+  );
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /const again = outcomesAgainIn\(st\.movedAt, startedAt, Date\.now\(\), OUTCOMES_SHARE_MS, r\.ok\);/,
   );
 });
 

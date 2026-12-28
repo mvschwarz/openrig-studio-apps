@@ -18,6 +18,7 @@ import {
   workMoved,
   hasWork,
   outcomesAgainIn,
+  OUTCOMES_SHARE_MS,
   moveClock,
   outcomesLine,
   pct,
@@ -28,7 +29,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=879cf8cadd11ab89dcd24ab57cf063266d1ef3519133caec59e80058e776af7b";
+} from "/vendor/observatory/model.mjs?v=4dc3fc51a24caccc4e8d932f308ce59487916e0448c23541c5de2d56b62695f6";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -108,22 +109,25 @@ async function readTeams() {
   }
   return teams.ok;
 }
-// Each read applies its answer only if the page still shows the team it asked about, so a slow answer never lands on another team.
+// Each read applies its answer only if the page still shows the same showing of the team it asked about, so a slow answer never lands on
+// another team, or on the same team shown again since (A, then B, then A).
 async function readTeam() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/team?${q({ rig })}`);
-  if (st.rig === rig) {
+  if (st.rig === rig && st.visit === visit) {
     st.team = keep(st.team, r);
     st.hadWork ||= hasWork(st.team, st.work);
   }
   return r.ok;
 }
 async function readWork() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/work?${q({ rig })}`);
-  if (st.rig !== rig) return r.ok;
+  if (st.rig !== rig || st.visit !== visit) return r.ok;
   const before = st.work;
   st.work = keep(st.work, r);
   st.hadWork ||= hasWork(st.team, st.work);
@@ -176,7 +180,8 @@ async function readOutcomes() {
     clearTimeout(st.againTimer);
     st.againTimer = 0;
   }
-  const again = outcomesAgainIn(st.movedAt, startedAt, Date.now());
+  // A failed read keeps the move and tries again after the share window (outcomesAgainIn with r.ok false); a fresh answer clears it.
+  const again = outcomesAgainIn(st.movedAt, startedAt, Date.now(), OUTCOMES_SHARE_MS, r.ok);
   if (again === null) st.movedAt = 0;
   else if (!st.againTimer)
     st.againTimer = setTimeout(() => {
