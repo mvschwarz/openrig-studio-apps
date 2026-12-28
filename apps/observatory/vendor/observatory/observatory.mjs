@@ -18,6 +18,7 @@ import {
   workMoved,
   hasWork,
   outcomesAgainIn,
+  moveClock,
   outcomesLine,
   pct,
   seatOverheadWords,
@@ -27,7 +28,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=d79d6015371bfac9da12beb0c85c70a00ce1dde0fab42e38683952b031a657db";
+} from "/vendor/observatory/model.mjs?v=879cf8cadd11ab89dcd24ab57cf063266d1ef3519133caec59e80058e776af7b";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -168,6 +169,13 @@ async function readOutcomes() {
   st.outcomes = keep(st.outcomes, r);
   // This answer may come from before the work moved (a read already out, or the provider's shared answer): read once more when a read is
   // sure to be fresh. A refresh skipped because this read was out comes back here, so nothing waits for the next 15 s tick.
+  const clock = moveClock(st.movedAt, startedAt, Date.now());
+  if (clock !== st.movedAt) {
+    // A read that began before the move: its answer is shared from now, so a follow-up timed from the move would get it again.
+    st.movedAt = clock;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+  }
   const again = outcomesAgainIn(st.movedAt, startedAt, Date.now());
   if (again === null) st.movedAt = 0;
   else if (!st.againTimer)

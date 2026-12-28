@@ -30,6 +30,7 @@ import {
   workMoved,
   hasWork,
   outcomesAgainIn,
+  moveClock,
   OUTCOMES_SHARE_MS,
   focusKey,
   focusTarget,
@@ -908,11 +909,20 @@ test("after the work moves, a finished read that may predate it is followed by o
   );
   const moved = 100_000;
   assert.equal(outcomesAgainIn(0, 90_000, 101_000), null, "nothing moved: no follow-up");
+  // A read already out when the work moved lands at 101_000: its answer is shared for 2 s from then, so the move's clock restarts there and
+  // the follow-up comes just past that (2100), not 1100 ms later from the move (it would get the same old answer).
   assert.equal(
-    outcomesAgainIn(moved, 95_000, 101_000),
-    1100,
-    "a read already out when the work moved: again just past the share window",
+    moveClock(moved, 95_000, 101_000),
+    101_000,
+    "a read that began before the move restarts the clock when it lands",
   );
+  assert.equal(outcomesAgainIn(moveClock(moved, 95_000, 101_000), 95_000, 101_000), 2100);
+  assert.equal(
+    moveClock(moved, moved + 10, moved + 300),
+    moved,
+    "a read sent after the move keeps the move's clock",
+  );
+  assert.equal(moveClock(0, 95_000, 101_000), 0, "nothing moved: nothing to restart");
   assert.equal(
     outcomesAgainIn(moved, moved + 10, moved + 300),
     1800,
@@ -923,7 +933,11 @@ test("after the work moves, a finished read that may predate it is followed by o
     null,
     "a read sent after the window: fresh, done",
   );
-  assert.equal(outcomesAgainIn(moved, 95_000, moved + 5000), 0, "already past the window: at once");
+  assert.equal(
+    outcomesAgainIn(moved, moved + 10, moved + 5000),
+    0,
+    "already past the window: at once",
+  );
   const page = fs.readFileSync(
     path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
     "utf8",
@@ -932,6 +946,11 @@ test("after the work moves, a finished read that may predate it is followed by o
     page,
     /st\.movedAt = Date\.now\(\);\n\s+refresh\(\["outcomes"\]\);/,
     "the work's move is remembered and asks for a read",
+  );
+  assert.match(
+    page,
+    /const clock = moveClock\(st\.movedAt, startedAt, Date\.now\(\)\);\n\s+if \(clock !== st\.movedAt\) \{\n(.*\n){0,2}\s+st\.movedAt = clock;\n\s+clearTimeout\(st\.againTimer\);/,
+    "a read from before the move restarts the move's clock and drops a follow-up timed from the move",
   );
   assert.match(
     page,

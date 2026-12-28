@@ -195,6 +195,13 @@ export function outcomesAgainIn(movedAt, startedAt, now, shareMs = OUTCOMES_SHAR
   return Math.max(0, movedAt + shareMs + 100 - now);
 }
 
+/**
+ * The move's clock, kept or restarted when a finished read lands: a read that began before the move answers from before it, and the
+ * provider shares that answer for OUTCOMES_SHARE_MS from when it settles (now), so a follow-up must wait from here, not from the move.
+ */
+export const moveClock = (movedAt, startedAt, now) =>
+  movedAt && startedAt < movedAt ? now : movedAt;
+
 /** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
 export function hasWork(team, work) {
   if (work?.ok && work.items.length) return true;
