@@ -34,7 +34,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=8eadd7a7569a5182e1bd5ef21dec447cba738e4ffbb0952a9992f52af89857bf";
+} from "/vendor/observatory/model.mjs?v=f5f830a01098ee517690e9832637daa2bf59e593fba30d6f93d432154eabd027";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>

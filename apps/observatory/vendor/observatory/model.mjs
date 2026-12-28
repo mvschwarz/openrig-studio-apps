@@ -225,7 +225,7 @@ export const sawWork = (o) =>
  *  never shows one (the gate reads finished work from the queue). */
 export const OVERHEAD_WAITS = "Overhead shows once the team finishes work from its queue.";
 export const TERMINAL_WORK =
-  "Work you give an agent by typing into its terminal doesn't count as finished here, so a team worked only that way shows the split without an overhead share.";
+  "Work you give an agent by typing into its terminal doesn't count as finished here, so for a team worked only that way the page shows the split, not the overhead line. The table below still shows each share.";
 
 /** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
 export function hasWork(team, work) {

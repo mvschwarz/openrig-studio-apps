@@ -1116,7 +1116,7 @@ test("the overhead percentage waits for the team's first finished piece of work;
   assert.equal(OVERHEAD_WAITS, "Overhead shows once the team finishes work from its queue.");
   assert.equal(
     TERMINAL_WORK,
-    "Work you give an agent by typing into its terminal doesn't count as finished here, so a team worked only that way shows the split without an overhead share.",
+    "Work you give an agent by typing into its terminal doesn't count as finished here, so for a team worked only that way the page shows the split, not the overhead line. The table below still shows each share.",
   );
   assert.match(
     page,
