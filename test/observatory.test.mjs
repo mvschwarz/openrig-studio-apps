@@ -960,7 +960,7 @@ test("after the work moves, a finished read that may predate it is followed by o
   );
   assert.match(
     page,
-    /if \(st\.rig !== rig \|\| st\.visit !== visit\) return r\.ok;/,
+    /if \(st\.rig !== rig \|\| st\.visit !== visit\) return false;/,
     "an answer for an earlier showing of the team is dropped",
   );
   assert.equal(
@@ -1047,10 +1047,11 @@ test("a handoff once seen stays seen for the showing; a new move or a failed rea
   const latch = b.search(/st\.hadWork \|\|= sawWork\(st\.outcomes\);/);
   assert.ok(latch > b.indexOf("st.outcomes = keep("), "latched from the stored answer");
   assert.ok(b.search(/st\.visit !== visit/) < latch, "only for the showing that asked");
-  // A failed read re-arms from the failure (an older timer would spend the move's one retry on a cached failure).
+  // A failed read re-arms from the failure (an older timer would spend the move's one retry on a cached failure); a retry still waiting
+  // to run is armed again, not spent.
   assert.match(
     b,
-    /if \(!r\.ok\) \{\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+\}/,
+    /if \(!r\.ok\) \{\n\s+if \(st\.againTimer\) st\.againTries = 0;\n\s+clearTimeout\(st\.againTimer\);\n\s+st\.againTimer = 0;\n\s+\}/,
   );
   // A second failure keeps the move: only a read that answered clears it.
   assert.match(
@@ -1255,4 +1256,122 @@ test("the page marks the agent link with its own key and restores focus by key, 
   assert.match(page, /target="_top" data-focus="agent"/);
   assert.match(page, /data-i="\$\{i\}"/);
   assert.doesNotMatch(page, /querySelectorAll\(FOCUSABLE\)\[/, "no positional lookup");
+});
+
+// The page's own read functions, run with controlled answers: each is taken from the page as written and given a stand-in state, fetch and
+// timers, so these check what the code does, not how it reads.
+async function pageReads() {
+  const model = await import("../apps/observatory/vendor/observatory/model.mjs");
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  const fn = (name) =>
+    page.match(new RegExp(`async function ${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`))[0];
+  const src = ["readTeam", "readWork", "readOverhead", "readOutcomes"].map(fn).join("\n");
+  return (env) =>
+    new Function(
+      "st",
+      "get",
+      "refresh",
+      "setTimeout",
+      "clearTimeout",
+      "since",
+      "q",
+      "keep",
+      "BUCKETS",
+      "workMoved",
+      "hasWork",
+      "sawWork",
+      "outcomesAgainIn",
+      "OUTCOMES_SHARE_MS",
+      "moveClock",
+      `${src}\nreturn { readTeam, readWork, readOverhead, readOutcomes };`,
+    )(
+      env.st,
+      env.get,
+      env.refresh,
+      env.setTimeout,
+      env.clearTimeout,
+      () => "2026-12-28T00:00:00Z",
+      () => "",
+      (p, r) => (r.ok || !p?.ok ? r : p),
+      12,
+      model.workMoved,
+      model.hasWork,
+      model.sawWork,
+      model.outcomesAgainIn,
+      model.OUTCOMES_SHARE_MS,
+      model.moveClock,
+    );
+}
+function readEnv() {
+  const timers = new Map();
+  let next = 1;
+  const pending = [];
+  const env = {
+    st: {
+      rig: "r",
+      visit: 1,
+      team: null,
+      work: null,
+      overhead: null,
+      outcomes: null,
+      movedAt: 0,
+      againTries: 0,
+      againTimer: 0,
+      hadWork: false,
+    },
+    get: () => new Promise((resolve) => pending.push(resolve)),
+    refresh: () => {},
+    setTimeout: (f) => {
+      const id = next++;
+      timers.set(id, f);
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
+  };
+  return { env, timers, pending };
+}
+
+test("a read whose answer was for an earlier showing never counts as Live", async () => {
+  const make = await pageReads();
+  for (const name of ["readTeam", "readWork", "readOverhead", "readOutcomes"]) {
+    const { env, pending } = readEnv();
+    const reads = make(env);
+    const out = reads[name]();
+    await Promise.resolve();
+    env.st.visit = 2; // the person switched teams while the read was out
+    pending[0]({ ok: true, team: { seats: [] }, items: [], handoffs: 0 });
+    assert.equal(await out, false, `${name}: a discarded answer returns false`);
+  }
+});
+
+test("two failed reads after one move keep the one retry; a failed retry ends the move's tries", async () => {
+  const make = await pageReads();
+  const { env, timers, pending } = readEnv();
+  const reads = make(env);
+  env.st.movedAt = Date.now() - 10; // the work moved just now; both reads below start after it
+  const a = reads.readOutcomes(),
+    b = reads.readOutcomes();
+  await Promise.resolve();
+  pending[0]({ ok: false, reason: "unreachable" });
+  await a;
+  assert.equal(timers.size, 1, "the first failure arms the retry");
+  pending[1]({ ok: false, reason: "unreachable" });
+  await b;
+  assert.equal(timers.size, 1, "the second original failure re-arms it, never cancels it");
+  // The retry runs (its timer clears itself first, as the page's does) and fails: no more tries.
+  const [[id, fire]] = [...timers];
+  timers.delete(id);
+  env.st.againTimer = 0;
+  assert.equal(typeof fire, "function");
+  const c = reads.readOutcomes();
+  await Promise.resolve();
+  pending[2]({ ok: false, reason: "unreachable" });
+  await c;
+  assert.equal(timers.size, 0, "a retry that failed arms nothing");
+  assert.ok(env.st.movedAt > 0, "the move is kept for the next scheduled read");
 });

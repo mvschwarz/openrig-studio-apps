@@ -119,10 +119,10 @@ async function readTeam() {
     visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/team?${q({ rig })}`);
-  if (st.rig === rig && st.visit === visit) {
-    st.team = keep(st.team, r);
-    st.hadWork ||= hasWork(st.team, st.work);
-  }
+  // An answer for an earlier showing is dropped, and isn't news for this one: only an applied answer counts as Live.
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.team = keep(st.team, r);
+  st.hadWork ||= hasWork(st.team, st.work);
   return r.ok;
 }
 async function readWork() {
@@ -130,7 +130,7 @@ async function readWork() {
     visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/work?${q({ rig })}`);
-  if (st.rig !== rig || st.visit !== visit) return r.ok;
+  if (st.rig !== rig || st.visit !== visit) return false;
   const before = st.work;
   st.work = keep(st.work, r);
   st.hadWork ||= hasWork(st.team, st.work);
@@ -157,7 +157,8 @@ async function readOverhead() {
     visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/overhead?${q({ rig, buckets: BUCKETS })}`);
-  if (st.rig === rig && st.visit === visit) st.overhead = keep(st.overhead, r);
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.overhead = keep(st.overhead, r);
   return r.ok;
 }
 async function readOutcomes() {
@@ -177,7 +178,7 @@ async function readOutcomes() {
   const visit = st.visit,
     startedAt = Date.now();
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
-  if (st.rig !== rig || st.visit !== visit) return r.ok;
+  if (st.rig !== rig || st.visit !== visit) return false;
   st.outcomes = keep(st.outcomes, r);
   // Work once seen stays seen for this showing: two answers can land out of order, and an older empty one mustn't offer the first task.
   st.hadWork ||= sawWork(st.outcomes);
@@ -191,9 +192,10 @@ async function readOutcomes() {
     st.againTimer = 0;
   }
   // A failed read tries once more after the share window, once per move, armed from this failure: a timer left from earlier would fire into
-  // the provider's cached failure and spend the move's one retry. A second failure arms nothing and keeps the move; a read that answers
-  // fresh clears it.
+  // the provider's cached failure. A retry still waiting to run is armed again from this failure, not spent: only a retry that ran and
+  // failed ends the move's tries (its timer has cleared itself by then). That failure keeps the move; a read that answers fresh clears it.
   if (!r.ok) {
+    if (st.againTimer) st.againTries = 0;
     clearTimeout(st.againTimer);
     st.againTimer = 0;
   }
