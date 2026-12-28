@@ -58,7 +58,7 @@ export function workCharts(h) {
       until,
       series: [{ label: "Median time to done", points: pts((b) => b.timeToDoneHours) }],
       how:
-        "For the work finished in each period: the middle time from the task's first request to its finish, across every hand-on. No point where nothing finished." +
+        "For the work finished in each period: the middle time from the task's first request to its finish, across every hand-on. A task begun well before the span may measure from a later step, so long tasks can read shorter here. No point where nothing finished." +
         partialNote,
     },
     {

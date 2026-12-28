@@ -344,7 +344,9 @@ export async function history(
         "list",
         "--all-rigs",
         "--state",
-        "done,handed-off",
+        // Every closed state, so a canceled or denied row still counts as open until it closed; only done and handed-off
+        // rows count as finished or handoffs.
+        "done,handed-off,canceled,denied",
         "--updated-since",
         since,
         "--limit",
@@ -411,7 +413,7 @@ export async function history(
     if (Number.isFinite(took) && took >= 0) out[i].hours.push(took);
   }
   for (const x of closedRows) {
-    if (!ours(x) || !isHandoff(x)) continue;
+    if (!ours(x) || !(x.state === "done" || x.state === "handed-off") || !isHandoff(x)) continue;
     const i = slot(at(x.tsUpdated));
     if (i >= 0) out[i].handoffs++;
   }

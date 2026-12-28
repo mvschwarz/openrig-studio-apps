@@ -208,7 +208,9 @@ const recording = (over = {}) => {
     run: async (args) => {
       calls.push(args.join(" "));
       if (args[0] === "ps") return { ok: true, value: nodes };
-      if (args.includes("done,handed-off")) return over.closed ?? { ok: true, value: closedRows };
+      // history reads every closed state; outcomes reads done and handed-off.
+      if (args.some((a) => a.startsWith("done,handed-off")))
+        return over.closed ?? { ok: true, value: closedRows };
       return over.open ?? { ok: true, value: openRows };
     },
   };
@@ -252,6 +254,41 @@ test("history: work finished per bucket, one per task; handoffs as steps; median
     rec.calls.some(
       (c) => c.includes("--updated-since 2026-12-28T00:00:00.000Z") && c.includes("--all-rigs"),
     ),
+  );
+});
+
+test("history: a canceled or denied row was open until it closed, and is never finished work or a handoff", async () => {
+  const stopped = [
+    row("dropped", { state: "canceled", tsCreated: at(0.5), tsUpdated: at(3.5) }),
+    row("refused", {
+      destinationSession: "review@pantry",
+      state: "denied",
+      closureReason: "handed_off_to",
+      closureTarget: "fix",
+      tsCreated: at(0.5),
+      tsUpdated: at(3.5),
+    }),
+  ];
+  const rec = recording({ closed: { ok: true, value: [...closedRows, ...stopped] } });
+  const h = await history(
+    "pantry",
+    { since: at(0), until: at(4), buckets: 4 },
+    { run: rec.run, now: T0 + 3.75 * H },
+  );
+  assert.deepEqual(
+    h.buckets.map((b) => b.open),
+    [3, 3, 4, 1],
+    "both stopped rows are open from their start until they closed",
+  );
+  assert.deepEqual(
+    h.buckets.map((b) => [b.finished, b.handoffs]),
+    [
+      [0, 0],
+      [1, 1],
+      [0, 1],
+      [1, 0],
+    ],
+    "unchanged: a stopped row is neither finished nor passed on",
   );
 });
 

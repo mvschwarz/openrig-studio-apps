@@ -13,7 +13,7 @@ import {
   effortChart,
   NOT_YET,
   unreadableWords,
-} from "/vendor/observatory/time-model.mjs?v=f90fc4426d4e7b53ce225868de93a1c6f8cac890d07e64eab5b1de69c15092ae";
+} from "/vendor/observatory/time-model.mjs?v=cd1ff07ae5bb16232ca528c7fe9f07aa0c132d4f60bd25f1af2666b224ac20c4";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -92,8 +92,14 @@ function draw() {
       `<option value="${w.key}"${w.key === ts.key ? " selected" : ""}>${esc(w.words)}</option>`,
   ).join("")}</select></label>`;
   const head = `<div class="obs-time-head"><h2 tabindex="-1" id="time-title">Over time${rig ? ` · ${esc(rig)}` : ""}</h2>${picker}<a class="obs-link" href="#" id="time-back">Back to live</a></div>`;
+  // The head (with the span picker) is drawn once per team, so a minute's redraw never takes focus off the picker or closes it.
+  if (el.dataset.head !== (rig || "") || !$("time-body")) {
+    el.innerHTML = `${head}<div id="time-body"></div>`;
+    el.dataset.head = rig || "";
+  }
+  const body = $("time-body");
   if (!rig) {
-    el.innerHTML = `${head}<p class="obs-note">Pick a team above to see it over time.</p>`;
+    body.innerHTML = `<p class="obs-note">Pick a team above to see it over time.</p>`;
     return;
   }
   const work = workCharts(ts.history);
@@ -104,7 +110,7 @@ function draw() {
     ts.history?.ok && ts.history.complete === false
       ? `<p class="obs-note">More work than one read holds: the busiest periods may be undercounted.</p>`
       : "";
-  el.innerHTML = `${head}${partial}<div class="obs-charts">${
+  body.innerHTML = `${partial}<div class="obs-charts">${
     work.length
       ? work.map(card).join("")
       : `<p class="obs-note">${esc(workWhy || "Nothing to chart yet.")}</p>`
