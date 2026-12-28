@@ -46,6 +46,14 @@ export const seatName = (s) =>
   (typeof s?.label === "string" && s.label.trim()) || roleName(s?.agent) || s?.id || "";
 /** A team as a person reads it: its label ("Build and check"), else its name. */
 export const teamTitle = (t) => (typeof t?.label === "string" && t.label.trim()) || t?.name || "";
+/** Which saved rig a start-again restarts, said beside the canvas's title when they differ: the rig restarts by its stable name, and a
+ *  label (the canvas's, which an agent may edit) never stands in for it. "" when the title already is that name. @param {any} t @param {any} start */
+export const restartsWhich = (t, start) => {
+  const name = typeof start?.name === "string" ? start.name : "";
+  return name && teamTitle(t) !== name
+    ? ` It restarts ${name}, the team saved on this machine.`
+    : "";
+};
 
 /**
  * Where everything goes: the seat called lead on top, each pod a column of cards under it (in the team's own order, so a change

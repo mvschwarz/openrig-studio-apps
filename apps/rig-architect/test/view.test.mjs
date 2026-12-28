@@ -21,6 +21,7 @@ import {
   KERNEL_WORDS,
   startsFrom,
   teamTitle,
+  restartsWhich,
   withRuntime,
   watchable,
 } from "../vendor/rig-architect/view.js";
@@ -236,4 +237,33 @@ test("the kernel is listed but isn't a team to start from: use-rig refuses it an
     refused: KERNEL_WORDS,
   });
   assert.ok(applyOp({ op: "use-rig", rig: "code-review" }, { library }).team);
+});
+
+// The restart confirmation names the saved rig it restarts: the canvas's label may have been edited since, and the rig
+// restarts by its stable name, so the label never stands in for it alone.
+test("a start-again names the saved rig beside the canvas's title when they differ, and says nothing extra when they're the same", () => {
+  const start = { name: "build-and-check" };
+  assert.equal(
+    restartsWhich({ name: "build-and-check", label: "Build and check" }, start),
+    " It restarts build-and-check, the team saved on this machine.",
+  );
+  assert.equal(
+    restartsWhich({ name: "build-and-check", label: "Renamed by an agent" }, start),
+    " It restarts build-and-check, the team saved on this machine.",
+  );
+  assert.equal(
+    restartsWhich({ name: "build-and-check" }, start),
+    "",
+    "no label: the title already is the saved name",
+  );
+  assert.equal(
+    restartsWhich({ name: "build-and-check", label: "  " }, start),
+    "",
+    "a blank label reads as the name",
+  );
+  assert.equal(
+    restartsWhich({ name: "x", label: "Y" }, null),
+    "",
+    "no saved start: nothing to name",
+  );
 });

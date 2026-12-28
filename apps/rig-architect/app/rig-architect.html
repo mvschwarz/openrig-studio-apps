@@ -158,7 +158,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
-import { applyOp, rigTitle, seatName, teamTitle, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=7719c61b6599b762699539706608370dafacaea003479fb09a8f8b7b18b5c4c2";
+import { applyOp, rigTitle, seatName, teamTitle, restartsWhich, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=6b9416b3d9b31ac4e45e4f2f1b4cddcada0c5b60709a648431bba641c61bbc7c";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -377,9 +377,9 @@ function drawStart() {
   // Stopped since it started (rig down): the same rig, with its seats, can start again.
   if (s?.ended && s.rig === "stopped") {
     el.innerHTML = state.confirming
-      ? `<div class="ask"><span>Start ${esc(teamTitle(t))} again? Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
+      ? `<div class="ask"><span>Start ${esc(teamTitle(t))} again?${esc(restartsWhich(t, s))} Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
         + `<div class="row"><button class="btn" type="button" data-act="keep">Not now</button><button class="btn primary" type="button" data-act="again">Start it again</button></div></div>`
-      : `<p class="note">${esc(teamTitle(t))} is stopped on this machine.</p><button class="btn primary" type="button" data-act="ask">Start it again</button>`;
+      : `<p class="note">${esc(teamTitle(t))} is stopped on this machine.${esc(restartsWhich(t, s))}</p><button class="btn primary" type="button" data-act="ask">Start it again</button>`;
     return;
   }
   if ((s?.ended?.ok || s?.ended?.partial) && Object.values(state.states).every((x) => x === "ready")) {
