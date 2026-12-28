@@ -30,6 +30,8 @@ import {
   seatName,
   teamName,
   KERNEL_NAMES,
+  OVERHEAD_WAITS,
+  TERMINAL_WORK,
   workMoved,
   hasWork,
   sawWork,
@@ -1109,6 +1111,22 @@ test("the overhead percentage waits for the team's first finished piece of work;
   const page = fs.readFileSync(
     path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
     "utf8",
+  );
+  // Said where the percentage would be, and in How it's measured (a team worked only through its terminals never opens the gate).
+  assert.equal(OVERHEAD_WAITS, "Overhead shows once the team finishes work from its queue.");
+  assert.equal(
+    TERMINAL_WORK,
+    "Work you give an agent by typing into its terminal doesn't count as finished here, so a team worked only that way shows the split without an overhead share.",
+  );
+  assert.match(
+    page,
+    /: `<p class="obs-note">\$\{esc\(OVERHEAD_WAITS\)\}<\/p>/,
+    "the waiting line in the percentage's place",
+  );
+  assert.match(
+    page,
+    /\$\{m\.limits\.map\(esc\)\.join\(" "\)\} \$\{esc\(TERMINAL_WORK\)\}/,
+    "and the terminal sentence in How it's measured",
   );
   assert.match(
     page,

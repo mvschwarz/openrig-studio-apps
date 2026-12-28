@@ -16,6 +16,8 @@ import {
   inOrder,
   leadLine,
   seatName,
+  OVERHEAD_WAITS,
+  TERMINAL_WORK,
   teamName,
   workMoved,
   hasWork,
@@ -32,7 +34,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=099f4f1c584b25791b8d96f40c518a4bc447aa5de2da9c5c4fd02773edf55e55";
+} from "/vendor/observatory/model.mjs?v=8eadd7a7569a5182e1bd5ef21dec447cba738e4ffbb0952a9992f52af89857bf";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -308,7 +310,8 @@ function drawTiles() {
            finishedCount() > 0
              ? `<p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""}: coordinating and reading in, out of everything the team spent <button class="obs-link" data-open="method">How it's measured</button></p>
          <p class="obs-note">${esc(h.note)}</p>`
-             : `<p class="obs-note">${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`
+             : `<p class="obs-note">${esc(OVERHEAD_WAITS)}</p>
+         <p class="obs-note">${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`
          }`
       : `<p class="obs-note">${esc(h.words)}. ${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`;
   } else
@@ -409,7 +412,7 @@ function drawMethod() {
     A call that only reads or thinks takes the class of the next thing it does. Overhead is coordinating plus reading in, out of everything. It counts cost, not usefulness: coordinating that saves rework still counts.</p>
     <dl><dt>Overhead</dt><dd>${esc(m.headline)}</dd><dt>Unit</dt><dd>${esc(m.unit)}</dd><dt>Weight</dt><dd>${esc(m.weight)}</dd>
     ${CLASSES.map((c) => `<dt><i class="k-${c.key}" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px"></i>${esc(c.plain)}</dt><dd>${esc(c.says)}</dd>`).join("")}</dl>
-    <p class="obs-note">${m.limits.map(esc).join(" ")}</p>
+    <p class="obs-note">${m.limits.map(esc).join(" ")} ${esc(TERMINAL_WORK)}</p>
     <h2 style="margin-top:18px">This reading</h2>
     <p class="obs-note">From each agent's own transcript on this machine, since ${esc(new Date(ov.window.since).toLocaleString())}; read ${esc(new Date(ov.observedAt).toLocaleTimeString())}. Each call is classed from its tools as it is read; only counts and times are kept, and nothing an agent wrote is stored or shown.</p>
     <table><thead><tr><th>Seat</th><th>Calls</th>${CLASSES.map((c) => `<th>${esc(c.plain)}</th>`).join("")}<th>Overhead</th></tr></thead><tbody>${ov.seats

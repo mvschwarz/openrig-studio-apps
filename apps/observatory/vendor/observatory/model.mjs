@@ -221,6 +221,12 @@ export const moveClock = (movedAt, startedAt, now) =>
 export const sawWork = (o) =>
   !!o?.ok && ((Number(o.handoffs) || 0) > 0 || (o.finished?.length ?? 0) > 0);
 
+/** Where the overhead percentage would be before the team has finished something, and why a team worked only through its terminals
+ *  never shows one (the gate reads finished work from the queue). */
+export const OVERHEAD_WAITS = "Overhead shows once the team finishes work from its queue.";
+export const TERMINAL_WORK =
+  "Work you give an agent by typing into its terminal doesn't count as finished here, so a team worked only that way shows the split without an overhead share.";
+
 /** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
 export function hasWork(team, work) {
   if (work?.ok && work.items.length) return true;
