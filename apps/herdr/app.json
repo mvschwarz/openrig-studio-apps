@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "herdr",
   "name": "Herdr",
-  "summary": "Every agent's terminal on one screen, in Herdr's layout: a tab per rig, a grid of live panes. Watch any of them, type into one, open its page.",
+  "summary": "Every agent's terminal on one screen.",
   "readme": "README.md",
   "category": "studio",
   "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
