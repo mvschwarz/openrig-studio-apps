@@ -17,7 +17,8 @@
     "/api/observatory/team": { "required": true },
     "/api/observatory/work": { "required": false },
     "/api/observatory/overhead": { "required": true },
-    "/api/observatory/outcomes": { "required": true }
+    "/api/observatory/outcomes": { "required": true },
+    "/api/observatory/history": { "required": false }
   },
   "_focus_note": "The page also posts /api/focus and polls /api/drive, which the Studio runtime itself serves, so they aren't listed in calls{}.",
   "vendor": ["observatory", "theme16", "kit"],

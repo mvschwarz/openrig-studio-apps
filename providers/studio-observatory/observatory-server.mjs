@@ -11,7 +11,7 @@
 import http from "node:http";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
-import { teams, team, overhead, outcomes, work } from "./observatory-read.mjs";
+import { teams, team, overhead, outcomes, work, history } from "./observatory-read.mjs";
 
 const i = process.argv.indexOf("--port");
 const port = Number(i > -1 ? process.argv[i + 1] : 0);
@@ -75,6 +75,11 @@ const server = http.createServer(async (req, res) => {
       case "/api/observatory/outcomes":
         body = await once(key("outcomes", q("rig"), q("since")), () =>
           outcomes(q("rig"), { since: q("since") }),
+        );
+        break;
+      case "/api/observatory/history":
+        body = await once(key("history", q("rig"), q("since"), q("until"), q("buckets")), () =>
+          history(q("rig"), { since: q("since"), until: q("until"), buckets: q("buckets") }),
         );
         break;
       default:

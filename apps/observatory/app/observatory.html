@@ -7,6 +7,7 @@
 <!-- Observatory: a team you just started, live. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0. -->
 <link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
 <link rel="stylesheet" href="/vendor/observatory/observatory.css?v=7954cadb8d59a738334ff804e4f3a905e1a3df4424ff6df1ec38644fe9e532ca">
+<link rel="stylesheet" href="/vendor/observatory/time.css?v=4bc8dbb9a811f00bd2379c33e8f3f8284b9d96b580ed10875d2f80cdbd3f3acf">
 </head>
 <body>
 <main>
@@ -22,9 +23,12 @@
     <div class="obs-tile"><h2>Finished</h2><div id="outcomes"><p class="obs-note">Reading…</p></div></div>
     <div class="obs-tile"><h2>Where the effort goes</h2><div id="overhead"><p class="obs-note">Reading…</p></div></div>
   </section>
+  <p class="obs-more"><a href="#time" id="time-link">Over time</a></p>
+  <section class="obs-time" id="time" aria-label="Over time" hidden></section>
 </main>
 <dialog id="method" aria-label="How it's measured"><div id="method-body"></div></dialog>
 <div id="tip" role="tooltip" hidden></div>
 <script type="module" src="/vendor/observatory/observatory.mjs?v=df0a174fdc9ce770c8c097e3ec15fcdaf563a6153738ad1a4320c7fa7957113a"></script>
+<script type="module" src="/vendor/observatory/time.mjs?v=3fbfb83869b2a3993e863f35193f5d50ac6a060950589d522f2729bf53c308ae"></script>
 </body>
 </html>

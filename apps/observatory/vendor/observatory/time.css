@@ -1,0 +1,175 @@
+/* Observatory's Time view: line charts over hours and days (time.mjs, chart.mjs). Its colours are Observatory's own classes
+   (observatory.css: --obs-P doing the work, --obs-C coordinating, --obs-O reading in). The live view is untouched; while the
+   Time view is open (#time) it's set aside. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0. */
+body.obs-timeview #lead,
+body.obs-timeview #narration,
+body.obs-timeview #seats,
+body.obs-timeview .obs-tiles,
+body.obs-timeview .obs-more {
+  display: none;
+}
+.obs-more {
+  margin: 18px 0 8px;
+  font-size: var(--or-meta-size, 13px);
+}
+.obs-more a,
+.obs-time .obs-link {
+  color: var(--or-signal, #f39a4a);
+}
+.obs-time-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+  margin: 4px 0 12px;
+}
+.obs-time-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.obs-span {
+  color: var(--or-muted, #8d8a82);
+  font-size: var(--or-meta-size, 13px);
+}
+.obs-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 470px), 1fr));
+  gap: 14px;
+}
+.obs-card {
+  background: var(--or-panel, #191b18);
+  border: 1px solid var(--or-line, #2b2d29);
+  border-radius: 10px;
+  padding: 12px 14px 10px;
+  min-width: 0;
+}
+.obs-card h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.obs-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.obs-grid {
+  stroke: var(--or-line, #2b2d29);
+  stroke-width: 1;
+}
+.obs-grid.base {
+  stroke: var(--or-muted, #8d8a82);
+}
+.obs-xtick {
+  stroke: var(--or-muted, #8d8a82);
+}
+.obs-tick {
+  fill: var(--or-muted, #8d8a82);
+  font-size: 12px;
+}
+.obs-axis-title {
+  fill: var(--or-text, #e8e6df);
+  font-size: 12.5px;
+}
+.obs-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.obs-pt {
+  stroke-width: 2;
+}
+.obs-pt.partial {
+  fill: var(--or-panel, #191b18);
+}
+.obs-unmeasured {
+  fill: var(--or-muted, #8d8a82);
+  font-size: 12px;
+}
+.obs-line.t0 {
+  stroke: var(--obs-P);
+}
+.obs-pt.t0 {
+  stroke: var(--obs-P);
+  fill: var(--obs-P);
+}
+.obs-line.t1 {
+  stroke: var(--obs-O);
+}
+.obs-pt.t1 {
+  stroke: var(--obs-O);
+  fill: var(--obs-O);
+}
+[data-chart="effort"] .obs-line.t0 {
+  stroke: var(--obs-C);
+}
+[data-chart="effort"] .obs-pt.t0 {
+  stroke: var(--obs-C);
+  fill: var(--obs-C);
+}
+[data-chart="effort"] .obs-line.t1 {
+  stroke: var(--obs-P);
+}
+[data-chart="effort"] .obs-pt.t1 {
+  stroke: var(--obs-P);
+  fill: var(--obs-P);
+}
+.obs-pt.partial.t0,
+.obs-pt.partial.t1 {
+  fill: var(--or-panel, #191b18);
+}
+.obs-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--or-muted, #8d8a82);
+}
+.obs-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.obs-legend .t0 i {
+  background: var(--obs-P);
+}
+.obs-legend .t1 i {
+  background: var(--obs-O);
+}
+[data-chart="effort"] .obs-legend .t0 i {
+  background: var(--obs-C);
+}
+[data-chart="effort"] .obs-legend .t1 i {
+  background: var(--obs-P);
+}
+.obs-how {
+  margin: 6px 0 2px;
+  color: var(--or-muted, #8d8a82);
+  font-size: 12px;
+}
+.obs-values summary {
+  cursor: pointer;
+  color: var(--or-muted, #8d8a82);
+  font-size: 12px;
+}
+.obs-scroll {
+  overflow-x: auto;
+}
+.obs-values table {
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.obs-values th,
+.obs-values td {
+  padding: 2px 10px 2px 0;
+  text-align: left;
+  white-space: nowrap;
+}
+.obs-notyet {
+  margin-top: 14px;
+}
