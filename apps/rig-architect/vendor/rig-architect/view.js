@@ -41,6 +41,20 @@ export const roleName = (agent) =>
     .replace(/^qa$/i, "QA")
     .replace(/^./, (c) => c.toUpperCase());
 
+/** A seat as a person reads it: its spec's label ("Builder"), else its agent's name, else its id. */
+export const seatName = (s) =>
+  (typeof s?.label === "string" && s.label.trim()) || roleName(s?.agent) || s?.id || "";
+/** A team as a person reads it: its label ("Build and check"), else its name. */
+export const teamTitle = (t) => (typeof t?.label === "string" && t.label.trim()) || t?.name || "";
+/** Which saved rig a start-again restarts, said beside the canvas's title when they differ: the rig restarts by its stable name, and a
+ *  label (the canvas's, which an agent may edit) never stands in for it. "" when the title already is that name. @param {any} t @param {any} start */
+export const restartsWhich = (t, start) => {
+  const name = typeof start?.name === "string" ? start.name : "";
+  return name && teamTitle(t) !== name
+    ? ` It restarts ${name}, the team saved on this machine.`
+    : "";
+};
+
 /**
  * Where everything goes: the seat called lead on top, each pod a column of cards under it (in the team's own order, so a change
  * never reshuffles the rest), and a line from the lead to each pod. -> { w, h, lead, pods, edges: [{ pod, d }] }
@@ -128,7 +142,7 @@ export function canvasHtml(
       job = parts.find((p) => p.agent === s.agent)?.job ?? "";
     return (
       `<button type="button" class="${esc(cardClass(s.key, { lead, states, fresh, selected }))}" style="left:${n.x}px;top:${n.y + off}px;width:${C.w}px;height:${C.h}px" data-seat="${esc(s.key)}">` +
-      `<span class="ra-top"><span class="gc-name">${esc(roleName(s.agent) || s.id)}</span>` +
+      `<span class="ra-top"><span class="gc-name">${esc(seatName(s))}</span>` +
       `<span class="ra-st" data-st>${esc(st ? (STATE_WORD[st] ?? st) : "")}</span></span>` +
       `<span class="ra-job">${esc(job)}</span>` +
       `<span class="ra-foot"><span class="ra-id">${esc(s.id)}</span><span class="ra-rt ${s.runtime === "codex" ? "codex" : "claude"}">${esc(RUNTIME_WORD[s.runtime] ?? s.runtime)}</span>` +
@@ -204,6 +218,9 @@ export const STARTERS = Object.freeze([
     line: "Lead, product, design, build, QA and two reviewers.",
   },
 ]);
+/** A library rig as a person reads it: its spec's label, else the starter's title, else its name. */
+export const rigTitle = (rig) =>
+  rig?.team?.label || STARTERS.find((s) => s.rig === rig?.name)?.title || rig?.name || "";
 export const starters = (library) =>
   STARTERS.flatMap((s) => {
     const rig = library?.rigs?.find((r) => r.name === s.rig);
@@ -255,7 +272,7 @@ export function withRuntime(team, key, runtime) {
   );
   return {
     team: { ...team, pods },
-    note: `${roleName(seat.agent) || seat.id} (${seat.id}) now runs on ${RUNTIME_WORD[runtime]}.`,
+    note: `${seatName(seat)} (${seat.id}) now runs on ${RUNTIME_WORD[runtime]}.`,
   };
 }
 
@@ -267,7 +284,7 @@ export const watchable = (r) =>
 export function changeNote(prev, next) {
   const before = new Map(seatsOf(prev).map((s) => [s.key, s])),
     after = new Map(seatsOf(next).map((s) => [s.key, s]));
-  const say = (s) => `${roleName(s.agent) || s.id} (${s.id})`;
+  const say = (s) => `${seatName(s)} (${s.id})`;
   const added = [...after.values()].filter((s) => !before.has(s.key)),
     removed = [...before.values()].filter((s) => !after.has(s.key));
   const changed = [...after.values()].filter(
@@ -325,7 +342,7 @@ export function applyOp(op, { library = null } = {}) {
     const rig = library?.rigs?.find((r) => r.name === op.rig);
     if (rig && !startsFrom(rig.name)) return { refused: KERNEL_WORDS };
     return rig
-      ? { team: rig.team, note: `Started from the ${rig.name} rig.` }
+      ? { team: rig.team, note: `Based on ${rigTitle(rig)}.`, quiet: true }
       : { refused: `The library has no rig called ${String(op.rig ?? "")}.` };
   }
   if (op.op === "select") return { select: String(op.seat ?? "") };

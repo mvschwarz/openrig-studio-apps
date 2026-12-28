@@ -122,6 +122,9 @@ export function createRigArchitect({
     return library;
   }
   const agentDirs = (lib) => new Map(lib.parts.map((p) => [p.agent, p.dir]));
+  // This Core takes a rig spec's top-level label when its library reports one for any rig (the starter has one).
+  const takesRigLabel = (lib) =>
+    lib.rigs.some((r) => typeof r.team?.label === "string" && r.team.label);
 
   /** The rigs on this machine, by name: "running" or "stopped" (null when `rig ps` didn't answer). */
   async function rigsOnMachine() {
@@ -164,7 +167,11 @@ export function createRigArchitect({
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rig-architect-check-"));
     try {
       const file = path.join(dir, "rig.yaml");
-      fs.writeFileSync(file, teamToSpec(t, agentDirs(lib)), { mode: 0o600 });
+      fs.writeFileSync(
+        file,
+        teamToSpec(t, agentDirs(lib), undefined, { rigLabel: takesRigLabel(lib) }),
+        { mode: 0o600 },
+      );
       const plan = await rig(["up", file, "--plan", "--json"], { timeout: 30_000 });
       if (!plan.ok)
         return { ok: true, ready: false, problems: ["OpenRig couldn't check this team just now."] };
@@ -265,7 +272,9 @@ export function createRigArchitect({
       log = path.join(dir, "start.log");
     // No project folder: a new, empty one of its own, beside (not among) the spec, saved team and start log this app reads.
     const work = place.dir || emptyFolder(dir);
-    fs.writeFileSync(file, teamToSpec(t, agentDirs(lib), work), { mode: 0o600 });
+    fs.writeFileSync(file, teamToSpec(t, agentDirs(lib), work, { rigLabel: takesRigLabel(lib) }), {
+      mode: 0o600,
+    });
     fs.writeFileSync(
       path.join(dir, "team.json"),
       JSON.stringify({ team: t, folder: work, startedAt: new Date(now()).toISOString() }),

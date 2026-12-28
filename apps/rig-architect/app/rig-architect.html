@@ -158,7 +158,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
-import { applyOp, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, roleName, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=aa0f5e955233e72877a222317c6f3ce0773dc46bced2f5f65a60c83251e1be2c";
+import { applyOp, rigTitle, seatName, teamTitle, restartsWhich, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=6b9416b3d9b31ac4e45e4f2f1b4cddcada0c5b60709a648431bba641c61bbc7c";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -172,7 +172,8 @@ try { state.folder = localStorage.getItem(FOLDER_KEY) ?? ""; } catch { /* no sto
 
 // ---- the team: drawn, saved for the agent beside the app, checked by OpenRig
 let checkTimer = 0;
-function setTeam(team, note) {
+// quiet: the note goes in Changes only, not the pop-up (a team picked from the library: nothing has happened yet).
+function setTeam(team, note, quiet = false) {
   // A team that can't be drawn (a malformed op, or a saved canvas from a bad write) is said, never drawn: the page keeps working.
   if (team && !drawable(team)) { state.notes = ["That team couldn't be drawn: its pods and seats aren't lists.", ...state.notes].slice(0, 8); draw(); return; }
   const prev = state.team;
@@ -180,7 +181,7 @@ function setTeam(team, note) {
   const line = note || changeNote(prev, team);
   // Another team (another name) has its own changes: the last team's aren't listed under it.
   if (prev && team && prev.name !== team.name) state.notes = [];
-  state.said = team ? line : "";
+  state.said = team && !quiet ? line : "";
   if (line) state.notes = [line, ...state.notes].slice(0, 8);
   const before = new Set((prev?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)));
   state.fresh = new Set((team?.pods ?? []).flatMap((p) => p.members.map((m) => `${p.id}.${m.id}`)).filter((k) => prev && !before.has(k)));
@@ -284,11 +285,11 @@ function drawBegin() {
   $("begin").innerHTML = `<h1>What should your team do?</h1><p>Pick a team that already works, then make it yours. Nothing starts until you say so.</p>`
     + (state.libraryWhy ? `<p>${esc(state.libraryWhy)}</p>` : !state.library ? `<p class="meta">Reading OpenRig's teams…</p>` : "")
     + `<div class="picks">${picks.map((p) => `<button class="pick" type="button" data-use="${esc(p.rig)}">${miniTeam(p.team)}<b>${esc(p.title)}</b><span>${esc(p.line)}</span><span class="n">${esc(headcount(p.team).count)}: ${esc(headcount(p.team).on)}</span></button>`).join("")}</div>`
-    + (state.last ? `<p style="margin-top:24px"><button class="link" type="button" data-back>Back to ${esc(state.last.name)}</button></p>` : "");
+    + (state.last ? `<p style="margin-top:24px"><button class="link" type="button" data-back>Back to ${esc(teamTitle(state.last))}</button></p>` : "");
 }
 function draw() {
   const t = state.team;
-  $("teamname").textContent = t ? t.name : "New team";
+  $("teamname").textContent = t ? teamTitle(t) : "New team";
   $("teamline").textContent = t?.summary ?? ""; $("teamline").title = t?.summary ?? "";
   $("new").hidden = !t;
   $("team").hidden = !t || !$("library").hidden;
@@ -300,11 +301,12 @@ function draw() {
   $("notes").innerHTML = state.notes.map((n) => `<li>${esc(n)}</li>`).join("");
   drawSeat(); drawProblems(); drawStart();
 }
-// A seat as a person reads it: "build in Project" (its id, then its pod's label).
+// A seat as a person reads it: its own label ("Checker"), else "build in Project" (its id, then its pod's label).
 function seatLabel(key) {
   const [pod, id] = String(key).split(".");
   const p = state.team?.pods?.find((x) => x.id === pod);
-  return p ? `${id} in ${p.label || p.id}` : key;
+  const m = p?.members?.find((x) => x.id === id);
+  return (typeof m?.label === "string" && m.label.trim()) || (p ? `${id} in ${p.label || p.id}` : key);
 }
 const AGENTS_LINK = `<a href="/agents" target="_top">Agents</a>`;
 function drawSeat() {
@@ -313,7 +315,7 @@ function drawSeat() {
   if (!s) return;
   const part = state.library?.parts?.find((p) => p.agent === s.agent);
   const st = shownStates()[s.key];
-  $("seatname").textContent = roleName(s.agent) || s.id;
+  $("seatname").textContent = seatName(s);
   $("seatjob").textContent = part?.job ?? "";
   // Before the team starts, what a seat runs on is the person's choice: every starter has a Codex seat, and a machine may have only
   // its Claude sign-in (or only Codex). Once started, it's a fact of the running team.
@@ -375,9 +377,9 @@ function drawStart() {
   // Stopped since it started (rig down): the same rig, with its seats, can start again.
   if (s?.ended && s.rig === "stopped") {
     el.innerHTML = state.confirming
-      ? `<div class="ask"><span>Start ${esc(t.name)} again? Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
+      ? `<div class="ask"><span>Start ${esc(teamTitle(t))} again?${esc(restartsWhich(t, s))} Its ${n} agents pick up where they left off, each signed in with this machine's own Claude or Codex.</span>`
         + `<div class="row"><button class="btn" type="button" data-act="keep">Not now</button><button class="btn primary" type="button" data-act="again">Start it again</button></div></div>`
-      : `<p class="note">${esc(t.name)} is stopped on this machine.</p><button class="btn primary" type="button" data-act="ask">Start it again</button>`;
+      : `<p class="note">${esc(teamTitle(t))} is stopped on this machine.${esc(restartsWhich(t, s))}</p><button class="btn primary" type="button" data-act="ask">Start it again</button>`;
     return;
   }
   if ((s?.ended?.ok || s?.ended?.partial) && Object.values(state.states).every((x) => x === "ready")) {
@@ -386,8 +388,8 @@ function drawStart() {
     // own start and end (its check before the start, and the agents' last seconds, aren't in it).
     if (s.here && !s.doneAt) s.doneAt = Date.now();
     const took = s.here ? s.doneAt - s.at : s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
-    el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big">${clock(took)}<small>to start</small></span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
-      + (session && !leadListed(session) ? `<button class="btn primary" type="button" disabled>Give the lead its first task</button><p class="meta">Studio is adding ${esc(t.name)} to Agents. It takes a few seconds.</p>`
+    el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big"><small>Started in</small> ${clock(took)}</span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
+      + (session && !leadListed(session) ? `<button class="btn primary" type="button" disabled>Give the lead its first task</button><p class="meta">Studio is adding ${esc(teamTitle(t))} to Agents. It takes a few seconds.</p>`
         : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">${slow.has(session) ? "Studio may take a moment more to list it. If its page says so, look again shortly. " : ""}The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`)
       // Observatory opens on the team started last, so this lands on the team just started: who's working, what coordinating costs, what got done.
       + (state.watch ? `<p class="meta"><a href="/apps/observatory" target="_top">Watch it work in Observatory</a></p>` : "") + `</div>`;
@@ -398,18 +400,18 @@ function drawStart() {
   if (s?.ended && waitingOnYou.length) {
     // Every agent that needs a look counts: those waiting on the person and those that didn't start.
     const look = waitingOnYou.length + notStarted.length, one = look === 1;
-    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent needs" : `${look} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
+    el.innerHTML = `<p class="note">${esc(teamTitle(t))} is on this machine, but ${one ? "1 agent needs" : `${look} agents need`} you before ${one ? "it" : "they"} can work. Open ${one ? "it" : "them"} in ${AGENTS_LINK} to finish.</p>`
       + `<ul class="problems">${waitingOnYou.map((x) => `<li>${esc(seatLabel(x.seat))}: ${esc(x.why || "It's waiting at a prompt in its terminal.")}</li>`).join("")}`
       + `${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))} didn't start${x.why ? `: ${esc(x.why)}` : "."}</li>`).join("")}</ul>`;
     return;
   }
   if (s?.ended && notStarted.length) {
     const one = notStarted.length === 1;
-    el.innerHTML = `<p class="note">${esc(t.name)} is on this machine, but ${one ? "1 agent" : `${notStarted.length} agents`} didn't start. See ${one ? "it" : "them"} in ${AGENTS_LINK}.</p>`
+    el.innerHTML = `<p class="note">${esc(teamTitle(t))} is on this machine, but ${one ? "1 agent" : `${notStarted.length} agents`} didn't start. See ${one ? "it" : "them"} in ${AGENTS_LINK}.</p>`
       + `<ul class="problems">${notStarted.map((x) => `<li>${esc(seatLabel(x.seat))}${x.why ? `: ${esc(x.why)}` : ""}</li>`).join("")}</ul>`;
     return;
   }
-  if (s?.ended && !s.ended.ok) { el.innerHTML = `<p class="note">${esc(t.name)} didn't start: ${esc(s.ended.why)}</p>`; return; }
+  if (s?.ended && !s.ended.ok) { el.innerHTML = `<p class="note">${esc(teamTitle(t))} didn't start: ${esc(s.ended.why)}</p>`; return; }
   if (state.confirming) {
     const ready = state.ownFolder || state.folder.trim();
     el.innerHTML = `<div class="ask"><h2>Start ${n === 1 ? "1 agent" : `${n} agents`} on this machine?</h2>`
@@ -533,7 +535,7 @@ function use(e) {
   if (!rig) return;
   // A fresh design from the library, not the team already started from it (that one is in Agents).
   dropStart(); state.confirming = false; state.notes = [];
-  setTeam(structuredClone(rig.team), `Started from the ${rig.name} rig.`);
+  setTeam(structuredClone(rig.team), `Based on ${rigTitle(rig)}.`, true);
   document.querySelector('[data-tab="team"]').click();
 }
 $("library").addEventListener("click", use);
@@ -560,7 +562,7 @@ async function poll() {
     const gen = Number(r.op.gen) || 0;
     if (!baseline && gen > applied) {
       const out = applyOp(r.op, { library: state.library });
-      if (out.team) setTeam(out.team, out.note);
+      if (out.team) setTeam(out.team, out.note, out.quiet);
       if (out.select !== undefined) { state.selected = out.select; draw(); }
       if (out.check) check();
       if (out.refused) { state.notes = [out.refused, ...state.notes].slice(0, 8); draw(); }
