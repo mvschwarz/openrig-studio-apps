@@ -517,9 +517,9 @@ test("a 'since it started' span whose start couldn't be read says it shows the l
 
 // The Time view itself, run from its own source with a stand-in page: a team picker the live view changes without any event (as it
 // does when it follows a newly started team or an agent opens one), fetches answered when the test says, and timers it runs by hand.
-async function timeView({ team = "alpha" } = {}) {
+async function timeView({ team = "alpha", labels = {} } = {}) {
   const src = fs.readFileSync(path.join(ROOT, "apps/observatory/vendor/observatory/time.mjs"), "utf8").replace(/^import \{[\s\S]*?\} from "[^"]+";\n/gm, "");
-  const els = { team: { value: team }, "time-title": { focus() {} } };
+  const els = { team: { value: team, get selectedOptions() { return labels[this.value] ? [{ textContent: labels[this.value] }] : []; } }, "time-title": { focus() {} } };
   let timeHtml = "", bodyHtml = "";
   els.time = { dataset: {}, hidden: true, get innerHTML() { return timeHtml; }, set innerHTML(v) { timeHtml = v; bodyHtml = ""; } };
   const body = { get innerHTML() { return bodyHtml; }, set innerHTML(v) { bodyHtml = v; } };
@@ -637,3 +637,11 @@ test("the effort notes also say when an agent's transcripts were capped, and whe
   ]);
   assert.deepEqual(effortChart(mixed).series[1].points.map((p) => p.v), [1, 0.5], "the costed calls' shares are still drawn");
 });
+
+test("the Time view names the team as the live view's picker does (its name, not its id; no 'stopped' mark)", async () => {
+  const v = await timeView({ team: "pantry-rig", labels: { "pantry-rig": "Pantry team (stopped)" } });
+  await v.settle();
+  assert.match(v.head(), /Over time · Pantry team</);
+  assert.doesNotMatch(v.head(), /pantry-rig|\(stopped\)/);
+});
+

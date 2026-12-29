@@ -58,6 +58,12 @@ const teamNow = () => {
   const v = $("team")?.value;
   return v && v !== "Reading…" ? v : null;
 };
+/** The team's name as the live view's picker shows it (one name per team), without its " (stopped)" mark; the id when there's no label. */
+const teamWords = () => {
+  const o = $("team")?.selectedOptions?.[0];
+  const t = String(o?.textContent ?? "").replace(/ \(stopped\)$/, "").trim();
+  return t || teamNow();
+};
 
 /** The stored answers belong to ts.rig. When the picker shows another team (whoever changed it), drop them and make any read still
  *  out for the old team stale. Returns whether the team changed. */
@@ -110,11 +116,11 @@ function draw() {
     (w) =>
       `<option value="${w.key}"${w.key === ts.key ? " selected" : ""}>${esc(w.words)}</option>`,
   ).join("")}</select></label>`;
-  const head = `<div class="obs-time-head"><h2 tabindex="-1" id="time-title">Over time${rig ? ` · ${esc(rig)}` : ""}</h2>${picker}<a class="obs-link" href="#" id="time-back">Back to live</a></div>`;
+  const head = `<div class="obs-time-head"><h2 tabindex="-1" id="time-title">Over time${rig ? ` · ${esc(teamWords())}` : ""}</h2>${picker}<a class="obs-link" href="#" id="time-back">Back to live</a></div>`;
   // The head (with the span picker) is drawn once per team, so a minute's redraw never takes focus off the picker or closes it.
-  if (el.dataset.head !== (rig || "") || !$("time-body")) {
+  if (el.dataset.head !== `${rig || ""}|${rig ? teamWords() : ""}` || !$("time-body")) {
     el.innerHTML = `${head}<div id="time-body"></div>`;
-    el.dataset.head = rig || "";
+    el.dataset.head = `${rig || ""}|${rig ? teamWords() : ""}`;
   }
   const body = $("time-body");
   if (!rig) {
