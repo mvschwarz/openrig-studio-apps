@@ -5,15 +5,16 @@ import {
   lineChart,
   legend,
   valuesTable,
-} from "/vendor/observatory/chart.mjs?v=a289d3b19dc49628cfde37ff2512fef6ba5108c176448ffd403d4b85128b7dac";
+} from "/vendor/observatory/chart.mjs?v=9426896986681b9635d8aa681ae813bf40329e66f3e9c6e34c5d701378ee5a9e";
 import {
   WINDOWS,
   windowFor,
   workCharts,
   effortChart,
   NOT_YET,
+  START_UNKNOWN,
   unreadableWords,
-} from "/vendor/observatory/time-model.mjs?v=cd1ff07ae5bb16232ca528c7fe9f07aa0c132d4f60bd25f1af2666b224ac20c4";
+} from "/vendor/observatory/time-model.mjs?v=7709f9ed980134001564077350b95989b1e47341ad85e87af63d40fe61653d27";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -23,8 +24,11 @@ const esc = (s) =>
   );
 /** While the view is open, it reads again this often (the charts' periods are hours, so a minute is plenty). */
 const EVERY_MS = 60_000;
+/** While the view is open, it looks at the team picker this often: the live view changes it without an event when it follows a
+ *  newly started team or an agent opens one, and this view must never draw one team's answers under another's name. */
+const FOLLOW_MS = 1_000;
 
-const ts = { key: "start", rig: null, history: null, overhead: null, timer: 0, seq: 0 };
+const ts = { key: "start", rig: null, history: null, overhead: null, startUnknown: false, timer: 0, follow: 0, seq: 0 };
 const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 const q = (o) =>
   Object.entries(o)
@@ -55,32 +59,47 @@ const teamNow = () => {
   return v && v !== "Reading…" ? v : null;
 };
 
-async function read() {
+/** The stored answers belong to ts.rig. When the picker shows another team (whoever changed it), drop them and make any read still
+ *  out for the old team stale. Returns whether the team changed. */
+function follow() {
   const rig = teamNow();
+  if (rig === ts.rig) return false;
+  ts.seq++;
+  Object.assign(ts, { rig, history: null, overhead: null, startUnknown: false });
+  return true;
+}
+
+async function read() {
+  // A changed team is drawn at once (its name, and "Reading…" for its charts), never after its answers arrive.
+  if (follow()) draw();
+  const rig = ts.rig;
   if (!rig) return draw();
   const seq = ++ts.seq;
-  if (ts.rig !== rig) Object.assign(ts, { rig, history: null, overhead: null });
+  // An answer is kept only for the read that asked for it, while the view is open and the picker still shows that team.
+  const current = () => seq === ts.seq && open() && teamNow() === rig;
   const now = Date.now();
   // The team's start comes from the overhead read's own window (its default is when the team started).
   const w0 = windowFor(ts.key, now);
   const ov = await get(
     `/api/observatory/overhead?${q({ rig, buckets: w0.buckets, ...(ts.key === "start" ? {} : { since: iso(w0.since) }) })}`,
   );
-  if (seq !== ts.seq || !open()) return;
+  if (!current()) return;
   const started = ov?.ok ? Date.parse(ov.window?.since) : NaN;
   const w = windowFor(ts.key, now, started);
   const h = await get(
     `/api/observatory/history?${q({ rig, since: iso(w.since), until: iso(w.until), buckets: w.buckets })}`,
   );
-  if (seq !== ts.seq || !open()) return;
+  if (!current()) return;
   ts.overhead = ov;
   ts.history = h;
+  ts.startUnknown = w.startUnknown === true;
   draw();
 }
 
 function card(c) {
   const n = narrow();
-  return `<section class="obs-card" data-chart="${esc(c.id)}"><h3>${esc(c.title)}</h3>${legend(c.series)}${lineChart(c, { narrow: n })}<p class="obs-how">${esc(c.how)}</p>${valuesTable(c)}</section>`;
+  const left = (c.qualifications ?? []).map((w) => `<p class="obs-note obs-qualify">${esc(w)}</p>`).join("");
+  return `<section class="obs-card" data-chart="${esc(c.id)}"><h3>${esc(c.title)}</h3>${legend(c.series)}${lineChart(c, { narrow: n })}<p class="obs-how">${esc(c.how)}</p>${left}${valuesTable(c)}</section>`;
 }
 
 function draw() {
@@ -102,14 +121,18 @@ function draw() {
     body.innerHTML = `<p class="obs-note">Pick a team above to see it over time.</p>`;
     return;
   }
-  const work = workCharts(ts.history);
-  const effort = effortChart(ts.overhead);
-  const workWhy = unreadableWords(ts.history, "the team's work over time");
-  const effortWhy = unreadableWords(ts.overhead, "where the effort went");
+  // Answers held for another team are never drawn under this one's name: until this team's own read lands, it's still reading.
+  const mine = ts.rig === rig;
+  const history = mine ? ts.history : null,
+    overhead = mine ? ts.overhead : null;
+  const work = workCharts(history);
+  const effort = effortChart(overhead);
+  const workWhy = unreadableWords(history, "the team's work over time");
+  const effortWhy = unreadableWords(overhead, "where the effort went");
   const partial =
-    ts.history?.ok && ts.history.complete === false
+    (history?.ok && history.complete === false
       ? `<p class="obs-note">More work than one read holds: the busiest periods may be undercounted.</p>`
-      : "";
+      : "") + (mine && history && ts.startUnknown ? `<p class="obs-note">${esc(START_UNKNOWN)}</p>` : "");
   body.innerHTML = `${partial}<div class="obs-charts">${
     work.length
       ? work.map(card).join("")
@@ -119,7 +142,8 @@ function draw() {
 
 function stop() {
   clearInterval(ts.timer);
-  ts.timer = 0;
+  clearInterval(ts.follow);
+  ts.timer = ts.follow = 0;
   ts.seq++;
 }
 
@@ -129,6 +153,7 @@ function show() {
   const el = $("time");
   if (el) el.hidden = !on;
   if (!on) return stop();
+  follow();
   draw();
   $("time-title")?.focus();
   read();
@@ -136,6 +161,13 @@ function show() {
   ts.timer = setInterval(() => {
     if (!document.hidden && open()) read();
   }, EVERY_MS);
+  clearInterval(ts.follow);
+  ts.follow = setInterval(() => {
+    if (open() && follow()) {
+      draw();
+      read();
+    }
+  }, FOLLOW_MS);
 }
 
 addEventListener("hashchange", show);
@@ -152,7 +184,7 @@ document.addEventListener("change", (e) => {
     draw();
     read();
   } else if (e.target?.id === "team" && open()) {
-    Object.assign(ts, { rig: null, history: null, overhead: null });
+    follow();
     draw();
     read();
   }

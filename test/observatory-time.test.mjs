@@ -17,11 +17,14 @@ import {
   valueWords,
 } from "../apps/observatory/vendor/observatory/chart.mjs";
 import {
+  WINDOWS,
   windowFor,
   workCharts,
   effortChart,
+  effortQualifications,
   unreadableWords,
   NOT_YET,
+  START_UNKNOWN,
 } from "../apps/observatory/vendor/observatory/time-model.mjs";
 import { history, outcomes } from "../providers/studio-observatory/observatory-read.mjs";
 
@@ -422,4 +425,215 @@ test("the live view is untouched: its ids, its page module, and the Time view on
   );
   assert.ok(!/\bst\./.test(time), "the Time view keeps its own state");
   assert.match(time, /if \(!document\.hidden && open\(\)\) read\(\)/, "it reads only while open");
+});
+
+// ---- The view follows every team change, the future stays blank, the open count's limit is said, and the effort
+// chart says what it leaves out.
+
+test("history: a young team's first hour leaves the time after now blank; only the period under way is filling", async () => {
+  const now = T0 + 11 * 60_000; // eleven minutes after the team started at T0
+  const rows = {
+    closed: { ok: true, value: [row("early", { state: "done", closureReason: "no-follow-on", tsCreated: at(0.02), tsUpdated: at(0.05) })] },
+    open: { ok: true, value: [row("waiting", { state: "pending", tsCreated: at(0.03), tsUpdated: at(0.03) })] },
+  };
+  const h = await history("pantry", { since: at(0), until: at(1), buckets: 24 }, { run: recording(rows).run, now });
+  assert.equal(h.ok, true);
+  const b = h.buckets;
+  assert.equal(b.length, 24);
+  // 2.5-minute periods: 0-3 are over; the one holding now (index 4: 10:00 to 12:30) is under way; 5 onward haven't begun.
+  assert.deepEqual(b.slice(0, 5).map((x) => x.future), [false, false, false, false, false]);
+  assert.ok(b.slice(5).every((x) => x.future === true), "every period after now is future");
+  assert.ok(b.slice(5).every((x) => x.finished === null && x.handoffs === null && x.open === null && x.timeToDoneHours === null), "and holds no numbers");
+  assert.deepEqual(b.map((x) => x.partial).filter(Boolean).length, 1, "exactly one period is still filling");
+  assert.equal(b[4].partial, true);
+  assert.equal(b.reduce((n, x) => n + (x.finished ?? 0), 0), 1, "what finished is counted where it finished");
+  assert.equal(b[4].open, 1, "open now: the waiting work");
+  // Exactly on a boundary: the period that starts at now hasn't begun, and the one that ended at now is complete.
+  const edge = await history("pantry", { since: at(0), until: at(1), buckets: 24 }, { run: recording(rows).run, now: T0 + 12.5 * 60_000 });
+  assert.equal(edge.buckets[5].future, true);
+  assert.equal(edge.buckets[4].future, false);
+  assert.equal(edge.buckets[4].partial, false);
+  // The charts: future points carry no value and are drawn as nothing; the table has no rows for them.
+  const charts = workCharts(h);
+  const open = charts.find((c) => c.id === "open");
+  assert.ok(open.series[0].points.slice(5).every((p) => p.future === true && p.v === null));
+  assert.match(open.how, /Time after now is left blank/);
+  assert.match(open.how, /period still under way is drawn hollow/);
+  const svg = lineChart(open);
+  assert.equal((svg.match(/<circle/g) ?? []).length, 5, "a point for each period begun, none after now");
+  assert.doesNotMatch(svg, /obs-unmeasured/, "the future isn't marked 'not measured' either");
+  const table = valuesTable(open);
+  assert.equal((table.match(/<tr>/g) ?? []).length, 1 + 5, "a row per period begun (plus the head)");
+});
+
+test("open work says what a row's present state can't show: work closed and reopened reads as open while it was closed", () => {
+  const h = { ok: true, since: at(0), until: at(2), buckets: [{ from: at(0), until: at(1), finished: 0, handoffs: 0, open: 1, timeToDoneHours: null }, { from: at(1), until: at(2), finished: 0, handoffs: 0, open: 1, timeToDoneHours: null }] };
+  const open = workCharts(h).find((c) => c.id === "open");
+  assert.match(open.how, /as each piece of work's creation and its latest close show it/);
+  assert.match(open.how, /closed and later reopened counts as open across the time it was closed/);
+  assert.doesNotMatch(open.how, /not yet closed at the end of each period:/, "no longer claims exact past open work");
+});
+
+test("the effort chart says what its shares leave out: missing agents and why, unread transcripts, rough readings, costless calls", () => {
+  const cost = (P, C, calls = 1) => ({ calls, cost: { P, C, O: 0, H: 0 } });
+  const ov = {
+    ok: true,
+    observedAt: at(3),
+    series: [0, 1, 2].map((i) => ({ from: at(i), until: at(i + 1) })),
+    seats: [
+      { status: "measured", series: [cost(4, 0), cost(0, 0, 0), cost(2, 2)] },
+      { status: "unknown", reason: "transcript_unreadable", series: null },
+      { status: "unknown", reason: "no_transcript_recorded", series: null },
+      { status: "unknown", reason: "runtime_not_measured", series: null },
+      { status: "measured", rough: true, transcripts: { unreadable: 2 }, series: [cost(0, 0, 0), cost(0, 0, 3), cost(1, 1)] },
+      { status: "no_calls", series: [cost(0, 0, 0), cost(0, 0, 0), cost(0, 0, 0)] },
+    ],
+  };
+  const lines = effortQualifications(ov);
+  assert.deepEqual(lines, [
+    "These shares are for 3 of 5 agents. Not in them: 1 agent whose transcripts couldn't be read; 1 agent with no transcript saved yet.",
+    "2 transcripts couldn't be read, so the calls in them aren't counted.",
+    "1 agent on Codex: a rough reading.",
+    "In 1 period, model calls were read but carried no cost, so it isn't drawn.",
+  ]);
+  const e = effortChart(ov);
+  assert.deepEqual(e.qualifications, lines, "carried with the chart, drawn beside it");
+  assert.match(e.how, /by the agents that could be measured/);
+  assert.deepEqual(e.series[1].points.map((p) => p.v), [1, null, 0.5], "the measured subset's shares are kept");
+  // Fully measured: nothing to qualify.
+  assert.deepEqual(effortQualifications({ ok: true, series: ov.series, seats: [ov.seats[0], ov.seats[5]] }), []);
+  assert.deepEqual(effortQualifications({ ok: false }), []);
+  const page = fs.readFileSync(path.join(ROOT, "apps/observatory/vendor/observatory/time.mjs"), "utf8");
+  assert.match(page, /c\.qualifications \?\? \[\]/, "the card draws them");
+});
+
+test("a 'since it started' span whose start couldn't be read says it shows the last 24 hours", () => {
+  const now = T0 + 10 * H;
+  assert.equal(windowFor("start", now, null).startUnknown, true);
+  assert.equal("startUnknown" in windowFor("start", now, now - H), false);
+  assert.equal("startUnknown" in windowFor("day", now), false);
+  assert.match(START_UNKNOWN, /couldn't be read, so this shows the last 24 hours/);
+});
+
+// The Time view itself, run from its own source with a stand-in page: a team picker the live view changes without any event (as it
+// does when it follows a newly started team or an agent opens one), fetches answered when the test says, and timers it runs by hand.
+async function timeView({ team = "alpha" } = {}) {
+  const src = fs.readFileSync(path.join(ROOT, "apps/observatory/vendor/observatory/time.mjs"), "utf8").replace(/^import \{[\s\S]*?\} from "[^"]+";\n/gm, "");
+  const els = { team: { value: team }, "time-title": { focus() {} } };
+  let timeHtml = "", bodyHtml = "";
+  els.time = { dataset: {}, hidden: true, get innerHTML() { return timeHtml; }, set innerHTML(v) { timeHtml = v; bodyHtml = ""; } };
+  const body = { get innerHTML() { return bodyHtml; }, set innerHTML(v) { bodyHtml = v; } };
+  const listeners = {}, docListeners = {}, timers = new Map();
+  let nextTimer = 1;
+  const pending = [];
+  const env = {
+    document: {
+      hidden: false,
+      body: { classList: { toggle() {} } },
+      getElementById: (id) => (id === "time-body" ? (timeHtml.includes('id="time-body"') ? body : null) : els[id] ?? null),
+      addEventListener: (t, f) => ((docListeners[t] ??= []).push(f)),
+    },
+    location: { hash: "#time", pathname: "/", search: "" },
+    history: { replaceState() {} },
+    matchMedia: () => ({ matches: false }),
+    MutationObserver: class { observe() {} },
+    setInterval: (f, ms) => (timers.set(nextTimer, { f, ms }), nextTimer++),
+    clearInterval: (id) => timers.delete(id),
+    fetch: (url) => new Promise((resolve) => pending.push({ url: String(url), answer: (body) => resolve({ json: async () => body }) })),
+    addEventListener: (t, f) => ((listeners[t] ??= []).push(f)),
+    lineChart: () => "",
+    legend: () => "",
+    valuesTable: () => "",
+    WINDOWS,
+    windowFor,
+    workCharts: (h) => (h?.ok ? [{ id: "w", title: `work of ${h.rig}`, series: [] }] : []),
+    effortChart: () => null,
+    NOT_YET,
+    START_UNKNOWN,
+    unreadableWords,
+  };
+  const names = Object.keys(env);
+  new Function(...names, src)(...names.map((k) => env[k]));
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  const answer = async (match, body) => {
+    const i = pending.findIndex((p) => match.test(p.url));
+    assert.ok(i >= 0, `a request matching ${match} is outstanding: ${pending.map((p) => p.url).join(" | ")}`);
+    pending.splice(i, 1)[0].answer(body);
+    await settle();
+  };
+  const tick = async () => { for (const t of [...timers.values()]) t.f(); await settle(); };
+  const answers = (rig) => ({
+    ov: { ok: true, window: { since: at(0) }, rig },
+    h: { ok: true, rig, since: at(0), until: at(1), buckets: [] },
+  });
+  return { els, env, pending, answer, tick, settle, answers, head: () => timeHtml, body: () => bodyHtml, hashchange: async () => { for (const f of listeners.hashchange ?? []) f(); await settle(); } };
+}
+
+test("the Time view follows a team change the live view makes without an event, and never draws one team's answers under another's name", async () => {
+  const v = await timeView({ team: "alpha" });
+  await v.settle();
+  // alpha's read is out; the live view now follows a newly started team, beta, by setting the picker (no change event).
+  v.els.team.value = "beta";
+  await v.answer(/overhead\?rig=alpha/, v.answers("alpha").ov);
+  // Whatever alpha's read does next, beta's heading never shows alpha's charts.
+  if (v.pending.some((p) => /history\?rig=alpha/.test(p.url))) await v.answer(/history\?rig=alpha/, v.answers("alpha").h);
+  await v.tick();
+  assert.doesNotMatch(v.body(), /work of alpha/, "alpha's answer isn't drawn once beta is the team");
+  assert.match(v.head(), /Over time · beta/);
+  await v.answer(/overhead\?rig=beta/, v.answers("beta").ov);
+  await v.answer(/history\?rig=beta/, v.answers("beta").h);
+  assert.match(v.body(), /work of beta/);
+  // A to B to A: beta's late answer, for a read made before the switch back, is never drawn under alpha.
+  v.els.team.value = "gamma";
+  await v.tick();
+  v.els.team.value = "beta";
+  await v.tick();
+  v.els.team.value = "alpha";
+  await v.tick();
+  for (const p of [...v.pending].filter((x) => /rig=(beta|gamma)/.test(x.url))) await v.answer(new RegExp(p.url.replace(/[?.*+^$()[\]{}|\\]/g, "\\$&")), v.answers(/rig=beta/.test(p.url) ? "beta" : "gamma").ov);
+  assert.doesNotMatch(v.body(), /work of (beta|gamma)/);
+  await v.answer(/overhead\?rig=alpha/, v.answers("alpha").ov);
+  await v.answer(/history\?rig=alpha/, v.answers("alpha").h);
+  assert.match(v.body(), /work of alpha/);
+  assert.match(v.head(), /Over time · alpha/);
+});
+
+test("back on the Time view after the team changed while it was hidden, the old team's charts aren't drawn even for a moment", async () => {
+  const v = await timeView({ team: "alpha" });
+  await v.settle();
+  await v.answer(/overhead\?rig=alpha/, v.answers("alpha").ov);
+  await v.answer(/history\?rig=alpha/, v.answers("alpha").h);
+  assert.match(v.body(), /work of alpha/);
+  v.env.location.hash = "";
+  await v.hashchange();
+  v.els.team.value = "beta"; // an agent opened another team while the live view showed
+  v.env.location.hash = "#time";
+  await v.hashchange();
+  assert.doesNotMatch(v.body(), /work of alpha/);
+  assert.match(v.head(), /Over time · beta/);
+});
+
+
+test("the effort notes also say when an agent's transcripts were capped, and when one agent's calls had no cost beside another's", () => {
+  const cost = (P, C, calls = 1) => ({ calls, cost: { P, C, O: 0, H: 0 } });
+  const series = [0, 1].map((i) => ({ from: at(i), until: at(i + 1) }));
+  // Capped: a measured agent whose transcript count OpenRig capped, all its known cost on the work itself.
+  const capped = { ok: true, observedAt: at(2), series, seats: [{ status: "measured", transcripts: { read: 1, unreadable: 0, truncated: true }, series: [cost(4, 0), cost(2, 0)] }] };
+  assert.deepEqual(effortQualifications(capped), [
+    "1 agent: only some of its transcripts were read (OpenRig caps how many it reads), so older calls aren't counted.",
+  ]);
+  // Mixed: in period 0 one agent's calls cost 4 and another's call has no recorded cost; period 1 is costed throughout.
+  const mixed = {
+    ok: true,
+    observedAt: at(2),
+    series,
+    seats: [
+      { status: "measured", series: [cost(4, 0), cost(1, 1)] },
+      { status: "measured", reason: "no_cost_recorded", series: [cost(0, 0, 1), cost(0, 0, 0)] },
+    ],
+  };
+  assert.deepEqual(effortQualifications(mixed), [
+    "In 1 period, some agents' calls carried no cost, so those calls aren't in that period's shares.",
+  ]);
+  assert.deepEqual(effortChart(mixed).series[1].points.map((p) => p.v), [1, 0.5], "the costed calls' shares are still drawn");
 });

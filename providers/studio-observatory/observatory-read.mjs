@@ -393,8 +393,11 @@ export async function history(
     handoffs: 0,
     hours: [],
     open: 0,
-    // Still filling: it ends after now, or it's the last one of a window that runs up to (about) now.
-    partial: from + (i + 1) * width > now || (i === n - 1 && to >= now - 5 * 60_000),
+    // Still filling: it began before now and ends after it, or it's the last one of a window that runs up to (about) now.
+    partial:
+      from + i * width < now && (from + (i + 1) * width > now || (i === n - 1 && to >= now - 5 * 60_000)),
+    // Not yet: it begins at or after now (a young team's first hour runs ahead of the clock). Nothing is measured there.
+    future: from + i * width >= now,
   }));
   const slot = (t) => (t >= from && t < to ? Math.min(n - 1, Math.floor((t - from) / width)) : -1);
   // Finished: one per task, at its latest finish (as the Finished list counts it).
@@ -417,10 +420,16 @@ export async function history(
     const i = slot(at(x.tsUpdated));
     if (i >= 0) out[i].handoffs++;
   }
-  // Open at a bucket's end: created by then, and not yet closed then (a closed row closed after it, or a row still open now).
+  // Open at a bucket's end, as each row's creation and its latest close show it: created by then, and not closed by then (a closed
+  // row closed after it, or a row still open now). The list holds each row's present state only, so a row that was closed and later
+  // reopened reads as open across the time it was closed; the chart says so rather than claiming exact past open work.
   const ourClosed = closedRows.filter(ours),
     ourOpen = openRows.filter(ours);
   for (const b of out) {
+    if (b.future) {
+      Object.assign(b, { finished: null, handoffs: null, open: null });
+      continue;
+    }
     const end = Math.min(Date.parse(b.until), now);
     b.open =
       ourOpen.filter((x) => at(x.tsCreated) <= end).length +

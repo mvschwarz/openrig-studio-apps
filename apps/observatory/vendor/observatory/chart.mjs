@@ -94,10 +94,11 @@ const tickValue = (v, unit) =>
 /**
  * One line chart.
  * @param {{ title: string, yLabel: string, xLabel?: string, unit?: "count" | "hours" | "percent", from: number, until: number,
- *   series: { label: string, points: { t: number, v: number | null, partial?: boolean }[] }[] }} c
+ *   series: { label: string, points: { t: number, v: number | null, partial?: boolean, future?: boolean }[] }[] }} c
  * @param {{ narrow?: boolean, tzOffsetMin?: number }} [opts]
  * A point with v null is "not measured": it breaks the line (no line is drawn across it) and is marked on the baseline.
- * A partial point (a bucket still filling) is drawn hollow, so it never reads as a drop.
+ * A partial point (a bucket still filling) is drawn hollow, so it never reads as a drop. A future point (a period that hasn't
+ * begun) is left blank: no line, no point, no mark, because nothing has happened there to measure.
  */
 export function lineChart(c, { narrow = false, tzOffsetMin } = {}) {
   const unit = c.unit ?? "count";
@@ -153,11 +154,12 @@ export function lineChart(c, { narrow = false, tzOffsetMin } = {}) {
       run = [];
     };
     for (const p of s.points) {
-      if (Number.isFinite(p.v)) run.push([x(p.t), y(p.v)]);
+      if (!p.future && Number.isFinite(p.v)) run.push([x(p.t), y(p.v)]);
       else flush();
     }
     flush();
     for (const p of s.points) {
+      if (p.future) continue;
       const tip = `<title>${esc(`${s.label}, ${tickWords(p.t, tt.step < DAY ? MIN : DAY, { first: true })}: ${valueWords(p.v, unit)}${p.partial ? " (still filling)" : ""}`)}</title>`;
       if (Number.isFinite(p.v))
         out.push(
@@ -189,10 +191,13 @@ export function valuesTable(c) {
   const head = `<tr><th>When</th>${c.series.map((s) => `<th>${esc(s.label)}</th>`).join("")}</tr>`;
   const rows = times
     .map((t) => {
-      const cells = c.series.map((s) => {
-        const p = s.points.find((q) => q.t === t);
-        return `<td>${esc(valueWords(p?.v ?? null, unit))}${p?.partial ? " (filling)" : ""}</td>`;
-      });
+      const at = c.series.map((s) => s.points.find((q) => q.t === t));
+      // A period that hasn't begun has no row: there is nothing to read in it yet.
+      if (at.every((p) => p?.future)) return "";
+      const cells = at.map(
+        (p) =>
+          `<td>${esc(p?.future ? "not yet" : valueWords(p?.v ?? null, unit))}${p?.partial ? " (filling)" : ""}</td>`,
+      );
       return `<tr><td>${esc(tickWords(t, step < DAY ? MIN : DAY, { first: true }))}</td>${cells.join("")}</tr>`;
     })
     .join("");
