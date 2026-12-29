@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "observatory",
   "name": "Observatory",
-  "summary": "Watch a team of agents work: who's working, how much of their effort goes on coordinating, and what they finished.",
+  "summary": "Watch a team of agents work, live.",
   "category": "studio",
   "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
   "surface": {

@@ -123,7 +123,10 @@ const everyone = (n) => (n === 2 ? "Both agents" : `All ${n} agents`);
  * with nothing to do says so (idle: true), so the page can offer the one next step.
  */
 export function leadLine(team, outcomes, work, hadWork = false) {
-  if (!team?.ok) return { words: "", idle: false };
+  // Until the seats, the work and what finished have each answered once, the page is still reading: never a passing "Nobody is working
+  // right now." for a moment before the real line.
+  if (!team || !work || !outcomes) return { words: "Reading your team…", idle: false };
+  if (!team.ok) return { words: "", idle: false };
   const w = workingLine(team.seats);
   if (!w.of) return { words: "There are no agents in this team.", idle: false };
   const done = outcomes?.ok ? outcomes.finished.length : null;
@@ -218,6 +221,12 @@ export const moveClock = (movedAt, startedAt, now) =>
 export const sawWork = (o) =>
   !!o?.ok && ((Number(o.handoffs) || 0) > 0 || (o.finished?.length ?? 0) > 0);
 
+/** Where the overhead percentage would be before the team has finished something, and why a team worked only through its terminals
+ *  never shows one (the gate reads finished work from the queue). */
+export const OVERHEAD_WAITS = "Overhead shows once the team finishes work from its queue.";
+export const TERMINAL_WORK =
+  "Work you give an agent by typing into its terminal doesn't count as finished here, so for a team worked only that way the page shows the split, not the overhead line. The table below still shows each share.";
+
 /** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
 export function hasWork(team, work) {
   if (work?.ok && work.items.length) return true;
@@ -228,6 +237,31 @@ export function hasWork(team, work) {
         s.runtime !== "terminal" && ((s.work?.pending || 0) > 0 || (s.work?.assigned || 0) > 0),
     )
   );
+}
+
+/**
+ * One name for each thing, everywhere: the team's and each seat's own display name (its spec's label)
+ * when Core passes one; for the kernel, whose spec has none, its names here; otherwise the team's name and the seat's member name (with
+ * its pod beside it). Addresses and ids keep their own spelling.
+ */
+export const KERNEL_NAMES = Object.freeze({
+  team: "Advisor and Operator",
+  seats: Object.freeze({
+    "advisor.lead": "Advisor",
+    "operator.agent": "Operator",
+    "queue.worker": "Queue worker",
+    "operator.human": "You, at the terminal",
+  }),
+});
+export const teamName = (t) =>
+  t?.displayName || (t?.kernel ? KERNEL_NAMES.team : String(t?.name ?? ""));
+/** Returns { name, pod }: pod is "" when the name stands alone. */
+export function seatName(seat, { kernel = false } = {}) {
+  if (seat?.displayName) return { name: seat.displayName, pod: "" };
+  const id = String(seat?.logicalId ?? "");
+  if (kernel && KERNEL_NAMES.seats[id]) return { name: KERNEL_NAMES.seats[id], pod: "" };
+  const [pod, ...rest] = id.split(".");
+  return rest.length ? { name: rest.join("."), pod } : { name: pod, pod: "" };
 }
 
 /** The team as a person reads it: its lead first, then each pod's agents, and plain terminals last. */
