@@ -65,6 +65,7 @@ if a[:1] == ["-p"]:
     with open(home / "claude-probes.log", "a") as f: f.write(json.dumps({"argv": a[2:], "cwd": os.getcwd()}) + "\n")
     if not rt: print("Not logged in · Please run /login"); sys.exit(1)
     if os.environ.get("FIXTURE_CLAUDE_PROBE") == "unknown": print("API Error: 529 Overloaded"); sys.exit(1)
-    if rt in revoked(): print("Failed to authenticate: OAuth session expired and could not be refreshed"); sys.exit(1)
+    # A login renewed from one (FIXTURE: its refresh token plus ".renewed") is the same session: ended with it.
+    if rt in revoked() or rt.split(".renewed")[0] in revoked(): print("Failed to authenticate: OAuth session expired and could not be refreshed"); sys.exit(1)
     print(a[1].split("the word ")[1].split()[0] if "the word " in a[1] else "ok"); sys.exit(0)
 print("usage: claude auth login|status|logout|-p", file=sys.stderr); sys.exit(2)
