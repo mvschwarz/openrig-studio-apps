@@ -32,7 +32,8 @@
       "terminal",
       "accounts",
       "rig-architect",
-      "observatory"
+      "observatory",
+      "context-architect"
     ]
   },
   "devDependencies": {
@@ -49,6 +50,7 @@
     "apps/accounts/",
     "apps/rig-architect/",
     "apps/observatory/",
+    "apps/context-architect/",
     "providers/lib/",
     "providers/studio-rig-architect/",
     "providers/studio-host/",
@@ -57,6 +59,7 @@
     "providers/studio-signin/",
     "providers/studio-secrets/",
     "providers/studio-observatory/",
+    "providers/studio-context-architect/",
     "!**/test/",
     "!**/*.test.mjs",
     "!**/fixtures/",
