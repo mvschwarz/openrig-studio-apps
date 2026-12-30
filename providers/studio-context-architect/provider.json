@@ -1,0 +1,24 @@
+{
+  "package": "@openrig/studio-context-architect",
+  "run": {
+    "entry": "context-architect-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": [
+    "/api/context-architect/teams",
+    "/api/context-architect/team",
+    "/api/context-architect/seat",
+    "/api/context-architect/repair",
+    "/api/context-architect/people",
+    "/api/context-architect/check",
+    "/api/context-architect/propose",
+    "/api/context-architect/roads",
+    "/api/context-architect/ride",
+    "/api/context-architect/find",
+    "/api/context-architect/ask",
+    "/api/context-architect/road/suggest",
+    "/api/context-architect/road/propose",
+    "/api/context-architect/road/apply",
+    "/api/context-architect/road/undo"
+  ]
+}

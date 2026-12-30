@@ -33,6 +33,7 @@ test("the public set is exactly these apps and providers", () => {
   assert.deepEqual(APPS.map((a) => a.id).sort(), [
     "accounts",
     "content",
+    "context-architect",
     "files",
     "hello",
     "observatory",
@@ -40,6 +41,7 @@ test("the public set is exactly these apps and providers", () => {
     "terminal",
   ]);
   assert.deepEqual(PROVIDERS.map((p) => p.name).sort(), [
+    "studio-context-architect",
     "studio-hello",
     "studio-host",
     "studio-observatory",

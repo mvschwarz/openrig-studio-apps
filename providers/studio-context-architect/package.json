@@ -1,0 +1,8 @@
+{
+  "name": "@openrig/studio-context-architect",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Context Architect's provider: what each agent of a team was told and where it came from, the team's check for gaps, and repairs put in front of a person in Needs you, read from this machine's OpenRig."
+}

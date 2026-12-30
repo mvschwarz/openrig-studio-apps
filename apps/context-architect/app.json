@@ -1,0 +1,71 @@
+{
+  "manifest_version": 1,
+  "id": "context-architect",
+  "name": "Context Architect",
+  "summary": "See what your agents can reach from the file they read first, and where the road stops.",
+  "category": "studio",
+  "maker": {
+    "name": "OpenRig",
+    "url": "https://openrig.dev"
+  },
+  "surface": {
+    "entry": "app/context-architect.html",
+    "path": "/surfaces/context-architect.html",
+    "glyph": "▥",
+    "icon": "app-library",
+    "hint": "the roads each agent can follow from the file it reads first: its whole map, how it would find something, where the road stops, and signs that point nowhere; also what each agent was told, a check for gaps, and repairs that wait in Needs you; the agent can drive it"
+  },
+  "calls": {
+    "/api/context-architect/teams": {
+      "required": true
+    },
+    "/api/context-architect/team": {
+      "required": true
+    },
+    "/api/context-architect/seat": {
+      "required": true
+    },
+    "/api/context-architect/check": {
+      "required": true
+    },
+    "/api/context-architect/repair": {
+      "required": false
+    },
+    "/api/context-architect/people": {
+      "required": true
+    },
+    "/api/context-architect/propose": {
+      "required": true
+    },
+    "/api/context-architect/roads": {
+      "required": true
+    },
+    "/api/context-architect/ride": {
+      "required": true
+    },
+    "/api/context-architect/find": {
+      "required": true
+    },
+    "/api/context-architect/ask": {
+      "required": true
+    },
+    "/api/context-architect/road/suggest": {
+      "required": true
+    },
+    "/api/context-architect/road/propose": {
+      "required": true
+    },
+    "/api/context-architect/road/apply": {
+      "required": true
+    },
+    "/api/context-architect/road/undo": {
+      "required": true
+    }
+  },
+  "_focus_note": "The page also posts /api/focus and polls /api/drive, which the Studio runtime itself serves, so they aren't listed in calls{}.",
+  "vendor": ["context-architect", "theme16", "kit"],
+  "provider": {
+    "package": "@openrig/studio-context-architect",
+    "required": true
+  }
+}

@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+// Context Architect's provider: what each agent of a team was told and where it came from, the team's check for gaps, and a
+// repair put in front of a person in Needs you, all from this machine's OpenRig. The Studio starts it with the port in
+// provider.json and routes the verbs it declares there to it, on the Studio's own origin.
+// Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+//
+// Usage: node context-architect-server.mjs --port <n>
+//
+// Reads go through the `rig` command (../lib/local-daemon.mjs), so the provider sees the same teams the person does and needs no
+// token of its own. The one write, propose, only files a Needs you card: the person's Accept there is what changes a file.
+import http from "node:http";
+import { checked } from "../lib/admit.mjs";
+import { refuse } from "../lib/owner-check.mjs";
+import { teams, team, seat, check, repair, people, propose } from "./context-read.mjs";
+import { Roads, roadQuery } from "./roads-read.mjs";
+import { Proposals, suggest } from "./roads-write.mjs";
+
+// Roads a person may add (roads-write.mjs): proposed with what they'd bring onto the map, written only on their Accept.
+const proposals = new Proposals();
+
+// The roads: one reader keeps the parse cache, so a second read rereads only what changed; a page's ride or find uses the last read.
+const roads = new Roads();
+const ROADS_MS = 60_000;
+const lastRead = new Map();
+async function readRoads(rq) {
+  const k = JSON.stringify(rq);
+  const hit = lastRead.get(k);
+  if (hit && Date.now() - hit.t < ROADS_MS) return hit.v;
+  const v = await once(k, () => roads.read(rq));
+  lastRead.set(k, { t: Date.now(), v });
+  if (lastRead.size > 20) lastRead.delete(lastRead.keys().next().value);
+  return v;
+}
+
+const i = process.argv.indexOf("--port");
+const port = Number(i > -1 ? process.argv[i + 1] : 0);
+
+const send = (res, status, body) => {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+};
+
+// One read per key at a time, and its answer reused for SHARE_MS, so a page and the agent beside it cost one read.
+const SHARE_MS = 2000;
+const shared = new Map();
+function once(key, read) {
+  const hit = shared.get(key);
+  if (hit && (hit.pending || Date.now() - hit.at < SHARE_MS)) return hit.promise;
+  const entry = { at: Date.now(), pending: true, promise: null };
+  entry.promise = read().finally(() => {
+    entry.pending = false;
+    entry.at = Date.now();
+  });
+  shared.set(key, entry);
+  if (shared.size > 200) shared.delete(shared.keys().next().value);
+  return entry.promise;
+}
+
+const statusOf = (body) =>
+  body.ok
+    ? 200
+    : body.reason === "bad-request" || body.reason === "no-road"
+      ? 400
+      : body.reason === "not-found"
+        ? 404
+        : body.reason === "changed"
+          ? 409
+          : body.reason === "no-rig-cli"
+            ? 503
+            : 502;
+
+/** A JSON body, at most 4 KB. */
+const bodyOf = (req) =>
+  new Promise((resolve) => {
+    let raw = "";
+    req.on("data", (c) => {
+      raw += c;
+      if (raw.length > 4096) req.destroy();
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(raw || "{}"));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on("error", () => resolve(null));
+  });
+
+const server = http.createServer(async (req, res) => {
+  // Every provider answers only this machine's own Studio (see ../lib/owner-check.mjs); a write must be JSON from its own page.
+  const owner = await checked(req);
+  if (!owner.ok) return refuse(res, owner.why);
+  let url;
+  try {
+    url = new URL(req.url, "http://x");
+  } catch {
+    res.writeHead(400);
+    return res.end();
+  }
+  const q = (k) => url.searchParams.get(k) ?? undefined;
+  const key = (...parts) => JSON.stringify(parts.map((p) => p ?? null));
+  const get = req.method === "GET",
+    post = req.method === "POST";
+  let body;
+  try {
+    switch (url.pathname) {
+      case "/api/context-architect/teams":
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        body = await once("teams", () => teams());
+        break;
+      case "/api/context-architect/team":
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        body = await once(key("team", q("rig")), () => team(q("rig")));
+        break;
+      case "/api/context-architect/seat":
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        body = await once(key("seat", q("session")), () => seat(q("session")));
+        break;
+      case "/api/context-architect/repair":
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        body = await repair(q("id"));
+        break;
+      case "/api/context-architect/people":
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        body = await once("people", () => people());
+        break;
+      case "/api/context-architect/check": {
+        // A POST, because it runs the check now (a check reads the files as they are; it never changes one).
+        if (!post) return send(res, 405, { ok: false, error: "POST only" });
+        const b = await bodyOf(req);
+        body = b
+          ? await once(key("check", b.rig), () => check(b.rig))
+          : { ok: false, reason: "bad-request", detail: "send JSON" };
+        break;
+      }
+      case "/api/context-architect/propose": {
+        if (!post) return send(res, 405, { ok: false, error: "POST only" });
+        const b = await bodyOf(req);
+        body = b
+          ? await propose(b.repair, b.person)
+          : { ok: false, reason: "bad-request", detail: "send JSON" };
+        break;
+      }
+      case "/api/context-architect/roads":
+      case "/api/context-architect/ride":
+      case "/api/context-architect/find":
+      case "/api/context-architect/ask": {
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        const rq = roadQuery(url.searchParams);
+        if (!rq.ok) {
+          body = rq;
+          break;
+        }
+        const v = await readRoads(rq.query);
+        body = url.pathname.endsWith("/roads")
+          ? Roads.summary(v)
+          : url.pathname.endsWith("/ride")
+            ? Roads.ride(v, q("to"))
+            : url.pathname.endsWith("/ask")
+              ? Roads.ask(v, q("q"))
+              : Roads.find(v, q("q"));
+        break;
+      }
+      case "/api/context-architect/road/suggest": {
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        const rq = roadQuery(url.searchParams);
+        if (!rq.ok) {
+          body = rq;
+          break;
+        }
+        const v = await readRoads(rq.query);
+        if (!v.ok) {
+          body = v;
+          break;
+        }
+        const t = Roads.ride(v, q("to"));
+        body =
+          t.ok && !t.reached
+            ? { ok: true, ...suggest(v, q("to"), t.sign ?? null) }
+            : {
+                ok: false,
+                reason: "bad-request",
+                detail: "a road is suggested toward a file no road reaches",
+              };
+        break;
+      }
+      case "/api/context-architect/road/propose":
+      case "/api/context-architect/road/apply":
+      case "/api/context-architect/road/undo": {
+        // POSTs, JSON from the Studio's own page (checked above). Propose writes nothing; apply and undo are a person's Accept and Undo.
+        if (!post) return send(res, 405, { ok: false, error: "POST only" });
+        const b = await bodyOf(req);
+        if (!b) {
+          body = { ok: false, reason: "bad-request", detail: "send JSON" };
+          break;
+        }
+        if (url.pathname.endsWith("/propose")) {
+          // Where a road may go comes from the seat's own read (session), never from roots or start files the request names.
+          const rq =
+            typeof b.read?.session === "string"
+              ? roadQuery(new URLSearchParams({ session: b.read.session }))
+              : { ok: false, reason: "bad-request", detail: "name the agent the road is for" };
+          body = rq.ok ? proposals.propose(await readRoads(rq.query), b) : rq;
+        } else {
+          body = url.pathname.endsWith("/apply") ? proposals.apply(b.id) : proposals.undo(b.id);
+          if (body.ok) lastRead.clear(); // the next read walks the files as they are now
+        }
+        break;
+      }
+      default:
+        return send(res, 404, { ok: false, error: "unknown verb" });
+    }
+  } catch {
+    body = { ok: false, reason: "provider-error", detail: "the read failed inside the provider" };
+  }
+  send(res, statusOf(body), body);
+});
+
+server.listen(port, "127.0.0.1", () =>
+  console.log(
+    `studio-context-architect: http://127.0.0.1:${server.address().port}/api/context-architect/teams`,
+  ),
+);

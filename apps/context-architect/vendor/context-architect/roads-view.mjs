@@ -1,0 +1,425 @@
+// Context Architect's Roads view: pick an agent, ask how it would find something out, and get one short verdict: it already knows,
+// it gets there in so many steps, the sign is broken but the long way works, the sign is broken, maybe, or no road. Under it, the road
+// close up and the line that answers, then everything the agent can reach. It writes only a road or a fix a person accepts.
+// Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+import {
+  ROAD_WORDS as W,
+  mainPlaces,
+  marked,
+  placeNames,
+  roadLayout,
+  shortLabel,
+  shortName,
+} from "/vendor/context-architect/roads-model.mjs?v=ac37ca13e9a440f6560acefbfe1c6a63465fa5a4c9c8878181a5f932145c307c";
+import {
+  areaSvg,
+  routeSvg,
+} from "/vendor/context-architect/route-svg.mjs?v=782237ed5ce5bc69b7024931873e3f0316e8017fac07506689e3a372182db85d";
+
+const API = "/api/context-architect";
+const $ = (id) => document.getElementById(id);
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const getJson = async (path) => {
+  try {
+    return await (await fetch(path, { headers: { accept: "application/json" } })).json();
+  } catch {
+    return {
+      ok: false,
+      reason: "provider-error",
+      detail: "Context Architect's provider didn't answer",
+    };
+  }
+};
+const postJson = async (path, body) => {
+  try {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+    return await r.json();
+  } catch {
+    return {
+      ok: false,
+      reason: "provider-error",
+      detail: "Context Architect's provider didn't answer",
+    };
+  }
+};
+const say = (r) => (r?.reason === "older-core" ? W.older : r?.detail || "That couldn't be read.");
+/** How a stop or a sign is named: its library name or its last folder and name, never a whole path. */
+const nameOf = (x) => (x ? shortLabel(x.label ?? x.file) : "");
+/** The width a picture is drawn at: its box's, else the page's (a page still hidden in a Studio frame measures 0), never a guess. */
+const width = (id) => {
+  const el = $(id);
+  return Math.max(
+    320,
+    el.clientWidth || el.parentElement?.clientWidth || window.innerWidth - 48 || 1180,
+  );
+};
+
+/** order: the places as the agent's first read laid them out, kept while it's the same agent. */
+const st = { agent: null, summary: null, question: "", order: null, redraw: null };
+
+/** Tell the Studio (and the agent beside the app) what's on screen. */
+function focus() {
+  fetch("/api/focus", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      surface: "context-architect",
+      view: "roads",
+      agent: st.agent,
+      question: st.question || null,
+    }),
+  }).catch(() => {});
+}
+
+/** The agent picker: the kit's menu, each agent by its seat name (the team is in its own line). */
+async function loadAgents() {
+  const t = await getJson(`${API}/teams`);
+  const list = $("road-agent-list");
+  if (!t.ok || !Array.isArray(t.teams) || !t.teams.length) {
+    $("road-agent-name").textContent = t.ok ? "No team on this OpenRig" : say(t);
+    return;
+  }
+  const items = [];
+  for (const team of t.teams.slice(0, 12)) {
+    const r = await getJson(`${API}/team?rig=${encodeURIComponent(team.name)}`);
+    for (const a of r.ok && Array.isArray(r.agents) ? r.agents : [])
+      if (a.session)
+        items.push(
+          `<button type="button" role="menuitem" data-session="${esc(a.session)}">${esc(a.session.split("@")[0])} <span class="muted">${esc(team.name)}</span></button>`,
+        );
+  }
+  list.innerHTML = items.join("") || `<p class="muted">No agents</p>`;
+  const menu = /** @type {HTMLDetailsElement} */ ($("road-agent"));
+  const menuItems = () => [...list.querySelectorAll("[role=menuitem]")];
+  list.addEventListener("click", (e) => {
+    const b = /** @type {HTMLElement} */ (e.target).closest("[data-session]");
+    if (!b) return;
+    menu.open = false;
+    $("road-agent-name").focus();
+    pick(b.getAttribute("data-session"));
+  });
+  // The menu by keyboard: opening it goes to its first agent; arrows, Home and End move; Escape closes it back to the button.
+  menu.addEventListener("toggle", () => {
+    if (menu.open) /** @type {HTMLElement | undefined} */ (menuItems()[0])?.focus();
+  });
+  menu.addEventListener("keydown", (e) => {
+    const all = menuItems(),
+      at = all.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+    const go = (i) => {
+      e.preventDefault();
+      /** @type {HTMLElement} */ (all[(i + all.length) % all.length])?.focus();
+    };
+    if (e.key === "ArrowDown") go(at + 1);
+    else if (e.key === "ArrowUp") go(at < 0 ? all.length - 1 : at - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(all.length - 1);
+    else if (e.key === "Escape" && menu.open) {
+      e.preventDefault();
+      menu.open = false;
+      $("road-agent-name").focus();
+    }
+  });
+  const first = list.querySelector("[data-session]");
+  if (first) pick(first.getAttribute("data-session"));
+}
+
+function clearAnswer() {
+  st.redraw = null;
+  for (const id of ["road-verdict", "road-why", "road-ride", "road-quote", "road-build"])
+    $(id).innerHTML = "";
+}
+
+async function pick(session) {
+  if (session !== st.agent) st.order = null;
+  st.agent = session;
+  $("road-agent-name").textContent = String(session).split("@")[0];
+  clearAnswer();
+  $("road-lead").textContent = "Reading its roads… (a big world takes a while the first time)";
+  $("road-try").innerHTML = "";
+  const s = await getJson(`${API}/roads?session=${encodeURIComponent(session)}`);
+  st.summary = s;
+  if (!s.ok) {
+    $("road-lead").textContent = say(s);
+    return;
+  }
+  $("road-lead").textContent = "";
+  drawTries(s.tries ?? []);
+  drawPlaces();
+  drawLists();
+  focus();
+}
+
+/** Something to press: two or three questions this agent's own roads answer. */
+function drawTries(tries) {
+  if (!tries.length) return;
+  $("road-try").innerHTML =
+    `${esc(W.tryOne)}` +
+    tries.map((q) => ` <button type="button" class="ca-try-q">${esc(q)}</button>`).join("");
+  for (const b of $("road-try").querySelectorAll("button"))
+    b.addEventListener("click", () => {
+      /** @type {HTMLInputElement} */ ($("road-q")).value = b.textContent ?? "";
+      ask(b.textContent ?? "");
+    });
+}
+
+/** Everything it can reach: about eight places in their own cells, in the same places after a fix, the rest folded. */
+function drawPlaces(lit = new Set()) {
+  const s = st.summary;
+  const { shown, rest } = mainPlaces(s.areas, 8, st.order);
+  st.order ??= [...shown, ...rest].map((a) => a.area);
+  const names = placeNames(s.areas.map((a) => a.area));
+  const biggest = Math.max(1, ...s.areas.map((a) => a.reached + a.dark));
+  const start = new Set(s.start);
+  const cell = (a) =>
+    `<div class="ca-place">${areaSvg(
+      a,
+      s.dots.filter((d) => d.area === a.area),
+      { lit, start, biggest },
+    )}<b title="${esc(a.area)}">${esc(names.get(a.area) ?? shortName(a.area))}</b><span>${esc(W.ofReached(a))}</span></div>`;
+  $("road-reach-h").textContent = W.reach;
+  $("road-reach-line").textContent = W.reachLine(s.counts, shown.length);
+  $("road-places").innerHTML = shown.map(cell).join("");
+  $("road-more").hidden = !rest.length;
+  $("road-more-label").textContent = W.more(rest.length);
+  $("road-places-more").innerHTML = rest.map(cell).join("");
+}
+
+/** The folded lists: places no road reaches, signs that point nowhere (with a fix when a file only moved), names it couldn't follow. */
+function drawLists() {
+  const s = st.summary;
+  const dark = s.areas.filter((a) => a.dark).sort((a, b) => b.dark - a.dark);
+  $("road-dark").innerHTML =
+    `<summary>${esc(W.dark(dark.length))}</summary><ul>` +
+    dark
+      .slice(0, 40)
+      .map(
+        (a) =>
+          `<li><code title="${esc(a.area)}">${esc(shortName(a.area))}</code> <span class="muted">${a.dark} of ${a.dark + a.reached}</span></li>`,
+      )
+      .join("") +
+    "</ul>";
+  const row = (x) =>
+    `<li><code title="${esc(x.file)}">${esc(nameOf(x))}</code> ${esc(W.stopLine(x.line))}: <code>${esc(x.written)}</code> <span class="muted">${esc(x.fix ? W.movedTo(nameOf({ file: x.fix.to })) : (W.why[x.reason] ?? ""))}</span></li>`;
+  const first = new Set(s.start);
+  const broken = [...s.broken].sort(
+    (a, b) => Number(first.has(b.file)) - Number(first.has(a.file)),
+  );
+  $("road-broken").innerHTML =
+    `<summary>${esc(W.broken(s.counts.broken))}</summary><ul>${broken.slice(0, 60).map(row).join("")}</ul>`;
+  $("road-dark").hidden = !dark.length;
+  $("road-broken").hidden = !s.counts.broken;
+  $("road-unclear").hidden = !s.counts.unclear;
+  $("road-unclear").innerHTML =
+    `<summary>${esc(W.unclear(s.counts.unclear ?? 0))}</summary><ul>${(s.unclear ?? []).slice(0, 60).map(row).join("")}</ul>`;
+}
+
+/** The line that answers (or the sign), with the words that matter lit. */
+function quote(where, line, text, marks) {
+  const pieces = marked(String(text ?? ""), marks ?? [])
+    .map((p) => (p.on ? `<mark>${esc(p.text)}</mark>` : esc(p.text)))
+    .join("");
+  return `<span class="muted">${esc(W.from(where, line))}</span><br>${pieces}`;
+}
+
+/** The broken sign's road and the long way, one above the other: the short road white to the sign, then red to the answer; the long way white. */
+function twoRoads(r, ans) {
+  const w = width("road-ride");
+  const target = { file: ans.file, label: ans.label, title: ans.title };
+  const short = r.signStops?.length
+    ? routeSvg(roadLayout({ stops: r.signStops, target }, { w, plain: true }))
+    : "";
+  const long = routeSvg(roadLayout({ stops: r.stops }, { w, plain: true }));
+  return (
+    (short ? `<p class="ca-roadcap">${esc(W.shortRoad)}</p>${short}` : "") +
+    `<p class="ca-roadcap">${esc(W.longRoad)}</p>${long}`
+  );
+}
+
+async function ask(words) {
+  st.question = words;
+  focus();
+  clearAnswer();
+  const a = encodeURIComponent(st.agent ?? "");
+  const r = await getJson(`${API}/ask?session=${a}&q=${encodeURIComponent(words)}`);
+  if (!r.ok) return ($("road-verdict").textContent = say(r));
+  const ans = r.answer;
+  const stops = r.stops ?? [];
+  let verdict,
+    why,
+    target = null;
+  if (r.verdict === "knows") {
+    verdict = W.knows;
+    why = W.knowsWhy;
+  } else if (r.verdict === "reached") {
+    verdict = W.reached(r.steps);
+    why = W.reachedWhy(ans.line ? `${nameOf(ans)}, line ${ans.line}` : (ans.title ?? nameOf(ans)));
+  } else if (r.verdict === "long-way") {
+    verdict = W.longWay;
+    why = W.longWayWhy(nameOf(r.sign), r.sign.line, r.steps);
+  } else if (r.verdict === "maybe") {
+    verdict = W.maybe;
+    why =
+      r.loose === "one-word"
+        ? W.maybeOneWhy(nameOf(ans), ans.line)
+        : W.maybeWhy(nameOf(ans), ans.line);
+  } else if (r.verdict === "sign-broken") {
+    verdict = W.signBroken;
+    why = r.fix
+      ? W.movedWhy(nameOf(r.sign), r.sign.line, nameOf({ file: r.fix.to }))
+      : W.signWhy(nameOf(r.sign), r.sign.line);
+    target = { file: ans.file, label: ans.label, title: ans.title };
+  } else {
+    verdict = W.none;
+    why = ans ? W.unreachedWhy(ans.title ?? nameOf(ans)) : `${W.noneWhy} ${W.tryOther}`;
+  }
+  $("road-verdict").textContent = verdict;
+  $("road-why").textContent = why;
+  st.redraw = () => {
+    if (r.verdict === "long-way") $("road-ride").innerHTML = twoRoads(r, ans);
+    else if (stops.length)
+      $("road-ride").innerHTML = routeSvg(roadLayout({ stops, target }, { w: width("road-ride") }));
+  };
+  st.redraw();
+  // The line itself: the answer's, or for a broken sign the sign's.
+  if (r.verdict === "sign-broken" || r.verdict === "long-way")
+    $("road-quote").innerHTML = quote(nameOf(r.sign), r.sign.line, r.sign.when, []);
+  else if (ans?.line) $("road-quote").innerHTML = quote(nameOf(ans), ans.line, ans.text, ans.marks);
+  const lit = new Set([
+    ...stops.map((s) => s.file),
+    ...(r.signStops ?? []).map((s) => s.file),
+    ...(target ? [target.file] : []),
+  ]);
+  drawPlaces(lit);
+  if (r.fix?.cant)
+    $("road-build").innerHTML =
+      `<p class="muted">${esc(r.fix.cant === "managed" ? W.fixManaged(r.fix.block) : W.fixElsewhere(nameOf(r.fix), r.fix.line))}</p>`;
+  else if (r.fix)
+    offerChange({
+      kind: "fix",
+      fix: r.fix,
+      shorter: r.verdict === "long-way" ? r.sign.line : null,
+    });
+  else if (ans && (r.verdict === "sign-broken" || r.verdict === "none")) offerRoad(ans);
+}
+
+/** After an Accept: read the roads again, ask again, bring the verdict into view with focus on it, and offer Undo. */
+async function afterWrite(id, doneWords) {
+  const words = st.question;
+  const again = async () => {
+    await pick(st.agent);
+    /** @type {HTMLInputElement} */ ($("road-q")).value = words;
+    await ask(words);
+    const v = $("road-verdict");
+    v.scrollIntoView({ block: "start", behavior: "smooth" });
+    v.focus({ preventScroll: true });
+  };
+  await again();
+  $("road-build").innerHTML =
+    `<p>${esc(doneWords)} <button class="ca-btn" id="road-undo" type="button">${esc(W.undo)}</button></p><p id="road-undo-said" class="muted" aria-live="polite"></p>`;
+  $("road-undo").addEventListener("click", async () => {
+    const u = await postJson(`${API}/road/undo`, { id });
+    // Refused (the file changed since): the sentence says why, and Undo stays for another try.
+    if (!u.ok) return ($("road-undo-said").textContent = say(u));
+    await again();
+    // The offer comes back with the answer; the word that it was taken out sits above it.
+    $("road-build").insertAdjacentHTML("afterbegin", `<p>${esc(W.undone)}</p>`);
+  });
+}
+
+/**
+ * A change to offer: a fix to one line (the old line struck out above the new one) or a new road (the new line). It's checked as soon as
+ * it's shown and again after an edit; then Fix it (or Add this road), the one orange button, writes it, and Not now drops it.
+ * @param {{ kind: "fix", fix: any, shorter?: number|null } | { kind: "road", file: string, afterLine: number|null, text: string }} c
+ */
+function offerChange(c) {
+  const el = $("road-build");
+  const fix = c.kind === "fix";
+  const file = fix ? c.fix.file : c.file;
+  const text = fix ? c.fix.text : c.text;
+  el.innerHTML = `<h2>${esc(fix ? W.fix : W.build)}</h2>
+    <p class="muted">${esc(fix ? W.fixWhere(nameOf(c.fix), c.fix.line) : W.buildWhere(shortName(c.file), c.afterLine))}</p>
+    <div class="ca-diff">${fix ? `<div class="del">- ${esc(c.fix.was)}</div>` : ""}<div class="add">+ <span id="road-new">${esc(text)}</span></div></div>
+    <p><button class="ca-btn" id="road-edit" type="button">${esc(W.edit)}</button></p>
+    <input id="road-line" type="text" value="${esc(text)}" aria-label="${esc(fix ? "The fixed line" : "The road's line")}" hidden>
+    <p id="road-gain" aria-live="polite"></p>`;
+  const input = /** @type {HTMLInputElement} */ ($("road-line"));
+  $("road-edit").addEventListener("click", () => {
+    input.hidden = false;
+    $("road-edit").hidden = true;
+    input.focus();
+  });
+  let checked = null,
+    timer = 0;
+  const check = async () => {
+    const line = input.value.trim();
+    $("road-new").textContent = line;
+    const p = await postJson(`${API}/road/propose`, {
+      read: { session: st.agent },
+      file,
+      ...(fix ? { replaceLine: c.fix.line } : { afterLine: c.afterLine }),
+      text: line,
+    });
+    // The box may have gone while it was checked (an Undo, a new question): then there's nothing to say.
+    // The box may have gone while it was checked (an Undo, a new question), or its text changed since: then this answer is stale, and
+    // the check for the new text (already on its way) says what's true.
+    if (!$("road-gain") || $("road-line") !== input || input.value.trim() !== line) return;
+    checked = p.ok ? { ...p, for: line } : null;
+    if (!p.ok) return ($("road-gain").textContent = say(p));
+    const gain = p.gained
+      ? W.buildGain(p.gained)
+      : fix && c.shorter
+        ? W.fixShorter(c.shorter)
+        : W.buildGain(0);
+    $("road-gain").innerHTML =
+      `${esc(gain)} <button class="ca-go" id="road-add" type="button">${esc(fix ? W.fixAdd : W.buildAdd)}</button> <button class="ca-btn" id="road-not" type="button">${esc(W.buildNot)}</button>`;
+    $("road-not").addEventListener("click", () => (el.innerHTML = ""));
+    $("road-add").addEventListener("click", async () => {
+      // Only the proposal made for exactly the text in the box is written.
+      if (!checked || checked.for !== input.value.trim()) return;
+      const done = await postJson(`${API}/road/apply`, { id: checked.id });
+      if (!done.ok) return ($("road-gain").textContent = say(done));
+      await afterWrite(
+        checked.id,
+        fix ? W.fixed(nameOf(done), done.line) : W.built(shortName(done.file), done.line),
+      );
+    });
+  };
+  input.addEventListener("input", () => {
+    checked = null;
+    const add = $("road-add");
+    if (add) add.disabled = true;
+    clearTimeout(timer);
+    timer = setTimeout(check, 400);
+  });
+  check();
+}
+
+/** A road toward an answer no road reaches: suggested by the provider, then offered as a change. */
+async function offerRoad(target) {
+  const a = encodeURIComponent(st.agent ?? "");
+  const g = await getJson(`${API}/road/suggest?session=${a}&to=${encodeURIComponent(target.file)}`);
+  if (g.ok) offerChange({ kind: "road", file: g.file, afterLine: g.afterLine, text: g.text });
+}
+
+export function start() {
+  let wasPhone = window.innerWidth < 640;
+  window.addEventListener("resize", () => {
+    const phone = window.innerWidth < 640;
+    if (phone !== wasPhone) st.redraw?.();
+    wasPhone = phone;
+  });
+  $("road-ask").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const words = /** @type {HTMLInputElement} */ ($("road-q")).value.trim();
+    if (words && st.agent) ask(words);
+  });
+  loadAgents();
+}

@@ -15,6 +15,7 @@ providers. The shell itself, and the launcher that runs everything, are the Stud
 | **Hello** | The smallest working app: a page that asks its provider for a greeting. Copy it to start your own. | `studio-hello` |
 | **Files** | Browse, search, tag and edit the folders you give the Studio. Markdown previews safely, PDFs and media open in the browser, and an agent can open a file here for you. | `studio-host` |
 | **Observatory** | Watch a team of agents you just started, live: who's working and on what, how much of its model spend goes on coordinating rather than the work, and what it finished. It reads the team through the `rig` command and never changes it; an agent beside the app can point you at a team, an agent or how it's measured. | `studio-observatory` |
+| **Context Architect** | See what each agent of a team was told, piece by piece, and where each piece came from: its startup files, its skills and the team's context. A check finds what doesn't resolve (a path that isn't there, a skill or context ref that doesn't exist, a sample task that wouldn't reach the right skill) and offers each repair as a one-line diff that waits in Needs you; the person's Accept there applies it. It reads through the `rig` command (OpenRig 0.8.5 or later) and never changes a file itself; an agent beside the app can open an agent, a piece or a finding, or run the check. | `studio-context-architect` |
 | **Rig Architect** | Design a team of agents from OpenRig's public rigs on a canvas, then start it on this machine and watch each seat come up. An agent beside the app can draw and change the team for you; starting it is your click. | `studio-rig-architect` |
 | **Terminal** | A terminal on your machine, as your own user, inside the Studio. | none |
 | **Writing** | Posts, scripts and other writing on their way out, as Markdown pieces in a Files folder named `writing`: search and filters, each piece's versions and what changed in words, feedback and decisions in the piece, and an editor that shows Markdown as it will read while the file stays exactly as typed. | `studio-host` |
@@ -29,7 +30,7 @@ Studio's Sign-ins place; its own page only points there. Hello stays in this rep
 The package also carries **Rig Architect** and its provider `studio-rig-architect`. Turning it on by default in OpenRig's Studio is
 a separate change in OpenRig itself. Until a release has it, a Studio turns Rig Architect on by adding `"rig-architect"` to both its
 `apps` and `profileKeep` lists in `studio.json`. **Observatory** and its provider `studio-observatory` ride the same way: a Studio turns
-it on with `"observatory"` in both lists, until an OpenRig release turns it on by default.
+it on with `"observatory"` in both lists, until an OpenRig release turns it on by default. **Context Architect** (`studio-context-architect`) rides the same way, with `"context-architect"` in both lists.
 Sign-ins runs a small Python helper, so it needs `python3`; Terminal needs `ttyd`.
 
 `studio-host` also writes the live state of your OpenRig rig (its seats and open work) for the Studio's own pages. With
