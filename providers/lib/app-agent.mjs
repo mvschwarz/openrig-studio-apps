@@ -233,7 +233,7 @@ export function endedOf(logFile) {
     /* not JSON: the exit code says enough */
   }
   if (done[1] === "0" && (!answer || answer.status !== "failed")) return { ok: true };
-  // OpenRig's error is a sentence, or { fact, consequence, … } whose fact is the sentence.
+  // OpenRig's error is a sentence, or { fact, consequence, ... } whose fact is the sentence.
   const e = answer?.error;
   const why =
     (typeof e === "string" ? e : typeof e?.fact === "string" ? e.fact : null) ??
