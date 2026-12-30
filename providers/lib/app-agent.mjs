@@ -80,14 +80,14 @@ export function reports(dir) {
  *   summary: string,        // the rig's summary
  *   skill: string,          // the one skill it uses, shipped under `skills/<skill>` in `source`
  *   source: string,         // the folder with its `guidance/` and `skills/`
- *   pod?: { id: string, label: string }, member?: { id: string, label: string },
+ *   pod: { id: string, label: string },     // its one pod and member: the seat is `<pod>-<member>@<rig>`
+ *   member: { id: string, label: string },
  *   wake?: { id: string, seconds: number, message: (studio: string | null) => string } | null,
  *   example: string,        // a route to show in its startup notes ("/api/rig-architect/running")
  * }} o
  */
 export function appAgent(o) {
-  const pod = o.pod ?? { id: "architect", label: "Architect" };
-  const member = o.member ?? { id: "lead", label: "Architect" };
+  const { pod, member } = o;
   const seat = `${pod.id}-${member.id}@${o.rig}`;
 
   /** Its agent spec: its role and skill (copied beside it), Core's shared resources by path. */

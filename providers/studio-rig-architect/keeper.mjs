@@ -37,6 +37,8 @@ const architect = appAgent({
   summary: "Rig Architect's architect: looks after the shape of the rigs running here.",
   skill: "rig-architect",
   source: AGENT_SOURCE,
+  pod: { id: "architect", label: "Architect" },
+  member: { id: "lead", label: "Architect" },
   wake: { id: "daily-look", seconds: DAILY_SECONDS, message: lookMessage },
   example: "/api/rig-architect/running",
 });
