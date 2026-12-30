@@ -251,7 +251,8 @@ export const FINISHED_CLOSES = new Set(["no-follow-on"]);
 /**
  * Work handed on (built, then checked, then its findings handed back) finishes on its chain's last row, so it's named by the row
  * it started as: the person's task, not the last step's words. Each row names the one it came from (handedOffFrom), or is the
- * successor its predecessor's handoff names (closureTarget on a handed_off_to close). Followed within the rows given, never past
+ * successor its predecessor's handoff names (closureTarget on a handed_off_to close of a done or handed-off row, the same rule the
+ * handoff count uses). Followed within the rows given, never past
  * them. Other closes can name a target too (an escalation, a replacement); that row is other work, not this task's next step.
  * Returns origin(row): the row its chain started as (the row itself when it wasn't handed on).
  */
@@ -261,6 +262,7 @@ export function originOf(rows) {
   for (const x of rows)
     if (
       x?.closureReason === "handed_off_to" &&
+      (x.state === "done" || x.state === "handed-off") &&
       x.closureTarget &&
       byId.has(String(x.closureTarget))
     )
@@ -479,17 +481,25 @@ export async function history(
   // Open at a bucket's end, as each row's creation and its latest close show it: created by then, and not closed by then (a closed
   // row closed after it, or a row still open now). The list holds each row's present state only, so a row that was closed and later
   // reopened reads as open across the time it was closed; the chart says so rather than claiming exact past open work.
-  const ourClosed = closedRows.filter(ours),
-    ourOpen = openRows.filter(ours);
+  // Each item counts once: one that closed (or reopened) between the two reads can be in both lists, which are read together, so
+  // the copy updated last is kept. A row without an id is keyed by when it was made, by whom, for whom and what.
+  const keyOf = (x) => (x.qitemId ? `id:${x.qitemId}` : `row:${x.tsCreated}|${x.sourceSession}|${x.destinationSession}|${x.summary ?? ""}`);
+  const items = new Map();
+  const keep = (x, closed) => {
+    const had = items.get(keyOf(x));
+    if (!had || at(x.tsUpdated) >= at(had.x.tsUpdated)) items.set(keyOf(x), { x, closed });
+  };
+  for (const x of openRows.filter(ours)) keep(x, false);
+  for (const x of closedRows.filter(ours)) keep(x, true);
   for (const b of out) {
     if (b.future) {
       Object.assign(b, { finished: null, handoffs: null, open: null });
       continue;
     }
     const end = Math.min(Date.parse(b.until), now);
-    b.open =
-      ourOpen.filter((x) => at(x.tsCreated) <= end).length +
-      ourClosed.filter((x) => at(x.tsCreated) <= end && at(x.tsUpdated) > end).length;
+    let open = 0;
+    for (const { x, closed } of items.values()) if (at(x.tsCreated) <= end && (!closed || at(x.tsUpdated) > end)) open++;
+    b.open = open;
   }
   return {
     ok: true,

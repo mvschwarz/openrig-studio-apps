@@ -26,7 +26,7 @@ import {
   NOT_YET,
   START_UNKNOWN,
 } from "../apps/observatory/vendor/observatory/time-model.mjs";
-import { history, outcomes } from "../providers/lib/run-signals.mjs";
+import { history, outcomes, originOf } from "../providers/lib/run-signals.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const H = 3_600_000;
@@ -517,9 +517,14 @@ test("a 'since it started' span whose start couldn't be read says it shows the l
 
 // The Time view itself, run from its own source with a stand-in page: a team picker the live view changes without any event (as it
 // does when it follows a newly started team or an agent opens one), fetches answered when the test says, and timers it runs by hand.
-async function timeView({ team = "alpha", labels = {} } = {}) {
+async function timeView({ team = "alpha", labels = {}, placeholder = false } = {}) {
   const src = fs.readFileSync(path.join(ROOT, "apps/observatory/vendor/observatory/time.mjs"), "utf8").replace(/^import \{[\s\S]*?\} from "[^"]+";\n/gm, "");
-  const els = { team: { value: team, get selectedOptions() { return labels[this.value] ? [{ textContent: labels[this.value] }] : []; } }, "time-title": { focus() {} } };
+  // The picker's chosen option, as the live view writes it: a team has its own value attribute; a placeholder ("No teams") has none.
+  const els = {
+    team: { value: team, placeholder, get selectedOptions() { const o = this; return [{ value: o.value, textContent: labels[o.value] ?? o.value, hasAttribute: (n) => n === "value" && !o.placeholder }]; } },
+    "time-title": { focus() {} },
+    "time-link": { focused: 0, focus() { this.focused++; } },
+  };
   let timeHtml = "", bodyHtml = "";
   els.time = { dataset: {}, hidden: true, get innerHTML() { return timeHtml; }, set innerHTML(v) { timeHtml = v; bodyHtml = ""; } };
   const body = { get innerHTML() { return bodyHtml; }, set innerHTML(v) { bodyHtml = v; } };
@@ -688,4 +693,144 @@ test("a hidden tab starts no read: not the history after an overhead answer, not
   await v.answer(/overhead\?rig=beta/, v.answers("beta").ov);
   await v.answer(/history\?rig=beta/, v.answers("beta").h);
   assert.match(v.body(), /work of beta/);
+});
+
+test("a span longer than the largest step ticks in whole weeks, within the label budget", () => {
+  const DAY = 24 * H;
+  for (const days of [42, 90, 180, 400]) {
+    const tt = timeTicks(T0, T0 + days * DAY, 6, 0);
+    assert.ok(tt.ticks.length <= 7, `${days} days: ${tt.ticks.length} ticks`);
+    assert.equal(tt.step % (7 * DAY), 0, `${days} days: whole weeks`);
+  }
+});
+
+test("day ticks stay on the reader's midnight across a daylight-saving change", () => {
+  const change = Date.parse("2026-03-08T10:00:00Z"); // 02:00 local, clocks go forward an hour
+  const offset = (t) => (t < change ? 480 : 420);
+  const from = Date.parse("2026-03-06T08:00:00Z"),
+    until = from + 5 * 24 * H;
+  const tt = timeTicks(from, until, 6, offset);
+  assert.equal(tt.step, 24 * H);
+  for (const t of tt.ticks)
+    assert.equal((t - offset(t) * 60_000) % (24 * H), 0, `${new Date(t).toISOString()} is local midnight`);
+  assert.ok(tt.ticks.includes(Date.parse("2026-03-09T07:00:00Z")), "the first midnight after the change");
+});
+
+test("a placeholder option ('No teams', 'Couldn't read teams') is never taken as a team", async () => {
+  const v = await timeView({ team: "No teams", placeholder: true });
+  await v.settle();
+  assert.doesNotMatch(v.head(), /No teams/);
+  assert.ok(!v.pending.some((p) => /rig=No/.test(p.url)), "no read is made for a placeholder's words");
+});
+
+test("Back to live puts the keyboard back on the Over time link", async () => {
+  const v = await timeView({ team: "alpha" });
+  await v.settle();
+  v.env.location.hash = "";
+  for (const f of v.docListeners.click ?? []) f({ target: { id: "time-back" }, preventDefault() {} });
+  assert.equal(v.els["time-link"].focused, 1);
+});
+
+test("a handed_off_to close links its successor only from a done or handed-off row", () => {
+  const b = { qitemId: "b" };
+  const parked = { qitemId: "a", state: "pending", closureReason: "handed_off_to", closureTarget: "b" };
+  assert.equal(originOf([parked, b])(b), b, "a row not closed doesn't start b's chain");
+  const done = { ...parked, state: "done" };
+  assert.equal(originOf([done, b])(b), done);
+});
+
+test("an item that closed between the two reads counts once in open work", async () => {
+  const dupClosed = row("dup", {
+    state: "done",
+    closureReason: "no-follow-on",
+    tsCreated: at(0.5),
+    tsUpdated: at(2.5),
+  });
+  const dupOpen = row("dup", { state: "in-progress", tsCreated: at(0.5), tsUpdated: at(0.6) });
+  const rec = recording({
+    closed: { ok: true, value: [...closedRows, dupClosed] },
+    open: { ok: true, value: [...openRows, dupOpen] },
+  });
+  const h = await history("pantry", { since: at(0), until: at(4), buckets: 4 }, { run: rec.run, now: T0 + 3.5 * H });
+  assert.deepEqual(
+    h.buckets.map((b) => b.open),
+    [2, 2, 2, 1],
+    "dup is open at 1 h and 2 h, closed by 3 h, and never twice",
+  );
+});
+
+test("week ticks fall on Monday's midnight", () => {
+  const DAY = 24 * H;
+  const tt = timeTicks(T0, T0 + 90 * DAY, 6, 0);
+  assert.equal(tt.step % (7 * DAY), 0);
+  for (const t of tt.ticks) assert.equal(new Date(t).getUTCDay(), 1, new Date(t).toISOString());
+});
+
+test("an item reopened between the two reads keeps its later, open copy", async () => {
+  const oldClosed = row("back", {
+    state: "done",
+    closureReason: "no-follow-on",
+    tsCreated: at(0.5),
+    tsUpdated: at(1.5),
+  });
+  const reopened = row("back", { state: "in-progress", tsCreated: at(0.5), tsUpdated: at(2.0) });
+  const rec = recording({
+    closed: { ok: true, value: [...closedRows, oldClosed] },
+    open: { ok: true, value: [...openRows, reopened] },
+  });
+  const h = await history("pantry", { since: at(0), until: at(4), buckets: 4 }, { run: rec.run, now: T0 + 3.5 * H });
+  assert.deepEqual(h.buckets.map((b) => b.open), [2, 2, 3, 2], "open now, so open at every end after it was made");
+});
+
+// A zone's offset at an instant, from the platform's own zone rules, so these tests hold in any TZ the suite runs in.
+const zoneOffset = (zone) => {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return (t) => {
+    const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Math.round((Math.floor(t / 1000) * 1000 - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second)) / 60_000);
+  };
+};
+const localOf = (t, off) => t - off(t) * 60_000;
+
+test("a week axis that starts before the clocks go back still ticks on Monday's midnight", () => {
+  const off = zoneOffset("America/Los_Angeles");
+  const from = Date.parse("2026-10-31T07:00:00Z"); // Sat 31 Oct 00:00 local; the clocks go back on Sun 1 Nov
+  const tt = timeTicks(from, from + 60 * 24 * H, 6, off);
+  assert.ok(tt.step >= 7 * 24 * H);
+  for (const t of tt.ticks) {
+    assert.equal(localOf(t, off) % (24 * H), 0, `${new Date(localOf(t, off)).toISOString()} is local midnight`);
+    assert.equal(new Date(localOf(t, off)).getUTCDay(), 1, "on a Monday");
+  }
+});
+
+test("a day axis across the clocks going back has every midnight, the Monday after included", () => {
+  const off = zoneOffset("America/Los_Angeles");
+  for (let h = 0; h < 24; h++) {
+    const from = Date.parse("2026-10-31T12:00:00Z") + h * H,
+      tt = timeTicks(from, from + 5 * 24 * H, 6, off);
+    for (const t of tt.ticks) assert.equal(localOf(t, off) % (24 * H), 0, `from +${h} h: ${new Date(localOf(t, off)).toISOString()}`);
+    const monday = Date.parse("2026-11-02T08:00:00Z"); // Mon 2 Nov 00:00 local, after the change
+    if (monday >= from && monday <= from + 5 * 24 * H) assert.ok(tt.ticks.includes(monday), `from +${h} h: Monday's midnight`);
+  }
+});
+
+test("a short axis across a half-hour clock change keeps its ticks in order on the half hour", () => {
+  const off = zoneOffset("Australia/Lord_Howe");
+  for (const start of ["2026-04-04T14:00:00Z", "2026-10-03T14:30:00Z"]) {
+    const from = Date.parse(start),
+      tt = timeTicks(from, from + 2 * H, 6, off);
+    for (let i = 0; i < tt.ticks.length; i++) {
+      assert.equal(localOf(tt.ticks[i], off) % (30 * 60_000), 0, `${start}: tick ${i} on the half hour`);
+      if (i) assert.ok(tt.ticks[i] > tt.ticks[i - 1], `${start}: ticks in order`);
+    }
+  }
+});
+
+test("where the clocks jump over midnight, that day still gets its tick, at its first instant", () => {
+  const off = zoneOffset("Africa/Cairo"); // on Fri 24 Apr 2026 the clocks go from 00:00 straight to 01:00
+  const from = Date.parse("2026-04-23T21:00:00Z"),
+    tt = timeTicks(from, Date.parse("2026-04-28T21:00:00Z"), 6, off);
+  assert.equal(tt.step, 24 * H);
+  const days = tt.ticks.map((t) => new Date(localOf(t, off)).toISOString().slice(0, 13));
+  assert.deepEqual(days, ["2026-04-24T01", "2026-04-25T00", "2026-04-26T00", "2026-04-27T00", "2026-04-28T00", "2026-04-29T00"]);
 });

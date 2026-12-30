@@ -52,14 +52,44 @@ export function countTicks(max, ticks = 4) {
 }
 
 /** Where a time axis ticks: the smallest step that gives at most `most` ticks, on the reader's own clock (a 6 h step falls on
- *  00:00, 06:00...; a day step on midnight). */
-export function timeTicks(from, until, most = 6, tzOffsetMin = new Date(from).getTimezoneOffset()) {
+ *  00:00, 06:00...; a day step on midnight). A span longer than the largest step allows takes whole weeks, as many as keep
+ *  the count within `most`. `tzOffsetMin` is the clock's offset (Date's getTimezoneOffset sign): a number for a fixed clock,
+ *  or a function of the time, which is the default (the reader's own clock, so a tick after a daylight-saving change still
+ *  lands on its hour or midnight). */
+export function timeTicks(
+  from,
+  until,
+  most = 6,
+  tzOffsetMin = (t) => new Date(t).getTimezoneOffset(),
+) {
   const span = Math.max(1, until - from);
-  const step = TIME_STEPS.find((s) => span / s <= most) ?? TIME_STEPS.at(-1);
-  const shift = -tzOffsetMin * MIN; // local = utc + shift
-  const first = Math.ceil((from + shift) / step) * step - shift;
+  const step =
+    TIME_STEPS.find((s) => span / s <= most) ?? Math.ceil(span / most / (7 * DAY)) * 7 * DAY;
+  const shift = (t) => -(typeof tzOffsetMin === "function" ? tzOffsetMin(t) : tzOffsetMin) * MIN; // local = utc + shift
+  // Week steps count from a Monday (the epoch was a Thursday, four days after one), so a week tick falls on Monday's midnight.
+  const base = step % (7 * DAY) === 0 ? 4 * DAY : 0;
+  const snap = (t, how, at = t) => how((t + shift(at) - base) / step) * step + base - shift(at);
+  // Rounded on the clock at `t`, a tick past a clock change would keep the old offset and land an hour off, so a step over an
+  // hour is snapped again on the clock at the tick itself until it holds still. An hour or less keeps the clock at `t`. Where
+  // the clocks jump over midnight itself (Cairo, Chile), no instant holds still: the snaps alternate between the evening before
+  // and the hour after, so the later one is kept, the first instant of that day.
+  const align = (t, up) => {
+    let c = snap(t, up ? Math.ceil : Math.round);
+    const seen = [c];
+    for (let i = 0; step > HOUR && i < 3; i++) {
+      const again = snap(c, Math.round, c);
+      if (again === c) break;
+      if (seen.includes(again)) return Math.max(c, again);
+      seen.push((c = again));
+    }
+    return c;
+  };
   const out = [];
-  for (let t = first; t <= until; t += step) out.push(t);
+  for (let t = align(from, true); t <= until;) {
+    if (t >= from && t !== out.at(-1)) out.push(t);
+    const next = step < HOUR ? t + step : align(t + step, false); // whole hours and days keep their place on the local clock
+    t = next > t ? next : t + step;
+  }
   return { step, ticks: out };
 }
 
