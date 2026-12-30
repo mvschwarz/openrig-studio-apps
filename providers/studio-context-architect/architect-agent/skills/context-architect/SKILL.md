@@ -21,6 +21,10 @@ who asked. Name it by its session (`pod-member@rig`), the address its message ca
 - `GET /api/context-architect/find?session=<asker>&q=<words>`: the places on the map that match, when the question is loose.
 - `GET /api/context-architect/ride?session=<asker>&to=<file>`: the road to one file you already know.
 
+In each stop, `file` is the destination. Its `via.from` is the source file containing `via.line` and the quoted `via.when`.
+For example, `{file: "docs/checklist.md", via: {from: "README.md", line: 3, when: "Read docs/checklist.md."}}` means
+"README.md, line 3: 'Read docs/checklist.md.'", not line 3 of docs/checklist.md. Keep the source filename with each quote.
+
 Answer the asker with `rig send <asker> "<your answer>"` (or on the queue row the question came on):
 
 - **A road reaches it:** the file to read, and the line that leads there, quoted from its file. Keep it to two or three lines.
