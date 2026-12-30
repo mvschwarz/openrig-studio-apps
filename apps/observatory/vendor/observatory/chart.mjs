@@ -66,7 +66,10 @@ export function timeTicks(
   const step =
     TIME_STEPS.find((s) => span / s <= most) ?? Math.ceil(span / most / (7 * DAY)) * 7 * DAY;
   const shift = (t) => -(typeof tzOffsetMin === "function" ? tzOffsetMin(t) : tzOffsetMin) * MIN; // local = utc + shift
-  const align = (t, up) => (up ? Math.ceil : Math.round)((t + shift(t)) / step) * step - shift(t);
+  // Week steps count from a Monday (the epoch was a Thursday, four days after one), so a week tick falls on Monday's midnight.
+  const base = step % (7 * DAY) === 0 ? 4 * DAY : 0;
+  const align = (t, up) =>
+    (up ? Math.ceil : Math.round)((t + shift(t) - base) / step) * step + base - shift(t);
   const out = [];
   for (let t = align(from, true); t <= until;) {
     if (t >= from && t !== out.at(-1)) out.push(t);

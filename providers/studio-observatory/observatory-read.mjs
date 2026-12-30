@@ -430,12 +430,16 @@ export async function history(
   // Open at a bucket's end, as each row's creation and its latest close show it: created by then, and not closed by then (a closed
   // row closed after it, or a row still open now). The list holds each row's present state only, so a row that was closed and later
   // reopened reads as open across the time it was closed; the chart says so rather than claiming exact past open work.
-  // Each item counts once: one that closed between the two reads can be in both lists, and its closed copy (which knows when it
-  // closed) is the one kept. A row without an id is keyed by when it was made, by whom, for whom and what.
+  // Each item counts once: one that closed (or reopened) between the two reads can be in both lists, which are read together, so
+  // the copy updated last is kept. A row without an id is keyed by when it was made, by whom, for whom and what.
   const keyOf = (x) => (x.qitemId ? `id:${x.qitemId}` : `row:${x.tsCreated}|${x.sourceSession}|${x.destinationSession}|${x.summary ?? ""}`);
   const items = new Map();
-  for (const x of openRows.filter(ours)) items.set(keyOf(x), { x, closed: false });
-  for (const x of closedRows.filter(ours)) items.set(keyOf(x), { x, closed: true });
+  const keep = (x, closed) => {
+    const had = items.get(keyOf(x));
+    if (!had || at(x.tsUpdated) >= at(had.x.tsUpdated)) items.set(keyOf(x), { x, closed });
+  };
+  for (const x of openRows.filter(ours)) keep(x, false);
+  for (const x of closedRows.filter(ours)) keep(x, true);
   for (const b of out) {
     if (b.future) {
       Object.assign(b, { finished: null, handoffs: null, open: null });

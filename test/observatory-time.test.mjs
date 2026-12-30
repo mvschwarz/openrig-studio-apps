@@ -758,3 +758,26 @@ test("an item that closed between the two reads counts once in open work", async
     "dup is open at 1 h and 2 h, closed by 3 h, and never twice",
   );
 });
+
+test("week ticks fall on Monday's midnight", () => {
+  const DAY = 24 * H;
+  const tt = timeTicks(T0, T0 + 90 * DAY, 6, 0);
+  assert.equal(tt.step % (7 * DAY), 0);
+  for (const t of tt.ticks) assert.equal(new Date(t).getUTCDay(), 1, new Date(t).toISOString());
+});
+
+test("an item reopened between the two reads keeps its later, open copy", async () => {
+  const oldClosed = row("back", {
+    state: "done",
+    closureReason: "no-follow-on",
+    tsCreated: at(0.5),
+    tsUpdated: at(1.5),
+  });
+  const reopened = row("back", { state: "in-progress", tsCreated: at(0.5), tsUpdated: at(2.0) });
+  const rec = recording({
+    closed: { ok: true, value: [...closedRows, oldClosed] },
+    open: { ok: true, value: [...openRows, reopened] },
+  });
+  const h = await history("pantry", { since: at(0), until: at(4), buckets: 4 }, { run: rec.run, now: T0 + 3.5 * H });
+  assert.deepEqual(h.buckets.map((b) => b.open), [2, 2, 3, 2], "open now, so open at every end after it was made");
+});
