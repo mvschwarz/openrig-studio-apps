@@ -1,4 +1,4 @@
-// Herdr's page, the pure parts: the rigs it offers, where each pane goes in Core's plan, names, why a pane can't take typing, the address,
+// The Terminal app's agents view (core-panes.js), the pure parts: the rigs it offers, where each pane goes in Core's plan, names, why a pane can't take typing, the address,
 // and the drive ops (typing is never one). Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ import {
   applyOp,
   hashMove,
   paneNext,
-} from "../vendor/herdr/layout.js";
+} from "../vendor/terminal/panes-layout.js";
 
 const pane = (seat) => ({
   type: "pane",
