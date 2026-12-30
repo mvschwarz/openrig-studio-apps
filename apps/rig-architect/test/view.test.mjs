@@ -30,6 +30,8 @@ import {
   withRemoved,
   withCopies,
   markOf,
+  architectCard,
+  lookedWhen,
 } from "../vendor/rig-architect/view.js";
 import { designKey as providerDesignKey } from "../../../providers/studio-rig-architect/team.mjs";
 
@@ -431,4 +433,98 @@ test("a copied seat runs on what the seat it copies runs on, unless it says othe
     withCopies(next, now).pods[0].members.map((m) => m.runtime),
     ["codex", "codex", "claude-code"],
   );
+});
+
+test("the architect's card: what it does and Start before it runs; when it last looked, Talk to it and Look now once it does", () => {
+  assert.equal(architectCard(null), "", "no read, no card");
+  assert.equal(architectCard({ ok: false }), "");
+  const absent = architectCard({ ok: true, state: "absent" });
+  assert.match(absent, /once a day/);
+  assert.match(absent, /Nothing changes until you accept it/);
+  assert.match(absent, /this machine's Claude sign-in/);
+  assert.match(absent, /data-arch="start">Start it</);
+  assert.match(architectCard({ ok: true, state: "stopped" }), /data-arch="start">Start it again</);
+  // Running but held for this machine's Claude sign-in: the card says so and where to sign in, as Agents does ("Needs a sign-in").
+  const held = architectCard({
+    ok: true,
+    state: "running",
+    needs: "sign-in",
+    seat: "architect-lead@rig-architect",
+  });
+  assert.match(held, /needs this machine's Claude sign-in/);
+  assert.match(held, /href="\/accounts" target="_top"/);
+  assert.match(
+    architectCard({ ok: true, state: "running", needs: "prompt" }),
+    /waiting at a prompt in its conversation/,
+  );
+  assert.doesNotMatch(
+    architectCard({ ok: true, state: "running", needs: null }),
+    /sign-in|at a prompt/,
+  );
+  assert.match(
+    architectCard({ ok: true, state: "absent" }, { starting: true }),
+    /<h2>Architect<\/h2><p>Starting Architect…<\/p>/,
+  );
+  assert.match(
+    absent,
+    /<h2>Architect<\/h2><p>Rig Architect's own agent\./,
+    "the seat's own name, as Agents shows it",
+  );
+  const fresh = architectCard({ ok: true, state: "running", last: null });
+  assert.match(
+    fresh,
+    /Its first look is a day after it started; Look now asks it at once/,
+    "no start time: said plainly",
+  );
+  const now0 = new Date(2027, 0, 7, 9, 20).getTime();
+  assert.match(
+    architectCard(
+      { ok: true, state: "running", last: null, startedAt: new Date(now0).toISOString() },
+      { now: now0 + 60_000 },
+    ),
+    /Its first look is tomorrow at 9:20 AM; Look now asks it at once/,
+  );
+  assert.match(
+    architectCard({ ok: true, state: "running", seat: "architect-lead@rig-architect" }),
+    /<a class="btn" href="\/agents\/architect-lead%40rig-architect" target="_top">Talk to it<\/a><button class="btn" type="button" data-arch="look">Look now</,
+    "its conversation in Agents, which every Studio has",
+  );
+  const now = new Date(2027, 0, 7, 12, 0).getTime();
+  const looked = architectCard(
+    {
+      ok: true,
+      state: "running",
+      last: {
+        at: new Date(2027, 0, 7, 9, 20).toISOString(),
+        line: "Looked at 3 rigs. <b>Nothing</b> to change.",
+      },
+    },
+    { now, said: "Asked." },
+  );
+  assert.match(
+    looked,
+    /It looked today at 9:20 AM: Looked at 3 rigs\. &lt;b&gt;Nothing&lt;\/b&gt; to change\./,
+    "its line is text, never markup",
+  );
+  assert.match(looked, /role="status">Asked\.</);
+  assert.match(lookedWhen(new Date(2027, 0, 6, 18, 5).toISOString(), now), /^yesterday at /);
+  assert.equal(lookedWhen(new Date(2027, 0, 3, 8, 0).toISOString(), now), "on 3 Jan");
+  assert.equal(
+    lookedWhen(new Date(2027, 0, 6, 18, 5).toISOString(), now),
+    "yesterday at 6:05 PM",
+    "the product's clock format",
+  );
+  assert.equal(lookedWhen("not a time", now), "");
+});
+
+test("the architect's card: a start under way elsewhere reads as starting; a failed one says why above Start it again", () => {
+  assert.match(architectCard({ ok: true, state: "starting" }), /Starting Architect…/);
+  const failed = architectCard({
+    ok: true,
+    state: "absent",
+    failed: { why: "No sign-in <here>." },
+  });
+  assert.match(failed, /Architect didn't start: No sign-in &lt;here&gt;\./);
+  assert.match(failed, /Start it again/);
+  assert.doesNotMatch(architectCard({ ok: true, state: "absent" }), /didn't start/);
 });

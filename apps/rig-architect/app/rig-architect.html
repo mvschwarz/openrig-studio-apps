@@ -108,6 +108,9 @@
   #begin h1 { margin:0 0 6px; font-size:28px; line-height:36px; font-weight:500; letter-spacing:-.01em; }
   #begin > p { margin:0 0 28px; color:var(--c-muted); font-size:15px; line-height:22px; }
   #begin h2 { margin:40px 0 6px; font-size:20px; line-height:28px; font-weight:500; }
+  /* The architect's card: beside your rigs, plain, one row of actions. */
+  #begin .arch { margin:32px 0 0; padding:16px 20px; border-radius:8px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--or-card-ring, #2e2e2a); max-width:720px; }
+  #begin .arch h2 { margin:0 0 6px; font-size:16px; line-height:24px; } #begin .arch p { margin:0 0 8px; } #begin .arch .row { display:flex; gap:8px; margin-top:4px; }
   .picks { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:16px; }
   .pick { display:flex; flex-direction:column; gap:4px; padding:0 0 16px; font:inherit; color:inherit; text-align:left; cursor:pointer; border:0; border-radius:8px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--or-card-ring, #2e2e2a); transition:box-shadow .15s, background .15s; }
   .pick:hover { box-shadow:inset 0 0 0 1px var(--c-signal); background:var(--or-raised, #1f1f1c); }
@@ -167,7 +170,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
-import { applyOp, rigTitle, seatName, teamTitle, restartsWhich, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, runLine, signIns, starters, stateWord, teamDiff, withCopies, withRemoved, withRuntime, watchable, RUNTIME_WORD } from "/vendor/rig-architect/view.js?v=88f139ebb846fe7881aeffcb8fcc32f8ca65cefa5c36952cd52cc1fb17e6134f";
+import { applyOp, rigTitle, seatName, teamTitle, restartsWhich, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, architectCard, runLine, signIns, starters, stateWord, teamDiff, withCopies, withRemoved, withRuntime, watchable, RUNTIME_WORD } from "/vendor/rig-architect/view.js?v=b56c07252e91325b20c6319dc96a8caf88e17d42cd23dff29927b498aab4a18e";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -175,7 +178,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, ok: false, why: "This Studio didn't answer." }; } };
 const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true, last: null, said: "", folder: "", ownFolder: false, folderWhy: "", watch: false, running: null, watching: "", proposal: null, versions: [], changing: false, changed: "" };
+const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true, last: null, said: "", folder: "", ownFolder: false, folderWhy: "", watch: false, running: null, watching: "", arch: null, archStarting: false, archSaid: "", proposal: null, versions: [], changing: false, changed: "" };
 const FOLDER_KEY = "rig-architect.folder";
 try { state.folder = localStorage.getItem(FOLDER_KEY) ?? ""; } catch { /* no storage: typed each time */ }
 
@@ -305,7 +308,9 @@ function drawBegin() {
       + `<div class="picks">${live.map((t) => `<button class="pick" type="button" data-watch="${esc(t.name)}">${miniTeam(t.team)}<b>${esc(teamTitle(t.team))}</b>${t.proposal ? `<span class="n" style="color:var(--c-signal)">A change to consider</span>` : ""}<span class="n">${esc(runLine(t.team))}</span></button>`).join("")}</div>`
     : "";
   const reading = state.running === null ? `<p class="meta">Reading the rigs running here…</p>` : state.runningWhy ? `<p class="meta">${esc(state.runningWhy)}</p>` : "";
-  $("begin").innerHTML = yours + (live.length ? `<h2>Start a new rig</h2>` : `<h1>What should this rig do?</h1>${reading}`)
+  // The architect's card follows your rigs (or leads, with none running): the app's own agent, started only by the person.
+  const arch = architectCard(state.arch, { starting: state.archStarting, said: state.archSaid });
+  $("begin").innerHTML = yours + arch + (live.length ? `<h2>Start a new rig</h2>` : `<h1>What should this rig do?</h1>${reading}`)
     + `<p>Pick a rig that already works, then make it yours. Nothing starts until you say so.</p>`
     + (state.libraryWhy ? `<p>${esc(state.libraryWhy)}</p>` : !state.library ? `<p class="meta">Reading OpenRig's rigs…</p>` : "")
     + `<div class="picks">${picks.map((p) => `<button class="pick" type="button" data-use="${esc(p.rig)}">${miniTeam(p.team)}<b>${esc(p.title)}</b><span>${esc(p.line)}</span><span class="n">${esc(headcount(p.team).count)}: ${esc(headcount(p.team).on)}</span></button>`).join("")}</div>`
@@ -393,8 +398,12 @@ function drawStart() {
       ? `<div class="ask"><h2>A change to consider</h2><p>${esc(pr.reason?.line ?? "")}</p>${change ? `<p class="meta">${esc(change)}</p>` : ""}`
         + `<div class="row"><button class="btn primary" type="button" data-act="accept" ${state.changing ? "disabled" : ""}>Accept</button><button class="btn" type="button" data-act="decline" ${state.changing ? "disabled" : ""}>Not now</button></div></div>`
       : "";
-    // Who made the last change, as it was recorded: the person's own words when they accepted it in the chat beside the app.
-    const how = !state.changed && last?.accepted?.via === "chat" ? `Accepted by ${last.accepted.by} in chat: “${last.accepted.words}”` : "";
+    // Who made the last change, as it was recorded: the person's own words in the chat, the person a sign-in verified, or this page.
+    const acc = last?.accepted;
+    const how = state.changed || !acc ? ""
+      : acc.via === "chat" ? `Accepted by ${acc.by} in chat: “${acc.words}”`
+      : acc.via === "click" && acc.by ? `Accepted by ${acc.by}`
+      : acc.via === "click" ? "Accepted on this machine's Studio page" : "";
     const made = state.changed || how ? `<p class="note" role="status">${esc(state.changed || how)}</p>` : "";
     const undo = !pr && last ? `<button class="btn" type="button" data-act="undo" ${state.changing ? "disabled" : ""}>Undo the last change</button>` : "";
     el.innerHTML = proposed + made + undo + `<div class="ask"><h2>Running on this machine</h2><p class="meta">${esc(runLine(t))}</p><a class="btn${pr ? "" : " primary"}" href="${esc(rigAgentsHref(t.name))}" target="_top">Open this rig in Agents</a>`
@@ -588,14 +597,47 @@ function use(e) {
 }
 $("library").addEventListener("click", use);
 $("begin").addEventListener("click", use);
+$("begin").addEventListener("click", (e) => { const act = e.target.closest("[data-arch]")?.dataset.arch; if (act) architectDo(act); });
 
 // ---- your teams, as they run (drawn as they are, never started or changed from here)
 let runTimer = 0, listTimer = 0, runGen = 0;
+// ---- the architect: the app's own agent (provider keeper.mjs). Read with your rigs; while it starts, read every few seconds.
+let archTimer = 0;
+async function loadArchitect() {
+  clearTimeout(archTimer);
+  const r = await api("/api/rig-architect/architect");
+  // An older provider, or a failed read, shows no card: everything else works without it.
+  state.arch = r.ok ? r : state.arch;
+  // Running, as Core says, isn't ready: a seat held for its sign-in says so on the card instead (needs).
+  if (state.archStarting && r.ok && r.state === "running") { state.archStarting = false; state.archSaid = r.needs ? "" : "Architect is running."; }
+  // A start under way (another tab, or before a reload) keeps the page waiting for it; one that failed stops the wait and says why.
+  if (r.ok && r.state === "starting") state.archStarting = true;
+  if (state.archStarting && r.ok && r.failed) state.archStarting = false;
+  if (!state.team) drawBegin();
+  if (state.archStarting) archTimer = setTimeout(loadArchitect, 4000);
+}
+async function architectDo(act) {
+  if (act === "start") { state.archStarting = true; state.archSaid = ""; drawBegin(); }
+  const r = await post(`/api/rig-architect/architect/${act === "start" ? "start" : "look"}`, {});
+  if (act === "start") {
+    if (!r.ok && r.status !== 409) { state.archStarting = false; state.archSaid = r.why || "Architect couldn't start just now."; }
+    else if (r.started === false) { state.archStarting = false; }
+    loadArchitect();
+    return;
+  }
+  state.archSaid = !r.ok ? r.why || "Architect couldn't be asked just now."
+    : r.needs === "sign-in" ? "Asked. It looks once this machine's Claude sign-in is done."
+    : r.already ? "It's already looking at your rigs, and it will say what it found here."
+    : "Asked. It's looking at your rigs now, and it will say what it found here.";
+  drawBegin();
+}
+
 async function loadRunning() {
   clearTimeout(listTimer);
   const r = await api("/api/rig-architect/running");
   // A Studio without this read (an older provider) or a failed read shows no teams, never an error: starting a new one still works.
   // A failed read keeps the last list; with none, the first screen says the teams couldn't be read, never that there are none.
+  loadArchitect();
   if (r.ok && Array.isArray(r.teams)) { state.running = r.teams; state.runningWhy = ""; }
   else if (!state.running?.length) { state.running = []; state.runningWhy = r.status === 404 ? "" : "Your rigs couldn't be read just now. This page tries again in a minute."; }
   if (!state.team) drawBegin();

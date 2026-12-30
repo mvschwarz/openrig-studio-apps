@@ -7,6 +7,9 @@ Design a rig of agents from OpenRig's public rigs on a canvas, then start it on 
 - **A change to consider:** the agent beside the app can propose a change to a running rig, with one line on why from what really
   happened. It's drawn dashed on the rig: an added seat, one that stops, one that moves. Nothing changes until you choose **Accept**
   (or tell the agent to go ahead in the chat); **Not now** closes it, and **Undo the last change** puts the rig back as it was.
+- **Rig Architect's agent:** start it once, and it looks at your rigs every day by itself: it reads how each one's work moves and
+  suggests a change only when what happened gives a reason. Talk to it beside the app, or ask it to look now. It runs as its own rig
+  on this machine, with this machine's Claude sign-in, and it never changes a rig itself: you accept or decline what it suggests.
 - **New rig:** below your rigs, a few public rigs by what they do. Pick one, then make it yours.
 - **Rig:** the lead on top and its groups below, a card for each agent: what it does, what it runs on and the public rig it came from.
 - **Library:** OpenRig's public rigs (each can be the starting point, with "Use this") and the agents they're made of, each with

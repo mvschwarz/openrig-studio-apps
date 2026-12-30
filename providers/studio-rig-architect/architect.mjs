@@ -21,6 +21,10 @@
 //                                          "click"}) or their own words in the chat beside the app ({via: "chat", by, words}); made with
 //                                          Core's own verbs, recorded as a version. Refused when the rig changed since the proposal.
 //   POST /api/rig-architect/undo {team}          the last version put back the same way
+//   GET  /api/rig-architect/architect           the app's own agent: absent / stopped / running, its seat, its last report
+//   POST /api/rig-architect/architect/start     the person's click: write its rig (keeper.mjs) and start it with this machine's rig up
+//   POST /api/rig-architect/architect/look      ask it to look at the running rigs now
+//   POST /api/rig-architect/architect/report {looked, proposed, line}  the architect's report of a look
 // A start runs as its own process because Core answers `rig up` only once every seat is up, and starting a machine's first rig can
 // restart the Studio and this provider with it: the start goes on, and the page asks again.
 import http from "node:http";
@@ -33,6 +37,16 @@ import { refuse } from "../lib/owner-check.mjs";
 import { rigJson } from "../lib/local-daemon.mjs";
 import { queueSignals, teams as runningTeams, team as liveTeam } from "../lib/run-signals.mjs";
 import { createHash, randomBytes } from "node:crypto";
+import {
+  ARCHITECT_RIG,
+  ARCHITECT_SEAT,
+  lookMessage,
+  cleanReport,
+  prepare as prepareArchitect,
+  reports as architectReports,
+  sharedDirOf,
+  studioOf,
+} from "./keeper.mjs";
 import {
   PROPOSAL_ID,
   applySteps,
@@ -93,6 +107,14 @@ const readJson = (req) =>
     req.on("error", () => resolve({ bad: true }));
   });
 
+/** A message compared as a person reads it: case, spacing and end punctuation ignored ("Go ahead!" is "go ahead"). */
+const plainWords = (v) =>
+  String(v ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[\s.!?,;:…]+$/u, "");
+
 /** The provider's state and its calls out, made injectable for the tests. */
 export function createRigArchitect({
   rig = rigJson,
@@ -112,15 +134,18 @@ export function createRigArchitect({
     if (!r.ok) return r;
     return {
       ...r,
-      teams: r.teams.map(({ members, ...t }) => ({
-        ...t,
-        // An open proposal waits on this rig: the first screen says so on its card.
-        proposal: !!teamFiles(teamsRoot(env), t.name).open(),
-        team: {
-          ...canvasOfRunning(t.name, members),
-          ...(t.displayName ? { label: t.displayName } : {}),
-        },
-      })),
+      // The architect's own rig is the app's, not one of the person's rigs.
+      teams: r.teams
+        .filter((t) => t.name !== ARCHITECT_RIG)
+        .map(({ members, ...t }) => ({
+          ...t,
+          // An open proposal waits on this rig: the first screen says so on its card.
+          proposal: !!teamFiles(teamsRoot(env), t.name).open(),
+          team: {
+            ...canvasOfRunning(t.name, members),
+            ...(t.displayName ? { label: t.displayName } : {}),
+          },
+        })),
     };
   }
   try {
@@ -495,7 +520,206 @@ export function createRigArchitect({
     }
   }
 
+  // ---- the architect: the app's own agent (keeper.mjs)
+  const architectDir = path.join(teamsRoot(env), ".architect");
+  // Its start, from its start log: under way (no end written yet, and recent), or how it ended. As startTeam reads a team's.
+  const architectLog = path.join(architectDir, "start.log");
+  function architectStart() {
+    const ended = endedOf(architectLog);
+    if (ended) return { ended };
+    try {
+      return { starting: now() - fs.statSync(architectLog).mtimeMs < START_HELD_MS };
+    } catch {
+      return { starting: false }; // never started from here
+    }
+  }
+  // One Start at a time: set before the first await, so two clicks (or two tabs) never both reach rig up.
+  let architectStarting = false;
+  async function architectState() {
+    const ps = await rig(["ps", "--json"]);
+    if (!ps.ok) return { ok: false, status: 503, why: "OpenRig couldn't read the rigs just now." };
+    const row = (Array.isArray(ps.value) ? ps.value : []).find(
+      (x) => (x?.name ?? x?.rigName) === ARCHITECT_RIG && !x?.isArchived,
+    );
+    const up = !row
+      ? "absent"
+      : row.status === "running" || row.status === "partial"
+        ? "running"
+        : "stopped";
+    // Not running yet: a start under way says "starting"; one that ended without the rig up says why (a failed Start).
+    let started = null;
+    try {
+      started = JSON.parse(fs.readFileSync(path.join(architectDir, "started.json"), "utf8"));
+    } catch {
+      // Never started from here: no first-look time to say.
+    }
+    const startedAt = started?.at ?? null;
+    // Seen running since this Start: its rig up came up, whatever its exit said, so a later stop is a stop, never "didn't start".
+    if (up === "running" && started && !started.ran) {
+      try {
+        fs.writeFileSync(
+          path.join(architectDir, "started.json"),
+          JSON.stringify({ ...started, ran: true }),
+          { mode: 0o600 },
+        );
+      } catch {
+        // Not kept this time: the next read while it runs tries again.
+      }
+    }
+    const begun = up === "running" ? {} : architectStart();
+    const state = begun.starting ? "starting" : up;
+    const failed =
+      up !== "running" && !started?.ran && begun.ended && !begun.ended.ok
+        ? { why: begun.ended.why }
+        : null;
+    // Its seat as Agents reads it: a seat held at its start or stopped by its provider's sign-in error "Needs a sign-in" there, and one
+    // at any other prompt is "Waiting at a prompt". Then the card says so, never just "running" (it can't look while held).
+    let needs = null;
+    if (state === "running") {
+      const t = await liveTeam(ARCHITECT_RIG, { run: rig });
+      const s = t.ok
+        ? t.seats.find((x) => x.session === ARCHITECT_SEAT || x.logicalId === "architect.lead")
+        : null;
+      if (s?.state?.kind === "prompt") needs = s.state.signIn ? "sign-in" : "prompt";
+    }
+    return {
+      ok: true,
+      state,
+      ...(failed ? { failed } : {}),
+      needs,
+      seat: ARCHITECT_SEAT,
+      startedAt,
+      last: architectReports(architectDir).last(),
+    };
+  }
+
+  async function startArchitectOnce(host) {
+    const now0 = await architectState();
+    if (!now0.ok) return now0;
+    if (now0.state === "running") return { ok: true, status: 200, started: false, ...now0 };
+    // A start from an earlier answer still under way (its rig up hasn't ended): not a second one.
+    if (now0.state === "starting")
+      return { ok: false, status: 409, why: "Architect is already starting." };
+    const studio = studioOf(host, env.STUDIO_ALLOWED_ORIGINS);
+    if (!studio)
+      return {
+        ok: false,
+        status: 400,
+        why: "Start Architect from the Rig Architect page in this Studio.",
+      };
+    const lib = await readLibrary();
+    const shared = lib.ok ? sharedDirOf(lib.parts.map((p) => p.dir)) : null;
+    if (!shared)
+      return {
+        ok: false,
+        status: 503,
+        why: "OpenRig's agent specs couldn't be found here, so Architect can't be made.",
+      };
+    let spec;
+    try {
+      spec = prepareArchitect({ dir: architectDir, sharedDir: shared, studio });
+    } catch {
+      return { ok: false, status: 500, why: "Architect's files couldn't be written." };
+    }
+    // When it started: its first daily look is a full day later (the card says when).
+    fs.writeFileSync(
+      path.join(architectDir, "started.json"),
+      JSON.stringify({ at: new Date(now()).toISOString() }),
+      { mode: 0o600 },
+    );
+    start({
+      args:
+        now0.state === "stopped"
+          ? ["up", ARCHITECT_RIG, "--existing", ...UP_FLAGS]
+          : ["up", spec, ...UP_FLAGS],
+      log: architectLog,
+      cwd: architectDir,
+      env,
+    });
+    return { ok: true, status: 202, started: true, seat: ARCHITECT_SEAT };
+  }
+  /**
+   * The person's go, from Core's own record of what was sent to the architect (each registered person's send log): the LATEST message a
+   * person sent it since `since` must be, as a whole, the words the architect quotes (ignoring case, spacing and end punctuation), so a
+   * "no, don't go ahead" or a "yes, but not today" never reads as yes. -> { name, words } (their message as they wrote it) or null.
+   * Human-class senders only (Core's people, `<x>@external`); the architect's own sends and other seats' never count.
+   */
+  async function personSaid(words, since) {
+    const want = plainWords(words);
+    if (want.length < 2) return null;
+    const after = Date.parse(since) || 0;
+    const humans = await rig(["gateway", "human", "list", "--json"]);
+    const people = humans.ok && Array.isArray(humans.value?.humans) ? humans.value.humans : [];
+    let latest = null;
+    for (const h of people.slice(0, 20)) {
+      const address = typeof h?.address === "string" ? h.address : "";
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*@external$/.test(address)) continue;
+      const sent = await rig(["queue", "outbox-list", address, "--limit", "50", "--json"]);
+      const rows = sent.ok
+        ? Array.isArray(sent.value)
+          ? sent.value
+          : (sent.value?.entries ?? sent.value?.items ?? [])
+        : [];
+      for (const r of rows) {
+        const at = Date.parse(r?.tsDispatched) || 0;
+        if (r?.senderSession !== address || r?.destinationSession !== ARCHITECT_SEAT || at < after)
+          continue;
+        if (!latest || at > latest.at) latest = { at, body: String(r?.body ?? ""), h, address };
+      }
+    }
+    if (!latest || plainWords(latest.body) !== want) return null;
+    const name =
+      typeof latest.h.displayName === "string" && latest.h.displayName.trim()
+        ? latest.h.displayName.trim()
+        : latest.address.split("@")[0];
+    return { name: name.slice(0, 80), words: latest.body.trim().slice(0, 300) };
+  }
+
+  // Look now's last ask, so a second click doesn't send a second look while the first is under way.
+  let lookedAskedAt = 0;
+  const LOOK_HELD_MS = 5 * 60_000;
+
   return {
+    // The architect: whether it runs, its seat (the page opens its conversation beside the app), and what it last said it did.
+    architect: () => architectState(),
+    // Started only by the person's click: its rig is written under ~/.openrig/rig-architect/.architect/ and started with this machine's
+    // own rig up, as Start does. `host` is the loopback Host the Studio forwarded the click with: where the architect calls the app.
+    startArchitect: async (host) => {
+      if (architectStarting)
+        return { ok: false, status: 409, why: "Architect is already starting." };
+      architectStarting = true;
+      try {
+        return await startArchitectOnce(host);
+      } finally {
+        architectStarting = false;
+      }
+    },
+    // Look now: the architect is asked at once, as its daily wake would (a message into its conversation).
+    lookNow: async () => {
+      const st = await architectState();
+      if (!st.ok) return st;
+      if (st.state !== "running")
+        return { ok: false, status: 409, why: "Architect isn't running. Start it first." };
+      // One look at a time: a second click within a few minutes of the last ask answers that it's already looking.
+      if (now() - lookedAskedAt < LOOK_HELD_MS)
+        return { ok: true, status: 200, already: true, needs: st.needs };
+      const r = await rig(
+        ["send", ARCHITECT_SEAT, lookMessage(studioOf(null, env.STUDIO_ALLOWED_ORIGINS)), "--json"],
+        { timeout: 30_000 },
+      );
+      if (r.ok) lookedAskedAt = now();
+      // Sent either way (Core delivers it once the seat can take it), but the answer says when it can't look yet.
+      return r.ok
+        ? { ok: true, status: 200, needs: st.needs }
+        : { ok: false, status: 503, why: "Architect couldn't be reached just now." };
+    },
+    // The architect's report of a look: kept, and shown on the page.
+    reportLook: (body) => {
+      const r = cleanReport(body, new Date(now()).toISOString());
+      if (!r)
+        return { ok: false, status: 400, why: "A report says what was found, in one line (line)." };
+      return { ok: true, status: 200, report: architectReports(architectDir).add(r) };
+    },
     readLibrary,
     check,
     startTeam,
@@ -524,7 +748,12 @@ export function createRigArchitect({
     },
     proposal: (name) => {
       const f = teamFiles(teamsRoot(env), name);
-      return { ok: true, proposal: f.open(), versions: f.versions().slice(-5) };
+      return {
+        ok: true,
+        proposal: f.open(),
+        declined: f.declined(),
+        versions: f.versions().slice(-5),
+      };
     },
     propose: async (name, p) => {
       const f = teamFiles(teamsRoot(env), name);
@@ -606,20 +835,37 @@ export function createRigArchitect({
         return { ok: false, status: 409, why: "That proposal isn't open." };
       return { ok: true, proposal: f.mark(id, "declined", { why: "not now" }) };
     },
-    // Accepted with the hash of what was shown. By the person's click on the page (via "click", which only the page sends), or by the
-    // person's own words in the chat beside the app ({ via: "chat", by, words }). Any other caller is recorded as "api".
-    accept: (name, id, by = {}, hash = "") => {
-      if (by?.via === "click") return change(name, id, { via: "click" }, hash);
+    // Accepted with the hash of what was shown, recorded as what's true about who said go:
+    // - a click: the person a sign-in door verified, else "on this machine's Studio page" (a Studio with no door verifies no one);
+    // - the chat: the person's own message to the architect, found in Core's record of what was sent to it after the proposal, with
+    //   the words it quotes; who said it comes from that record, never from the architect's word. None found: refused.
+    // The architect's own requests (its seat's session header) are never a click.
+    accept: async (name, id, by = {}, hash = "", from = {}) => {
+      const fromArchitect = String(from?.session ?? "") === ARCHITECT_SEAT;
+      if (by?.via === "click" && !fromArchitect)
+        return change(
+          name,
+          id,
+          from?.person ? { via: "click", by: from.person } : { via: "click", where: "page" },
+          hash,
+        );
       if (by?.via !== "chat") return change(name, id, { via: "api" }, hash);
-      const person = typeof by.by === "string" ? by.by.trim().slice(0, 80) : "";
       const words = typeof by.words === "string" ? by.words.trim().slice(0, 300) : "";
-      if (!person || !words)
+      if (!words)
         return {
           ok: false,
           status: 400,
-          why: "Accepting from the chat names the person (by) and quotes their own words (words).",
+          why: "Accepting from the chat quotes the person's own words (words).",
         };
-      return change(name, id, { via: "chat", by: person, words }, hash);
+      const p = teamFiles(teamsRoot(env), name).get(id);
+      const said = p ? await personSaid(words, p.at) : null;
+      if (!said)
+        return {
+          ok: false,
+          status: 409,
+          why: "Those words aren't the person's latest message to Architect since this proposal, so nothing was changed. Ask them to say it in this conversation.",
+        };
+      return change(name, id, { via: "chat", by: said.name, words: said.words }, hash);
     },
     undo: (name) => change(name, null),
     getTeam: () => team,
@@ -788,6 +1034,28 @@ export function createServer(architect = createRigArchitect()) {
         );
         return send(res, s.ok ? 200 : s.reason === "bad-request" ? 400 : 503, s);
       }
+      if (route === "GET /api/rig-architect/architect") {
+        const { status, ...out } = await architect.architect();
+        return send(res, out.ok ? 200 : (status ?? 503), out);
+      }
+      if (
+        route === "POST /api/rig-architect/architect/start" ||
+        route === "POST /api/rig-architect/architect/look"
+      ) {
+        const r = url.pathname.endsWith("/start")
+          ? await architect.startArchitect(req.headers.host)
+          : await architect.lookNow();
+        const { status = r.ok ? 200 : 400, ...out } = r;
+        return send(res, status, out);
+      }
+      if (route === "POST /api/rig-architect/architect/report") {
+        const body = await readJson(req);
+        if (body.tooBig || body.bad)
+          return send(res, 400, { ok: false, why: "Send { looked, proposed, line }." });
+        const r = architect.reportLook(body.value);
+        const { status = 200, ...out } = r;
+        return send(res, status, out);
+      }
       if (route === "GET /api/rig-architect/proposal") {
         const name = url.searchParams.get("team") ?? "";
         if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name))
@@ -820,6 +1088,7 @@ export function createServer(architect = createRigArchitect()) {
                     String(v.id ?? ""),
                     v.accepted,
                     typeof v.hash === "string" ? v.hash : "",
+                    { person: owner.person ?? "", session: req.headers["x-openrig-session"] },
                   )
                 : await architect.undo(name);
         const { status = r.ok ? 200 : 400, ...out } = r;

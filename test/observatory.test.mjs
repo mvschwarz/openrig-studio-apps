@@ -298,6 +298,62 @@ test("team: each seat's state in Agents' terms, from Core's own arbitrated activ
     }).kind,
     "prompt",
   );
+  // Held for a sign-in is marked so (Agents: "Needs a sign-in"); any other prompt isn't.
+  assert.equal(
+    seatState({
+      lifecycleState: "running",
+      needsAttention: true,
+      agentActivity: { reason: "provider_auth_error" },
+    }).signIn,
+    true,
+  );
+  assert.equal(
+    seatState({ lifecycleState: "running", activityState: { display: "needs-input" } }).signIn,
+    undefined,
+  );
+  // A startup hold is a sign-in only in Core's own words for one; a resumed conversation's hold is just a prompt, as Agents says.
+  const hold = (runtime, latestError) =>
+    seatState({
+      runtime,
+      lifecycleState: "running",
+      startupStatus: "attention_required",
+      latestError,
+      activityState: { display: "idle" },
+    });
+  assert.equal(
+    hold(
+      "claude-code",
+      "Startup requires attention: Claude cannot continue until the user logs in.",
+    ).signIn,
+    true,
+  );
+  assert.equal(
+    hold("codex", "Startup requires attention: Codex needs you to sign in (ChatGPT).").signIn,
+    true,
+  );
+  assert.equal(
+    hold(
+      "claude-code",
+      "Harness launch requires attention: The resumed Claude conversation's latest reply is Claude's login refusal",
+    ).signIn,
+    undefined,
+  );
+  assert.equal(hold("claude-code", "Harness launch requires attention: x").kind, "prompt");
+  // Core's own sentences, word for word (packages/daemon/src/domain/native-resume-probe.ts), so a pattern reworded here fails loudly;
+  // each runtime's words are a sign-in only for that runtime.
+  const CORE_WORDS = {
+    "claude-code": ["Claude is running but cannot continue until the user logs in."],
+    codex: [
+      "Codex needs you to sign in or configure provider credentials. Open this seat's terminal and complete Codex's sign-in prompt.",
+      "Codex could not refresh the stored access token; an operator must sign in again before the session can resume.",
+    ],
+  };
+  for (const [runtime, sentences] of Object.entries(CORE_WORDS))
+    for (const sentence of sentences) {
+      assert.equal(hold(runtime, sentence).signIn, true, `${runtime}: ${sentence}`);
+      const other = runtime === "codex" ? "claude-code" : "codex";
+      assert.equal(hold(other, sentence).signIn, undefined, `${other}: ${sentence}`);
+    }
   // A plain terminal isn't an agent: an open one reads "Running", never Core's working/idle guess from its screen.
   for (const display of ["working", "idle", "needs-input"])
     assert.equal(
