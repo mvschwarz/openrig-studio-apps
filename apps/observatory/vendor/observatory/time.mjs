@@ -5,7 +5,7 @@ import {
   lineChart,
   legend,
   valuesTable,
-} from "/vendor/observatory/chart.mjs?v=3607968f4896def46cffbd5ea8b027bf2a135a95f52de3f214be1c09abd31d82";
+} from "/vendor/observatory/chart.mjs?v=65a2a2a4bfe2c6f41f59acf0aa470640eb30889a50da1bf50d0b9aab03a7410d";
 import {
   WINDOWS,
   windowFor,
@@ -54,9 +54,11 @@ async function get(path) {
 
 const open = () => location.hash === "#time";
 const narrow = () => matchMedia("(max-width: 560px)").matches;
+/** The team the live view's picker shows: only an option with its own value is a team. "Reading…", "No teams" and "Couldn't read
+ *  teams" carry no value attribute, so their words never pass as a team id. */
 const teamNow = () => {
-  const v = $("team")?.value;
-  return v && v !== "Reading…" ? v : null;
+  const o = $("team")?.selectedOptions?.[0];
+  return o?.hasAttribute("value") && o.value ? o.value : null;
 };
 /** The team's name as the live view's picker shows it (one name per team), without its " (stopped)" mark; the id when there's no label. */
 const teamWords = () => {
@@ -202,6 +204,7 @@ document.addEventListener("click", (e) => {
     e.preventDefault();
     history.replaceState(null, "", location.pathname + location.search);
     show();
+    $("time-link")?.focus(); // closing hides the focused link: the keyboard goes back to where Time was opened from
   }
 });
 document.addEventListener("visibilitychange", () => {

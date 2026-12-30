@@ -52,14 +52,27 @@ export function countTicks(max, ticks = 4) {
 }
 
 /** Where a time axis ticks: the smallest step that gives at most `most` ticks, on the reader's own clock (a 6 h step falls on
- *  00:00, 06:00...; a day step on midnight). */
-export function timeTicks(from, until, most = 6, tzOffsetMin = new Date(from).getTimezoneOffset()) {
+ *  00:00, 06:00...; a day step on midnight). A span longer than the largest step allows takes whole weeks, as many as keep
+ *  the count within `most`. `tzOffsetMin` is the clock's offset (Date's getTimezoneOffset sign): a number for a fixed clock,
+ *  or a function of the time, which is the default (the reader's own clock, so a tick after a daylight-saving change still
+ *  lands on its hour or midnight). */
+export function timeTicks(
+  from,
+  until,
+  most = 6,
+  tzOffsetMin = (t) => new Date(t).getTimezoneOffset(),
+) {
   const span = Math.max(1, until - from);
-  const step = TIME_STEPS.find((s) => span / s <= most) ?? TIME_STEPS.at(-1);
-  const shift = -tzOffsetMin * MIN; // local = utc + shift
-  const first = Math.ceil((from + shift) / step) * step - shift;
+  const step =
+    TIME_STEPS.find((s) => span / s <= most) ?? Math.ceil(span / most / (7 * DAY)) * 7 * DAY;
+  const shift = (t) => -(typeof tzOffsetMin === "function" ? tzOffsetMin(t) : tzOffsetMin) * MIN; // local = utc + shift
+  const align = (t, up) => (up ? Math.ceil : Math.round)((t + shift(t)) / step) * step - shift(t);
   const out = [];
-  for (let t = first; t <= until; t += step) out.push(t);
+  for (let t = align(from, true); t <= until;) {
+    if (t >= from && t !== out.at(-1)) out.push(t);
+    const next = step < HOUR ? t + step : align(t + step, false); // whole hours and days keep their place on the local clock
+    t = next > t ? next : t + step;
+  }
   return { step, ticks: out };
 }
 
