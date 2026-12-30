@@ -90,18 +90,20 @@ export async function readSky() {
   drawViews();
 }
 
-let openSeq = 0;
-// The open that's moving the page to its own view's team, while it does: that move doesn't pass it (any other move does).
-let movingFor = null,
-  movingTo = null;
+// Two counts keep a slow open from landing where the person no longer is. openSeq counts every open and close of a chart: an open passed
+// by a later one commits nothing. teamSeq counts every change of the team the page shows: an open commits only if the team hasn't
+// changed since it began, or since its own move to its view's team. `opening` is the view the latest open is for.
+let openSeq = 0,
+  teamSeq = 0,
+  opening = null;
 
 /** The page moved to another team by itself (it follows the newest team until someone picks one): the ring follows, keeping the tab,
  *  and a chart for the previous team closes, so one team's chart never sits under another's ring. */
 export function followTeam(name) {
   if (name === vs.rig) return;
   if (vs.mode === "team") return openTeam(name, { keepTab: true });
+  teamSeq++;
   if (vs.open) {
-    openSeq++;
     vs.open = vs.chart = null;
     vs.why = "";
   }
@@ -117,8 +119,8 @@ export function openTeam(name, { keepTab = false } = {}) {
     vs.team = null;
   } else {
     // Another team: the chart drawn for the last one closes, so its numbers never sit under this team (a view is read for one team).
-    // And an open still reading for the last team commits nothing, unless this move is that open's own (its view is about this team).
-    if (vs.rig && name !== vs.rig && !(movingFor === openSeq && name === movingTo)) openSeq++;
+    // And an open still reading for the last team commits nothing (teamSeq).
+    if (name !== vs.rig) teamSeq++;
     if (vs.open && vs.rig && name !== vs.rig) {
       vs.open = vs.chart = null;
       vs.why = "";
@@ -146,7 +148,9 @@ export async function openView(
   // Each open (and each close) is the latest the person asked for: one that's been passed by another, while its reads were out,
   // commits nothing, so a slow chart never replaces the view the person moved to.
   const ticket = ++openSeq;
-  const passed = () => ticket !== openSeq;
+  opening = id;
+  let teamAt = teamSeq;
+  const current = () => ticket === openSeq && teamAt === teamSeq;
   if (id === null) {
     vs.open = vs.chart = null;
     vs.why = "";
@@ -154,7 +158,7 @@ export async function openView(
     return null;
   }
   const list = await get("/api/observatory/views");
-  if (passed()) return null;
+  if (!current()) return null;
   vs.list = list?.ok ? list.views : vs.list;
   const saved = vs.list?.find((v) => v.id === id);
   if (!saved) throw new Error(`no view "${id}"`);
@@ -164,14 +168,16 @@ export async function openView(
   // A view that names its team shows that team (the page moves to it first), never another team's numbers under its title.
   if (c.view.team && c.view.team !== rig) {
     if (!toTeam) throw new Error(`this view is about ${c.view.team}; open that team first`);
-    movingFor = ticket;
-    movingTo = c.view.team;
-    try {
-      ({ rig, startedAt } = await toTeam(c.view.team));
-    } finally {
-      if (movingFor === ticket) movingFor = movingTo = null;
-    }
-    if (passed()) return null;
+    // The page moves only while this open is still the person's (toTeam checks `current`). Its own move is the one team change it
+    // accepts: `move` turns the ring and marks the count at that moment, so any pick after it (another team, or away and back) passes it.
+    const team = c.view.team;
+    const move = () => {
+      openTeam(team);
+      teamAt = teamSeq;
+    };
+    const moved = await toTeam(team, { current, move });
+    if (!moved || !current() || vs.rig !== team) return null;
+    ({ rig, startedAt } = moved);
   }
   const w = viewWindow(c.view, now, startedAt);
   const needs = new Set(
@@ -184,7 +190,7 @@ export async function openView(
     needs.has("overhead") ? get(`/api/observatory/overhead?${q(span)}`) : null,
     needs.has("history") ? get(`/api/observatory/history?${q(span)}`) : null,
   ]);
-  if (passed()) return null;
+  if (!current()) return null;
   const drawn = viewChart(c.view, ov, hist);
   vs.open = { id, view: c.view, savedAt: saved.savedAt };
   vs.rig = rig;
@@ -203,13 +209,16 @@ export async function openView(
 /** Remove the open view, when the person asks: its file goes, and the list is read again. */
 export async function removeOpen() {
   if (!vs.open) return;
+  const removed = vs.open.id;
   // A write from the page is JSON, as the provider's owner check asks of every browser write (a bare POST is refused with a 403).
-  const r = await get(`/api/observatory/views/remove?${q({ id: vs.open.id })}`, {
+  const r = await get(`/api/observatory/views/remove?${q({ id: removed })}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
   });
   if (!r.ok) throw new Error(r.detail || r.error || "the view couldn't be removed");
+  // An open of this view still reading (it was asked for again) never draws it back.
+  if (opening === removed) openSeq++;
   vs.open = vs.chart = null;
   const list = await get("/api/observatory/views");
   vs.list = list?.ok ? list.views : vs.list;

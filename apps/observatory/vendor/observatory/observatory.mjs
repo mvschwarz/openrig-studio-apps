@@ -45,7 +45,7 @@ import {
   hideNames,
   viewState,
   drawViews,
-} from "/vendor/observatory/views.mjs?v=e354eae6a42682c9094373200e035fcde8d231f2c7c873f720ec803219378294";
+} from "/vendor/observatory/views.mjs?v=a06625b0303338bbcdb47d7e7a022181e16349085321399f5bea64d19f9273f8";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -595,13 +595,17 @@ async function showTeam(rig) {
   await landed(readTeam());
 }
 
-/** A view about another team moves the page to that team, as opening the team would, and answers what the view reads it with. */
-async function toTeam(team) {
+/** A view about another team moves the page to that team, as opening the team would, and answers what the view reads it with. Only
+ *  while the open asking is still the person's (`current`): one they've passed by moving on leaves the page where they put it (null). */
+async function toTeam(team, { current = () => true, move = () => openTeam(team) } = {}) {
   if (!(st.teams?.ok && st.teams.teams.some((t) => t.name === team))) await readTeams();
   if (!(st.teams?.ok && st.teams.teams.some((t) => t.name === team)))
     throw new Error(`no team "${team}" here`);
+  if (!current()) return null;
+  // The ring first (the open's own move), then the detail, as the team menu does: a pick the person makes while the detail reads then
+  // moves both, and passes the open.
+  move();
   if (st.rig !== team) await showTeam(team);
-  openTeam(team);
   return { rig: team, startedAt: started() };
 }
 
