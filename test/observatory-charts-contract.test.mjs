@@ -236,7 +236,7 @@ test("the colour the agent names is the colour drawn: Observatory maps the chart
     W: hexOf(css, "--chart-work"),
   };
   for (const [k, hex] of Object.entries(drawn))
-    assert.equal(VIEW_COLOURS[k].replace(/^light /, ""), word(hex), `${k} ${hex}`);
+    assert.equal(VIEW_COLOURS[k].replace(/^(light|darker) /, ""), word(hex), `${k} ${hex}`);
 });
 
 test("the key and the values table are styled with the charts, for any app that draws them", () => {
@@ -265,4 +265,20 @@ test("a person's note: the same name typed another way is the same note; a view 
   };
   assert.ok(JSON.stringify(big).length < 16 * 1024, "under 16K characters");
   assert.match(whyNot(big) ?? "", /16 KB/, "but over 16 KB as written");
+});
+
+test("two lines a view may draw together never share a colour word", async () => {
+  const { VIEW_COLOURS } = await import("../vendor/charts/view-model.mjs");
+  const words = Object.values(VIEW_COLOURS);
+  // W and H are both grey by design: W is everything but keeping up (H is part of it), so they're never two lines of one stack.
+  const together = [
+    ["T", "P"],
+    ["T", "W"],
+    ["C", "P"],
+    ["O", "C"],
+    ["T", "H"],
+    ["P", "O"],
+  ];
+  for (const [a, b] of together) assert.notEqual(VIEW_COLOURS[a], VIEW_COLOURS[b], `${a} and ${b}`);
+  assert.ok(words.length >= 6);
 });

@@ -290,7 +290,7 @@ export function viewChart(view, ov, hist = null) {
 export const VIEW_COLOURS = Object.freeze({
   T: "blue",
   W: "grey",
-  P: "blue",
+  P: "darker blue",
   C: "orange",
   O: "light orange",
   H: "grey",

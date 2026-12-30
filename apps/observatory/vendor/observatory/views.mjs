@@ -8,7 +8,7 @@ import {
   viewChart,
   VIEW_WINDOWS,
   chartSummary,
-} from "/vendor/charts/view-model.mjs?v=7f60ded32da04d6a4240d92e0f87567e4180c78b0fcc82e03400b38d8fe0f592";
+} from "/vendor/charts/view-model.mjs?v=c25d8680a65c7a815927256040148e8e9c2f421311b0272abbd6fde22b4a9b71";
 import {
   constellation,
   constellationSvg,
