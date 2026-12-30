@@ -15,7 +15,9 @@
      grid opens as many tiles as fit at a readable size and names the rest above it; a tile that leaves the list stays while it's
      pinned or typed in, or for a few seconds while it has the keyboard; a failed read of the list keeps the tiles and says so; a typing
      tile whose connection closes goes back to Watch. #agents&view=qitem:<id> shows one task's agents: a verified terminal is watched
-     by default, and a member without a view yet offers Add view (the person's click). -->
+     by default, and a member without a view yet offers Add view (the person's click). On an OpenRig Core Studio, which serves its
+     agents' terminals through its own routes, the agents view is vendor/terminal/core-panes.js instead: a tab per rig, Core's own
+     layout (pages of 16), one live terminal per agent with Watch and Type, and a strip of agents on a phone. -->
 <link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
 <script type="module" src="/vendor/kit/or-icon.mjs?v=f4161695e69b4d3148b50b248541513b51efc9ec997f131b758bd47a003e69ff"></script>
 <style>
@@ -75,6 +77,7 @@
 <div id="screen"></div>
 <script type="module">
 import * as T from "/vendor/terminal/terminal.js?v=830b714cac1b3ce48577821f58d65afc3ba4e8156f55fce87a3fa6acfeab46dd";
+import { coreStudioHere, mountCorePanes, unmountCorePanes } from "/vendor/terminal/core-panes.js?v=ef1f0c1e1c5acc5c0b44a98faf5741189e582f411d34a96951bad49c67603652";
 
 const status = document.getElementById("status"), screen = document.getElementById("screen");
 let team = false, teamUrl = null, account = null, state = null, gen = 0, timer = null, reads = 0, lists = 0;
@@ -82,6 +85,9 @@ let mode = "shell", avail = { shell: false, agents: false }, paths = null;
 // Hidden by a deployment's own control (window.studioTerminal.setHidden, from vendor/terminal/local.js): every view is kept, connected
 // and hidden; nothing new is shown; the sign-in ending still removes them all.
 let hidden = false;
+// An OpenRig Core Studio serves its agents' terminals itself (its own terminal routes), not through the place's agents path: there the
+// agents view is core-panes.js (a tab per rig, Core's own layout, one live terminal per agent), shown beside the shell.
+let core = false;
 // The task this view shows (#agents&view=qitem:<id>), or null for the Studio's own list; with it, the task as last read.
 let view = null, task = null;
 // The shell's frame and the agents' view (its line, its grid of terminals, and the agents with nothing to show here), each kept while open.
@@ -94,7 +100,7 @@ const show = (s, place) => {
   state = s;
   status.innerHTML = T.stateHtml(s, { reason: T.reasonOf(place), account, mode, both: avail.shell && avail.agents, inTask: !!view && !unsupported, team, local: place?.profile === "local", filesOnly: place?.workspace === "files" });
 };
-const forgetAgents = () => { agentsView = bar = grid = members = null; tiles.clear(); list = before = listView = capNow = task = null; override = unread = unsupported = false; notes = []; };
+const forgetAgents = () => { if (core && agentsView) unmountCorePanes(); agentsView = bar = grid = members = null; tiles.clear(); list = before = listView = capNow = task = null; override = unread = unsupported = false; notes = []; };
 // Remove every view: the frames go, which closes their connections (a shell ends; the agents keep running).
 const close = () => { clearInterval(timer); timer = null; forgetAgents(); shellFrame = null; screen.replaceChildren(); screen.hidden = false; };
 // { status, body, signInEnded }, or { status: 0 } when it didn't answer in time. A 401, or a 403 a sign-in front end marks with its
@@ -359,6 +365,11 @@ function openMode(m, g, body) {
     shellFrame.addEventListener("load", () => reload(g));
     screen.append(shellFrame);
   }
+  if (m === "agents" && !agentsView && core) {
+    agentsView = document.createElement("div"); agentsView.id = "agents"; agentsView.dataset.mode = "agents";
+    screen.append(agentsView);
+    mountCorePanes(agentsView);
+  }
   if (m === "agents" && !agentsView) {
     paths = T.agentsOf(body);
     agentsView = document.createElement("div"); agentsView.id = "agents"; agentsView.dataset.mode = "agents";
@@ -375,7 +386,7 @@ function openMode(m, g, body) {
   if (hidden) { screen.hidden = true; return show("hidden"); }
   screen.hidden = false;
   show("open", body);
-  if (m === "agents") fit(g, false);   // shown again: it has a size now
+  if (m === "agents" && !core) fit(g, false);   // shown again: it has a size now
 }
 // Read what's set up, then open the asked-for mode (#agents, else the shell), or say why not. Only the newest start acts.
 async function start() {
@@ -388,6 +399,7 @@ async function start() {
   const r = await readPlace();
   if (g !== gen) return;
   if (r.status === 200) { account = T.accountOf(r.body) || account; avail = T.availOf(r.body, location.hash); teamUrl = r.body?.team ?? null; }
+  if (r.status === 200 && !avail.agents) { core = await coreStudioHere(); if (g !== gen) return; avail.agents = core; }
   mode = T.modeFor(T.asksAgents(location.hash) ? "agents" : "shell", avail);
   const s = T.stateOf({ ...r, set: r.status === 200 && avail[mode] });
   if (s !== "open") return show(s, r.body);
@@ -405,12 +417,13 @@ async function recheck(g, list = "event") {
   if (T.stateOf(r) === "refused") { gen++; close(); return show("refused"); }
   if (r.status !== 200) return;
   avail = T.availOf(r.body, location.hash); teamUrl = r.body?.team ?? null;
+  if (core) avail.agents = true;
   if (shellFrame && !avail.shell) { shellFrame.remove(); shellFrame = null; }
   if (agentsView && !avail.agents) { agentsView.remove(); forgetAgents(); }
   if (!views()) { gen++; close(); return show("notset", r.body); }
   if (mode === "shell" && !shellFrame) return openMode("agents", g, r.body);
   if (mode === "agents" && !agentsView) return openMode("shell", g, r.body);
-  if (agentsView) { paths = T.agentsOf(r.body); if (list !== "none") readTiles(g, list === "timer"); }
+  if (agentsView && !core) { paths = T.agentsOf(r.body); if (list !== "none") readTiles(g, list === "timer"); }
   if (state === "open") show("open", r.body);
 }
 addEventListener("focus", () => { if (views()) recheck(gen); });
@@ -423,7 +436,7 @@ addEventListener("hashchange", async () => {
   if (agentsView) { agentsView.remove(); forgetAgents(); }
   view = next;
   const r = await readPlace();
-  if (g !== gen || r.status !== 200 || !T.availOf(r.body, location.hash).agents) return recheck(g);
+  if (g !== gen || r.status !== 200 || !(core || T.availOf(r.body, location.hash).agents)) return recheck(g);
   openMode("agents", g, r.body);
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && views()) recheck(gen); });
@@ -437,7 +450,7 @@ status.addEventListener("click", async (e) => {
     const g = gen, m = b.dataset.mode;
     if ((m === "shell" && shellFrame) || (m === "agents" && agentsView)) return openMode(m, g);
     const r = await readPlace();
-    if (g !== gen || r.status !== 200 || !T.availOf(r.body, location.hash)[m]) return recheck(g);
+    if (g !== gen || r.status !== 200 || !(T.availOf(r.body, location.hash)[m] || (m === "agents" && core))) return recheck(g);
     openMode(m, g, r.body);
   }
 });

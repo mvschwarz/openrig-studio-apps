@@ -1,11 +1,11 @@
-// The Herdr page's own rules, read from its source: a seat in the link decides the page it opens on, a layout answer for a rig
-// that's no longer selected is dropped, and an enlarged pane that isn't on the page being drawn is let go.
+// The Terminal app's agents view on a Core Studio (vendor/terminal/core-panes.js), its own rules read from its source: a seat in the link
+// decides the page it opens on, a layout answer for a rig that's no longer selected is dropped, and an enlarged pane that isn't on the page being drawn is let go.
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const html = readFileSync(new URL("../app/herdr.html", import.meta.url), "utf8");
+const html = readFileSync(new URL("../vendor/terminal/core-panes.js", import.meta.url), "utf8");
 const loadLayout = html.match(/async function loadLayout\(\{ page \} = \{\}\) \{[^]*?\n\}/)[0];
 
 test("a seat named in the link decides the page; a page-only link still opens its page", () => {
@@ -54,7 +54,7 @@ test("an address change applies its page: another rig opens on it, a page-only c
 });
 
 test("choosing another pane on a phone's strip lets go of the enlarged one, so the chosen pane is shown and can take typing", () => {
-  const strip = html.match(/\$\("strip"\)\.addEventListener\("click", [^\n]*/)[0];
+  const strip = html.match(/on\(\$\("strip"\), "click", [^\n]*/)[0];
   assert.match(
     strip,
     /state\.seat = b\.dataset\.show; if \(state\.focus !== state\.seat\) state\.focus = ""; draw\(\);/,
@@ -63,7 +63,7 @@ test("choosing another pane on a phone's strip lets go of the enlarged one, so t
 
 test("an agent's Watch stops this page's typing into that seat at once, before any read, and a late read never ends a newer Type", async () => {
   const vm = await import("node:vm");
-  const { applyOp, rigsOf } = await import("../vendor/herdr/layout.js");
+  const { applyOp, rigsOf } = await import("../vendor/terminal/panes-layout.js");
   const seat = "team-lead@team";
   const agents = [{ id: seat, rig: "team", state: "running", about: { thisMachine: true } }];
   let release;
@@ -73,7 +73,9 @@ test("an agent's Watch stops this page's typing into that seat at once, before a
   const calls = [],
     p = { pane: { seat } };
   const c = vm.createContext({
-    SURFACE: "herdr",
+    SURFACE: "terminal",
+    running: true,
+    timers: {},
     URLSearchParams,
     Number,
     Math,
@@ -116,7 +118,7 @@ test("an agent's Watch stops this page's typing into that seat at once, before a
 
 test("a Watch for the seat this page types into ends that typing at once even when the op is refused (an unknown seat, an agent list not read)", async () => {
   const vm = await import("node:vm");
-  const { applyOp } = await import("../vendor/herdr/layout.js");
+  const { applyOp } = await import("../vendor/terminal/panes-layout.js");
   const seat = "team-lead@team";
   for (const agents of [
     [],
@@ -126,7 +128,9 @@ test("a Watch for the seat this page types into ends that typing at once even wh
       p = { pane: { seat } };
     let shown = 0;
     const c = vm.createContext({
-      SURFACE: "herdr",
+      SURFACE: "terminal",
+      running: true,
+      timers: {},
       URLSearchParams,
       Number,
       Math,
@@ -173,13 +177,15 @@ test("a Watch for the seat this page types into ends that typing at once even wh
 
 test("a layout read that never settles doesn't hold the next drive-op poll: the op's rig and seat are shown and the poll goes on", async () => {
   const vm = await import("node:vm");
-  const { applyOp, rigsOf } = await import("../vendor/herdr/layout.js");
+  const { applyOp, rigsOf } = await import("../vendor/terminal/panes-layout.js");
   const seat = "team-lead@team";
   const agents = [{ id: seat, rig: "team", state: "running", about: { thisMachine: true } }];
   const shows = [],
     timers = [];
   const c = vm.createContext({
-    SURFACE: "herdr",
+    SURFACE: "terminal",
+    running: true,
+    timers: {},
     URLSearchParams,
     Number,
     Math,
@@ -216,7 +222,7 @@ test("a layout read that never settles doesn't hold the next drive-op poll: the 
 test("the latest page asked for while a layout loads wins over an earlier request's page", async () => {
   const vm = await import("node:vm");
   const { hashMove, routeOf, panesOf, pageOf, changedSeats } =
-    await import("../vendor/herdr/layout.js");
+    await import("../vendor/terminal/panes-layout.js");
   const leaf = (seat) => ({ type: "pane", seat });
   const layout = {
     ok: true,
@@ -272,4 +278,67 @@ test("the latest page asked for while a layout loads wins over an earlier reques
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(c.state.page, 1, "page 2 stays selected");
   assert.equal(drawn.at(-1), 1);
+});
+
+// The Terminal page on a Core Studio (the multi-pane view is the Terminal app's, never called Herdr): its agents view is
+// this module, mounted beside the shell when the place offers no agents of its own and Core's terminal routes answer.
+const page = readFileSync(new URL("../app/terminal.html", import.meta.url), "utf8");
+test("the Terminal page: Core's agents view is this module, probed only when the place has none, mounted, kept across checks, unmounted when it goes", () => {
+  assert.match(
+    page,
+    /import \{ coreStudioHere, mountCorePanes, unmountCorePanes \} from "\/vendor\/terminal\/core-panes\.js\?v=[0-9a-f]{64}";/,
+  );
+  assert.match(
+    page,
+    /if \(r\.status === 200 && !avail\.agents\) \{ core = await coreStudioHere\(\); if \(g !== gen\) return; avail\.agents = core; \}/,
+  );
+  assert.match(
+    page,
+    /if \(m === "agents" && !agentsView && core\) \{[^]*?mountCorePanes\(agentsView\);/,
+  );
+  assert.match(
+    page,
+    /const forgetAgents = \(\) => \{ if \(core && agentsView\) unmountCorePanes\(\);/,
+  );
+  assert.match(
+    page,
+    /if \(core\) avail\.agents = true;/,
+    "a check keeps it: the place never lists Core's agents",
+  );
+  assert.match(
+    page,
+    /if \(agentsView && !core\) \{ paths = T\.agentsOf/,
+    "the Studio-served tiles' list is never read for it",
+  );
+});
+test("our view is never called Herdr: no Herdr in its words, its page or its agent guide", () => {
+  const words = readFileSync(
+    new URL("../vendor/terminal/panes-layout.js", import.meta.url),
+    "utf8",
+  );
+  const guide = readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8");
+  assert.doesNotMatch(words, /Herdr/);
+  assert.doesNotMatch(guide, /Herdr/);
+  // The page names Herdr once, where it really is Herdr: a Studio whose terminals run in the real Herdr gets new terminal ids when it restarts.
+  assert.deepEqual(page.match(/[^\n]*Herdr[^\n]*/g), [
+    page.match(/[^\n]*a Herdr restart gives every terminal a new one[^\n]*/)[0],
+  ]);
+  // The module says what it isn't, and its one Core route keeps Core's own name.
+  assert.deepEqual(html.match(/Herdr/g), ["Herdr", "Herdr", "Herdr"]);
+  assert.match(html, /"\/api\/studio\/terminal\/herdr"/);
+});
+test("the drive channel is the Terminal app's: surface terminal", () => {
+  assert.match(html, /const SURFACE = "terminal";/);
+});
+test("the view keeps the page's own mode in the address, and unmount stops what mount started", () => {
+  assert.match(html, /const addressOf = \(r\) => "#agents" \+/);
+  const un = html.match(/export function unmountCorePanes\(\) \{[^]*?\n\}/)[0];
+  for (const x of [
+    "running = false",
+    "clearTimeout(timers.follow)",
+    "clearTimeout(timers.poll)",
+    "offs.splice(0)",
+    "drop(s)",
+  ])
+    assert.ok(un.includes(x), x);
 });

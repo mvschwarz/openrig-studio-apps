@@ -76,7 +76,12 @@ const html = fs.readFileSync(
 );
 const body = html
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace(/^import \* as T from .*$/m, "");
+  .replace(/^import \* as T from .*$/m, "")
+  // These scenarios are a Studio that serves its agents itself (the place's paths): Core's own agents view (core-panes.js) never opens.
+  .replace(
+    /^import \{ coreStudioHere, mountCorePanes, unmountCorePanes \} from .*$/m,
+    "const coreStudioHere = async () => false, mountCorePanes = () => {}, unmountCorePanes = () => {};",
+  );
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));

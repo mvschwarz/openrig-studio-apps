@@ -1,9 +1,8 @@
-// Herdr's page, the pure parts: which rigs to offer, where each pane goes in Core's plan, what to call each agent, why a pane can't
+// The Terminal app's agents view on a Core Studio (core-panes.js), the pure parts: which rigs to offer, where each pane goes in Core's plan, what to call each agent, why a pane can't
 // take typing, the address (#rig=…&seat=…) and the drive ops an agent beside the app sends. No DOM here (the page and the tests share it).
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 
 export const W = Object.freeze({
-  title: "Herdr",
   pickRig: "Pick a rig to see its agents' terminals.",
   noRigs:
     "No rig is running on this machine yet. Start one from Agents or Rig Architect, and its agents' terminals show here.",
@@ -42,8 +41,6 @@ export const W = Object.freeze({
     readOnly: (name) => `${name}'s terminal is view-only here.`,
     off: () => "This Studio watches agents' terminals; it doesn't type into them.",
   },
-  team: "Open Herdr",
-  teamLine: "Your agents' terminals in Herdr, on this machine.",
   nothing: "This Studio doesn't offer agents' terminals yet.",
 });
 
@@ -55,7 +52,7 @@ export function paneNext({ typing = false, live = false, running = false } = {})
   return "";
 }
 
-/** The rigs this machine runs, as Herdr names its workspaces (by rig name), each with how many agents and how many are running. */
+/** The rigs this machine runs, by rig name (one tab each), each with how many agents and how many are running. */
 export function rigsOf(agents) {
   const by = new Map();
   for (const a of Array.isArray(agents) ? agents : []) {
@@ -152,7 +149,7 @@ export function changedSeats(before, after) {
 }
 
 /**
- * The drive ops an agent beside the app sends (the Studio's drive channel, surface "herdr"). Showing and focusing only: an agent never
+ * The drive ops an agent beside the app sends (the Studio's drive channel, surface "terminal"). Showing and focusing only: an agent never
  * types into another agent's terminal through this app.
  *   { op: "show-rig", rig }        that rig's terminals
  *   { op: "focus", seat }          that agent's pane, large (its rig and page first)
