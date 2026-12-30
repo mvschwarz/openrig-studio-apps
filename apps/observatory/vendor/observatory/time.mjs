@@ -5,7 +5,7 @@ import {
   lineChart,
   legend,
   valuesTable,
-} from "/vendor/observatory/chart.mjs?v=d3802dda8ede9af3edd5bc67f5fc556b46067e0d21bd39b2a23d28d116697388";
+} from "/vendor/observatory/chart.mjs?v=71309523208d0f5efd3c3cac89fa0f90b56c634e2b090128efcec3b34be55c32";
 import {
   WINDOWS,
   windowFor,

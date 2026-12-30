@@ -825,3 +825,12 @@ test("a short axis across a half-hour clock change keeps its ticks in order on t
     }
   }
 });
+
+test("where the clocks jump over midnight, that day still gets its tick, at its first instant", () => {
+  const off = zoneOffset("Africa/Cairo"); // on Fri 24 Apr 2026 the clocks go from 00:00 straight to 01:00
+  const from = Date.parse("2026-04-23T21:00:00Z"),
+    tt = timeTicks(from, Date.parse("2026-04-28T21:00:00Z"), 6, off);
+  assert.equal(tt.step, 24 * H);
+  const days = tt.ticks.map((t) => new Date(localOf(t, off)).toISOString().slice(0, 13));
+  assert.deepEqual(days, ["2026-04-24T01", "2026-04-25T00", "2026-04-26T00", "2026-04-27T00", "2026-04-28T00", "2026-04-29T00"]);
+});

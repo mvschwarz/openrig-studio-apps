@@ -70,13 +70,17 @@ export function timeTicks(
   const base = step % (7 * DAY) === 0 ? 4 * DAY : 0;
   const snap = (t, how, at = t) => how((t + shift(at) - base) / step) * step + base - shift(at);
   // Rounded on the clock at `t`, a tick past a clock change would keep the old offset and land an hour off, so a step over an
-  // hour is snapped again on the clock at the tick itself until it holds still. An hour or less keeps the clock at `t`.
+  // hour is snapped again on the clock at the tick itself until it holds still. An hour or less keeps the clock at `t`. Where
+  // the clocks jump over midnight itself (Cairo, Chile), no instant holds still: the snaps alternate between the evening before
+  // and the hour after, so the later one is kept, the first instant of that day.
   const align = (t, up) => {
     let c = snap(t, up ? Math.ceil : Math.round);
+    const seen = [c];
     for (let i = 0; step > HOUR && i < 3; i++) {
       const again = snap(c, Math.round, c);
       if (again === c) break;
-      c = again;
+      if (seen.includes(again)) return Math.max(c, again);
+      seen.push((c = again));
     }
     return c;
   };
