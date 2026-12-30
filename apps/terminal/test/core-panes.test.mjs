@@ -273,6 +273,7 @@ test("the latest page asked for while a layout loads wins over an earlier reques
     html.match(
       /const followHash = \(\/\*\* @type \{any\} \*\/ route = wanted\(\)\) => \{[^]*?\n\};/,
     )[0],
+    "var started = true, pendingRoute = null;",
     "this.followHash = followHash; this.state = state;",
   ].join("\n");
   vm.runInContext(src, c);
@@ -295,7 +296,7 @@ test("the Terminal page: Core's agents view is this module, probed only when the
   );
   assert.match(
     page,
-    /if \(r\.status === 200 && !avail\.agents\) \{ core = await coreStudioHere\(\); if \(g !== gen\) return; avail\.agents = core; \}/,
+    /if \(r\.status === 200 && !avail\.agents\) \{ const here = await coreStudioHere\(\); if \(g !== gen\) return; core = here; avail\.agents = here; \}/,
   );
   assert.match(
     page,
@@ -380,7 +381,7 @@ test("only the newest mount starts the following and the drive poll: an older on
   assert.match(mount, /await loadXterm\(\); \} catch \{ if \(current\(\)\) say/);
   assert.match(
     mount,
-    /if \(!current\(\)\) return;\n\s*await coreStudio\(\);\n\s*if \(!current\(\)\) return;\n\s*timers\.follow = setTimeout\(follow, 5_000\);/,
+    /if \(!current\(\)\) return;\n\s*await coreStudio\(\);\n\s*if \(!current\(\)\) return;\n\s*started = true;\n[^\n]*\n\s*timers\.follow = setTimeout\(follow, 5_000\);/,
   );
   assert.doesNotMatch(
     mount,
@@ -416,6 +417,8 @@ test("the frame's own address change still follows: its listener passes no event
     "state",
     "draw",
     "pageIntent",
+    "started",
+    "pendingRoute",
     `${body}; return followHash;`,
   )(
     L.hashMove,
@@ -426,7 +429,92 @@ test("the frame's own address change still follows: its listener passes no event
     state,
     () => {},
     null,
+    true,
+    null,
   );
   follow();
   assert.equal(shown, "b", "the address names rig b, so the view moves to it");
+});
+
+test("an address change before the view has started waits, and the newest one is applied once xterm and the agents are in", async () => {
+  const L = await import("../vendor/terminal/panes-layout.js");
+  const body = html.match(
+    /const followHash = \(\/\*\* @type \{any\} \*\/ route = wanted\(\)\) => \{[\s\S]*?\n\};/,
+  )[0];
+  const shown = [];
+  const state = { rig: "a", seat: "", page: 0, layout: null };
+  const v = new Function(
+    "hashMove",
+    "wanted",
+    "showRig",
+    "state",
+    "draw",
+    "pageIntent",
+    "started",
+    "pendingRoute",
+    `${body}; return { followHash, start() { started = true; }, get pending() { return pendingRoute; } };`,
+  )(
+    L.hashMove,
+    () => L.routeOf("#rig=a"),
+    (rig) => shown.push(rig),
+    state,
+    () => {},
+    null,
+    false,
+    null,
+  );
+  v.followHash(L.routeOf("#rig=b"));
+  v.followHash(L.routeOf("#rig=c"));
+  assert.deepEqual(
+    shown,
+    [],
+    "nothing is drawn before the agents are known (a pane would be called a plain terminal)",
+  );
+  assert.equal(v.pending.rig, "c", "the newest ask is kept");
+  v.start();
+  v.followHash(v.pending);
+  assert.deepEqual(shown, ["c"]);
+  // The mount applies the waiting ask right after its first layout, and a new mount or unmount forgets it.
+  assert.match(
+    html,
+    /await coreStudio\(\);\n {2}if \(!current\(\)\) return;\n {2}started = true;\n {2}if \(pendingRoute\) \{ const route = pendingRoute; pendingRoute = null; followHash\(route\); \}/,
+  );
+  assert.match(
+    html,
+    /const mount = \+\+mounts, current = \(\) => running && mount === mounts;\n {2}started = false; pendingRoute = null;/,
+  );
+  assert.match(html, /baseline = true; started = false; pendingRoute = null;/);
+});
+
+test("xterm.js that fails to load is forgotten, so a later mount loads it again", async () => {
+  const src = html.match(
+    /let xtermReady = null;[\s\S]*?\nfunction loadXterm\(\) \{[\s\S]*?\n\}/,
+  )[0];
+  const added = [];
+  const document = {
+    createElement: () => ({
+      remove() {
+        this.removed = true;
+      },
+    }),
+    head: { append: (s) => added.push(s) },
+  };
+  const loadXterm = new Function("window", "document", `${src}; return loadXterm;`)({}, document);
+  const first = loadXterm();
+  added[0].onerror(new Error("offline"));
+  await assert.rejects(first);
+  assert.equal(added[0].removed, true, "the failed script tag goes");
+  const again = loadXterm();
+  assert.equal(added.length, 2, "a second try adds the script again");
+  added[1].onload();
+  await again;
+});
+
+test("only the newest start of the Terminal page sets whether a Core Studio is here: a start a newer one replaced never changes it", () => {
+  const page = readFileSync(new URL("../app/terminal.html", import.meta.url), "utf8");
+  assert.match(
+    page,
+    /const here = await coreStudioHere\(\); if \(g !== gen\) return; core = here; avail\.agents = here;/,
+  );
+  assert.doesNotMatch(page, /core = await coreStudioHere\(\)/);
 });

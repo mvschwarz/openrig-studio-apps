@@ -230,6 +230,9 @@ function drop(seat) {
 // An address change: another rig or seat opens there, on the address's page unless a seat is named (a seat decides its own page); the
 // same rig with only a page opens that page.
 const followHash = (/** @type {any} */ route = wanted()) => {
+  // Before the view has started (xterm and the agents' list), the newest ask waits and is applied once it has: a pane drawn before the
+  // agents are known would be called a plain terminal.
+  if (!started) { pendingRoute = route; return; }
   const m = hashMove(route, state); if (!m) return;
   if (m.rig) { showRig(m.rig, { seat: m.seat, page: m.page }); return; }
   state.seat = ""; state.page = state.layout ? Math.min(m.page, Math.max(0, state.layout.pages.length - 1)) : m.page;
@@ -295,6 +298,8 @@ let running = false;
 // Each mount's own number: a mount that's still awaiting when it's unmounted and mounted again stops at its next await, so only the newest
 // mount starts the following and the drive poll.
 let mounts = 0;
+// Started: xterm and the agents' list are in, so an address change can draw. pendingRoute: the newest one asked for before that.
+let started = false, pendingRoute = null;
 const timers = {};
 const offs = [];
 function on(target, type, fn, opts) { target.addEventListener(type, fn, opts); offs.push(() => target.removeEventListener(type, fn, opts)); }
@@ -306,7 +311,9 @@ function loadXterm() {
   if (window.Terminal) return Promise.resolve();
   xtermReady ??= new Promise((ok, no) => {
     const s = document.createElement("script");
-    s.src = "/vendor/terminal/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"; s.onload = ok; s.onerror = no; document.head.append(s);
+    // A script that fails to load is forgotten, so a later mount tries again.
+    s.src = "/vendor/terminal/xterm.js?v=1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"; s.onload = ok;
+    s.onerror = (e) => { xtermReady = null; s.remove(); no(e); }; document.head.append(s);
   });
   return xtermReady;
 }
@@ -382,6 +389,7 @@ export async function mountCorePanes(container) {
   if (running) return;
   running = true;
   const mount = ++mounts, current = () => running && mount === mounts;
+  started = false; pendingRoute = null;
   if (!document.querySelector("style[data-core-panes]")) {
     const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/vendor/terminal/xterm.css?v=ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6" });
     link.dataset.corePanes = "";
@@ -420,6 +428,8 @@ export async function mountCorePanes(container) {
   if (!current()) return;
   await coreStudio();
   if (!current()) return;
+  started = true;
+  if (pendingRoute) { const route = pendingRoute; pendingRoute = null; followHash(route); }
   timers.follow = setTimeout(follow, 5_000);
   poll();
 }
@@ -431,6 +441,6 @@ export function unmountCorePanes() {
   for (const off of offs.splice(0)) off();
   for (const s of [...live.keys()]) drop(s);
   Object.assign(state, { agents: [], rigs: [], layout: null, rig: "", page: 0, seat: "", focus: "", typing: "" });
-  pageIntent = null; marker = null; applied = 0; baseline = true;
+  pageIntent = null; marker = null; applied = 0; baseline = true; started = false; pendingRoute = null;
   el = {};
 }
