@@ -566,7 +566,7 @@ async function timeView({ team = "alpha", labels = {} } = {}) {
     ov: { ok: true, window: { since: at(0) }, rig },
     h: { ok: true, rig, since: at(0), until: at(1), buckets: [] },
   });
-  return { els, env, pending, answer, tick, settle, answers, head: () => timeHtml, body: () => bodyHtml, hashchange: async () => { for (const f of listeners.hashchange ?? []) f(); await settle(); } };
+  return { els, env, pending, docListeners, answer, tick, settle, answers, head: () => timeHtml, body: () => bodyHtml, hashchange: async () => { for (const f of listeners.hashchange ?? []) f(); await settle(); } };
 }
 
 test("the Time view follows a team change the live view makes without an event, and never draws one team's answers under another's name", async () => {
@@ -645,3 +645,47 @@ test("the Time view names the team as the live view's picker does (its name, not
   assert.doesNotMatch(v.head(), /pantry-rig|\(stopped\)/);
 });
 
+
+test("the value axis never shows two grid lines with the same words, for small percentages and short hours alike", () => {
+  const labels = (svg) => [...svg.matchAll(/class="obs-tick"[^>]*text-anchor="end">([^<]*)<\/text>/g)].map((m) => m[1]);
+  // Two efforts at a tenth of a percent each (costs P 1, C 1, O 998, H 0): the axis runs 0% to 1% in quarter-point steps.
+  const pct = lineChart(
+    chart([{ t: T0 + 0.5 * H, v: 0.001 }, { t: T0 + 1.5 * H, v: 0.001 }], { unit: "percent", yLabel: "Share of the effort" }),
+    { tzOffsetMin: 0 },
+  );
+  const p = labels(pct);
+  assert.ok(p.length >= 3, `the percent axis has its ticks: ${p.join(", ")}`);
+  assert.equal(new Set(p).size, p.length, `each percent tick reads differently: ${p.join(", ")}`);
+  assert.ok(p.includes("1%") && p.includes("0%"), `whole points stay whole: ${p.join(", ")}`);
+  // A minute's median time to done: the hours axis steps in thousandths of an hour.
+  const hrs = lineChart(
+    chart([{ t: T0 + 0.5 * H, v: 1 / 60 }, { t: T0 + 1.5 * H, v: 1 / 120 }], { unit: "hours", yLabel: "Hours" }),
+    { tzOffsetMin: 0 },
+  );
+  const h = labels(hrs);
+  assert.equal(new Set(h).size, h.length, `each hours tick reads differently: ${h.join(", ")}`);
+  // Steps of a whole point or more read as whole numbers, as before.
+  const big = labels(lineChart(chart([{ t: T0 + 0.5 * H, v: 0.6 }], { unit: "percent" }), { tzOffsetMin: 0 }));
+  assert.ok(big.every((s) => /^\d+%$/.test(s)), `whole-point steps have no decimals: ${big.join(", ")}`);
+});
+
+test("a hidden tab starts no read: not the history after an overhead answer, not a team change's read; showing it again reads", async () => {
+  const v = await timeView({ team: "alpha" });
+  await v.settle();
+  v.env.document.hidden = true;
+  await v.answer(/overhead\?rig=alpha/, v.answers("alpha").ov);
+  assert.ok(!v.pending.some((p) => /history\?/.test(p.url)), `no history read while hidden: ${v.pending.map((p) => p.url).join(" | ")}`);
+  // The live view follows another team while the tab is hidden: the heading follows, no read starts.
+  v.els.team.value = "beta";
+  await v.tick();
+  assert.ok(!v.pending.some((p) => /rig=beta/.test(p.url)), `no read for beta while hidden: ${v.pending.map((p) => p.url).join(" | ")}`);
+  assert.match(v.head(), /Over time · beta/);
+  // Shown again: the existing visibilitychange handler reads beta.
+  v.env.document.hidden = false;
+  for (const f of v.docListeners?.visibilitychange ?? []) f();
+  await v.settle();
+  if (!v.pending.some((p) => /overhead\?rig=beta/.test(p.url))) await v.tick();
+  await v.answer(/overhead\?rig=beta/, v.answers("beta").ov);
+  await v.answer(/history\?rig=beta/, v.answers("beta").h);
+  assert.match(v.body(), /work of beta/);
+});

@@ -5,7 +5,7 @@ import {
   lineChart,
   legend,
   valuesTable,
-} from "/vendor/observatory/chart.mjs?v=9426896986681b9635d8aa681ae813bf40329e66f3e9c6e34c5d701378ee5a9e";
+} from "/vendor/observatory/chart.mjs?v=3607968f4896def46cffbd5ea8b027bf2a135a95f52de3f214be1c09abd31d82";
 import {
   WINDOWS,
   windowFor,
@@ -80,6 +80,7 @@ async function read() {
   if (follow()) draw();
   const rig = ts.rig;
   if (!rig) return draw();
+  if (document.hidden) return;
   const seq = ++ts.seq;
   // An answer is kept only for the read that asked for it, while the view is open and the picker still shows that team.
   const current = () => seq === ts.seq && open() && teamNow() === rig;
@@ -89,7 +90,8 @@ async function read() {
   const ov = await get(
     `/api/observatory/overhead?${q({ rig, buckets: w0.buckets, ...(ts.key === "start" ? {} : { since: iso(w0.since) }) })}`,
   );
-  if (!current()) return;
+  // A tab hidden meanwhile starts no second read; showing it again reads afresh (the visibilitychange handler below).
+  if (!current() || document.hidden) return;
   const started = ov?.ok ? Date.parse(ov.window?.since) : NaN;
   const w = windowFor(ts.key, now, started);
   const h = await get(
@@ -171,7 +173,7 @@ function show() {
   ts.follow = setInterval(() => {
     if (open() && follow()) {
       draw();
-      read();
+      if (!document.hidden) read();
     }
   }, FOLLOW_MS);
 }

@@ -84,11 +84,17 @@ export function valueWords(v, unit) {
   return String(Math.round(v * 10) / 10);
 }
 
-const tickValue = (v, unit) =>
+/** Decimals that tell one tick from the next: none for a whole step (1, 2, 5 points; whole hours), enough for a fractional one
+ *  (a quarter point reads 0.25%, a thousandth of an hour 0.005), at most four. */
+const placesFor = (step) => {
+  for (let d = 0; d < 4; d++) if (Math.abs(step * 10 ** d - Math.round(step * 10 ** d)) < 1e-9) return d;
+  return 4;
+};
+const tickValue = (v, unit, step) =>
   unit === "percent"
-    ? `${Math.round(v * 100)}%`
+    ? `${+(v * 100).toFixed(placesFor(step * 100))}%`
     : unit === "hours"
-      ? `${+v.toFixed(v < 10 ? 1 : 0)}`
+      ? `${+v.toFixed(Math.max(placesFor(step), v < 10 && step < 10 ? 1 : 0))}`
       : String(+v.toFixed(2));
 
 /**
@@ -130,7 +136,7 @@ export function lineChart(c, { narrow = false, tzOffsetMin } = {}) {
   // The value axis: a grid line and its value at each tick, and the axis's own name along it.
   for (const v of yt.values)
     out.push(
-      `<line class="obs-grid${v === 0 ? " base" : ""}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="obs-tick" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${esc(tickValue(v, unit))}</text>`,
+      `<line class="obs-grid${v === 0 ? " base" : ""}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="obs-tick" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${esc(tickValue(v, unit, yt.step))}</text>`,
     );
   out.push(
     `<text class="obs-axis-title" transform="translate(${narrow ? 12 : 14} ${T + ph / 2}) rotate(-90)" text-anchor="middle">${esc(c.yLabel)}</text>`,
