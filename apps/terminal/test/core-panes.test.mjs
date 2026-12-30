@@ -367,3 +367,19 @@ test("at the Terminal page's phone width the shown pane has room: the view's mai
     /@media \(max-width: 600px\) \{\n\s*\.cp \.cp-main \{ flex:none; height:72vh; height:72dvh; min-height:320px; \}/,
   );
 });
+// Mount, unmount, then mount again while the first mount still awaited loadXterm() or coreStudio() let both continue
+// (running was true again), so the following and the drive poll ran twice until the next unmount.
+test("only the newest mount starts the following and the drive poll: an older one stops at its next await", () => {
+  const mount = html.match(/export async function mountCorePanes\(container\) \{[\s\S]*?\n\}/)[0];
+  assert.match(mount, /const mount = \+\+mounts, current = \(\) => running && mount === mounts;/);
+  assert.match(mount, /await loadXterm\(\); \} catch \{ if \(current\(\)\) say/);
+  assert.match(
+    mount,
+    /if \(!current\(\)\) return;\n\s*await coreStudio\(\);\n\s*if \(!current\(\)\) return;\n\s*timers\.follow = setTimeout\(follow, 5_000\);/,
+  );
+  assert.doesNotMatch(
+    mount,
+    /if \(!running\) return;/,
+    "no await is followed by a check of running alone",
+  );
+});

@@ -292,6 +292,9 @@ async function poll() {
 
 // ---- the view's life: mounted in the Terminal page's agents view, unmounted when it goes
 let running = false;
+// Each mount's own number: a mount that's still awaiting when it's unmounted and mounted again stops at its next await, so only the newest
+// mount starts the following and the drive poll.
+let mounts = 0;
 const timers = {};
 const offs = [];
 function on(target, type, fn, opts) { target.addEventListener(type, fn, opts); offs.push(() => target.removeEventListener(type, fn, opts)); }
@@ -376,6 +379,7 @@ export async function coreStudioHere() {
 export async function mountCorePanes(container) {
   if (running) return;
   running = true;
+  const mount = ++mounts, current = () => running && mount === mounts;
   if (!document.querySelector("style[data-core-panes]")) {
     const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/vendor/terminal/xterm.css?v=ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6" });
     link.dataset.corePanes = "";
@@ -410,10 +414,10 @@ export async function mountCorePanes(container) {
   on(window, "hashchange", followHash);
   try { if (window.parent !== window) on(window.parent, "hashchange", () => { history.replaceState(null, "", "#agents"); followHash(); }); } catch { /* another origin: only the frame's own address */ }
   on(matchMedia("(max-width: 760px)"), "change", () => draw());
-  try { await loadXterm(); } catch { if (running) say(esc(W.unread)); return; }
-  if (!running) return;
+  try { await loadXterm(); } catch { if (current()) say(esc(W.unread)); return; }
+  if (!current()) return;
   await coreStudio();
-  if (!running) return;
+  if (!current()) return;
   timers.follow = setTimeout(follow, 5_000);
   poll();
 }
