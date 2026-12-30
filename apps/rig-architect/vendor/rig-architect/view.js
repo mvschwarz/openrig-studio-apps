@@ -29,6 +29,8 @@ export const RUN_WORD = Object.freeze({
   // Studio calls a seat that isn't running Stopped.
   offline: "Stopped",
   unknown: "Running",
+  // A backup that hasn't been handed work: it stays down until its owner is gone.
+  standby: "Standing by",
 });
 /** A seat's state word, whether the team is starting (STATE_WORD) or running (RUN_WORD). */
 export const stateWord = (st) => STATE_WORD[st] ?? RUN_WORD[st] ?? st ?? "";
@@ -239,17 +241,33 @@ export const litPods = (team, states = {}) =>
  */
 export function canvasHtml(
   team,
-  { states = {}, fresh = new Set(), selected = "", parts = [], room = 0, diff = null } = {},
+  {
+    states = {},
+    fresh = new Set(),
+    selected = "",
+    parts = [],
+    room = 0,
+    diff = null,
+    talk = [],
+  } = {},
 ) {
   if (!seatsOf(team).length) return "";
   const lay = teamLayout(team);
+  const lines = talkLines(team, lay, talk);
   const off = Math.max(0, Math.round((room - lay.h) / 2) - 24);
   const lit = litPods(team, states);
   const card = (n, lead = false) => {
     const s = n.seat,
       st = states[s.key],
       mark = markOf(s.key, diff),
-      job = parts.find((p) => p.agent === s.agent)?.job ?? "";
+      // A backup says whose (its owner by name on this canvas) instead of a job: it takes that seat's work only when it's gone.
+      owner = s.backupFor ? seatsOf(team).find((x) => x.key === s.backupFor) : null,
+      job = s.backupFor
+        ? `Backup for ${owner ? seatName(owner) : s.backupFor}: it takes the work only if ${owner ? seatName(owner) : "it"} is gone`
+        : // An owner stopped on purpose keeps its work (its backup doesn't take it): the person sees why nothing moves.
+          s.stoppedWaiting
+          ? `Waiting: ${seatName(s)} is stopped`
+          : (parts.find((p) => p.agent === s.agent)?.job ?? "");
     return (
       `<button type="button" class="${esc(cardClass(s.key, { lead, states, fresh, selected, diff }))}" style="left:${n.x}px;top:${n.y + off}px;width:${C.w}px;height:${C.h}px" data-seat="${esc(s.key)}"${mark ? ` data-mark="${mark}"` : ""}>` +
       `<span class="ra-top"><span class="gc-name">${esc(seatName(s))}</span>` +
@@ -268,6 +286,10 @@ export function canvasHtml(
           `<path d="${e.d}"></path><path class="lit${lit.has(e.pod) ? " on" : ""}" data-pod="${esc(e.pod)}" pathLength="1" d="${e.d}"></path>`,
       )
       .join("") +
+    // Who asks whom (a running rig): a line between two seats for the work that went between them in the window, heavier for more.
+    (lines.length
+      ? `<g class="ra-talk">${lines.map((l) => `<path d="${l.d}" style="stroke-width:${l.w}px"></path>`).join("")}</g>`
+      : "") +
     `</g></svg>` +
     lay.pods
       .map(
@@ -279,6 +301,50 @@ export function canvasHtml(
     lay.pods.flatMap((p) => p.nodes.map((n) => card(n))).join("") +
     `</div>`
   );
+}
+
+/**
+ * The who-asks-whom lines for a laid-out team: each pair of its seats that sent work either way (the reader's team.pairs, seats by
+ * address, "<pod>-<member>@<rig>"), one line per pair of seats, wider for more rows (1 to 6 px). A pair with a seat not on the canvas
+ * is left out. Cards in different columns get a straight line between their centres. Two cards in one column (a pod's seats stack)
+ * get a bow out beside the cards, from one card's right edge to the other's, further out for a longer span: a straight line there
+ * would run behind the cards and over the column's other pairs, where nobody can see it. -> [{ d, w, x1, y1, x2, y2 }]
+ */
+export function talkLines(team, lay, pairs = []) {
+  const at = new Map();
+  for (const n of [...(lay.lead ? [lay.lead] : []), ...lay.pods.flatMap((p) => p.nodes)])
+    at.set(`${n.seat.key.replace(".", "-")}@${team?.name ?? ""}`, {
+      x: n.x + C.w / 2,
+      y: n.y + C.h / 2,
+      right: n.x + C.w,
+    });
+  const both = new Map();
+  for (const p of Array.isArray(pairs) ? pairs : []) {
+    const a = at.get(p?.from),
+      b = at.get(p?.to);
+    if (!a || !b || p.from === p.to) continue;
+    const key = [p.from, p.to].sort().join("\n");
+    both.set(key, { a, b, count: (both.get(key)?.count ?? 0) + (Number(p.count) || 0) });
+  }
+  const step = C.h + C.gap;
+  // Pairs in one column that span the same number of cards would bow to the same place: each next one goes a little further out.
+  const sameSpan = new Map();
+  return [...both.values()].map(({ a, b, count }) => {
+    const w = Math.min(6, 1 + Math.round(Math.log2(Math.max(1, count))));
+    const x1 = Math.round(a.x),
+      y1 = Math.round(a.y),
+      x2 = Math.round(b.x),
+      y2 = Math.round(b.y);
+    if (Math.abs(a.x - b.x) >= C.w / 2) return { d: `M${x1} ${y1}L${x2} ${y2}`, w, x1, y1, x2, y2 };
+    // One column: out from the right edges, 18 px further for each card the span crosses, 8 more for each pair already there.
+    const span = Math.max(1, Math.round(Math.abs(a.y - b.y) / step));
+    const k = `${Math.round(a.right)} ${span}`;
+    const nth = sameSpan.get(k) ?? 0;
+    sameSpan.set(k, nth + 1);
+    const out = Math.round(a.right + 12 + 18 * span + 8 * nth);
+    const e = Math.round(a.right);
+    return { d: `M${e} ${y1}C${out} ${y1} ${out} ${y2} ${e} ${y2}`, w, x1: e, y1, x2: e, y2 };
+  });
 }
 
 /** A team as a small picture (the first screen's cards): the same layout, its cards as blocks, the lead outlined. */
@@ -389,6 +455,26 @@ export function withRuntime(team, key, runtime) {
 /** Studio's app list (/api/studio/apps) has Observatory, not archived: a running team then links to it, where the person watches it work. */
 export const watchable = (r) =>
   Array.isArray(r?.apps) && r.apps.some((a) => a?.id === "observatory" && a.archived !== true);
+
+/**
+ * What a proposal will be judged by, said before Accept (its `reason.watch`): "If you accept, Rig Architect reads work waiting on
+ * Review again 3 and 7 days later and tells you what changed." The seat by its name on the team (its address `<pod>-<member>@<rig>`),
+ * else its member id. "" when the proposal names nothing to watch.
+ */
+export function watchNote(watch, team) {
+  if (!watch || typeof watch !== "object") return "";
+  const after = "again 3 and 7 days later and tells you what changed.";
+  if (watch.measure === "handoffs")
+    return `If you accept, Rig Architect reads how long handed-on work waits ${after}`;
+  if (watch.measure !== "waiting" && watch.measure !== "blocked") return "";
+  const addr = String(watch.seat ?? "").replace(/@.*$/, "");
+  const key = addr.replace("-", ".");
+  const seat = seatsOf(team).find((s) => s.key === key);
+  const who = seat ? seatName(seat) : addr.replace(/^[^-]+-/, "") || "that seat";
+  const what =
+    watch.measure === "waiting" ? `work waiting on ${who}` : `how long ${who} is blocked`;
+  return `If you accept, Rig Architect reads ${what} ${after}`;
+}
 
 /** What changed from one team to the next, in one line ("Added Independent reviewer (r2). Removed QA (qa)."), or "". */
 export function changeNote(prev, next) {
@@ -539,8 +625,21 @@ export function architectCard(arch, { starting = false, said = "", now = Date.no
         : arch.needs === "prompt"
           ? `<p role="status">Architect is waiting at a prompt in its conversation. Talk to it to answer, then Look now.</p>`
           : "";
+    // The rigs it changed this week: it watches them first, and says what the numbers show so far.
+    const watching = (Array.isArray(arch.watching) ? arch.watching : [])
+      .slice(0, 3)
+      .map(
+        (w) =>
+          `<p class="meta">Watching ${esc(w.team)}, changed ${esc(dayWords(w.since, now))}. ${w.effect ? esc(w.effect) : "Its numbers come in 3 days after the change."}</p>`,
+      )
+      .join("");
+    // Work it handed from a gone owner to its backup (the last day): each move said once, and a failure once.
+    const moves = (Array.isArray(arch.moves) ? arch.moves : [])
+      .slice(-3)
+      .map((m) => `<p class="meta">${esc(moveLine(m, now))}</p>`)
+      .join("");
     return (
-      `<section class="arch">${head}${held}${looked}` +
+      `<section class="arch">${head}${held}${looked}${watching}${moves}` +
       // Its conversation in Agents, which every Studio has.
       `<div class="row"><a class="btn" href="/agents/${encodeURIComponent(arch.seat ?? "")}" target="_top">Talk to it</a><button class="btn" type="button" data-arch="look">Look now</button></div>${note}</section>`
     );
@@ -556,4 +655,82 @@ export function architectCard(arch, { starting = false, said = "", now = Date.no
     ? `<p role="status">Architect didn't start: ${esc(arch.failed.why)}</p>`
     : "";
   return `<section class="arch">${head}${failed}${what}${how}<div class="row">${go}</div>${note}</section>`;
+}
+
+/** A handover as the card says it: when, whose work, where it went and whether the backup started; or what failed, and that it's tried
+ *  again later. Plain text (the card escapes it). @param {any} m a moves.jsonl record @param {number} now */
+export function moveLine(m, now) {
+  const when = dayWords(m.at, now).replace(/^./, (c) => c.toUpperCase());
+  const who = String(m.ownerWords ?? "");
+  // Only a reason that says more than "it didn't start" is shown after it.
+  const why = /^the backup didn.?t start\.?$/i.test(String(m.why ?? ""))
+    ? ""
+    : String(m.why ?? "").replace(/\.?$/, "");
+  const n = Number(m.moved) || 0;
+  const reqs = n === 1 ? "1 request" : `${n} requests`;
+  // An older record without `failed`: a backup that didn't start after its work moved.
+  const failed = m.failed ?? (m.started === false && m.why ? "start" : null);
+  if (failed === "start")
+    return `${when}: ${who} had been offline for 10 minutes with work waiting, but its backup couldn't start${why ? `: ${why}` : ""}. The work stays with ${who}, and Rig Architect tries again in 30 minutes.`;
+  if (failed === "none")
+    return `${when}: ${who} had been offline for 10 minutes with work waiting, but none of it can move to its backup${why ? `: ${why}` : ""}. The backup wasn't started, and Rig Architect looks again in 30 minutes.`;
+  if (failed === "move")
+    return `${when}: ${who} had been offline for 10 minutes with work waiting, but its work couldn't be moved to its backup${why ? `: ${why}` : ""}.${m.running ? " The backup is running with nothing to do; it can be stopped." : ""} Rig Architect tries again in 30 minutes.`;
+  if (m.already)
+    return `${when}: ${who} was still offline, so its ${n === 1 ? "1 new request" : `${n} new requests`} went to its backup.`;
+  // It keeps running after the moved work is done: the person reads that it can be stopped, and stands by again.
+  return `${when}: ${who} had been offline for 10 minutes, so its ${reqs} went to its backup, which started. It keeps running until someone stops it; once that work is done it can be stopped, and it stands by again.`;
+}
+
+// "How it's running": Observatory's own chart of the team, week by week (vendor/charts: checkView, viewChart, barChart), with each change
+// the person accepted marked on it, so what a change did shows where it happened. Never a second chart: the view is in Observatory's words.
+const MONTHS_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+/** The accepted changes still in place, newest four (a chart takes four marks), oldest first: { at, words } ("Changed 25 Oct").
+ *  A version that failed, an undo, and a change later undone aren't marked. @param {any[]} versions */
+export function changeMarks(versions) {
+  const kept = (Array.isArray(versions) ? versions : []).filter(
+    (v) =>
+      v &&
+      v.proposal != null &&
+      v.ok === true &&
+      !v.undoes &&
+      !v.undone &&
+      Number.isFinite(Date.parse(v.at)),
+  );
+  return kept.slice(-4).map((v) => {
+    const d = new Date(v.at);
+    return {
+      at: d.toISOString(),
+      words: `Changed ${d.getUTCDate()} ${MONTHS_SHORT[d.getUTCMonth()]}`,
+    };
+  });
+}
+/** The view "How it's running" draws for a team: doing the work against keeping up with each other, stacked, week by week over 26
+ *  weeks, the accepted changes marked. @param {string} team @param {any[]} versions */
+export function runningView(team, versions) {
+  const marks = changeMarks(versions);
+  return {
+    team,
+    title: "One team, week by week",
+    question:
+      "How much of the team's effort went on the work, and how much on keeping up with each other, before and after each change?",
+    window: "half",
+    kind: "bars",
+    series: [{ measure: "share:W" }, { measure: "share:T" }],
+    ...(marks.length ? { marks } : {}),
+    by: "Rig Architect",
+  };
 }

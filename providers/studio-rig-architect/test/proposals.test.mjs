@@ -12,6 +12,7 @@ import {
   commandOf,
   diffKeys,
   inverseSteps,
+  markBackups,
   planSteps,
   teamFiles,
 } from "../running.mjs";
@@ -165,8 +166,16 @@ test("a new pod comes as one rig expand; a whole pod removed comes back as one o
     [
       ["remove", "dev.impl", "orch-lead@crew", true],
       ["remove", "dev.qa", "orch-lead@crew", true],
+      // Then the emptied pod itself (Core keeps it, and Undo couldn't make a pod by that name again).
+      ["shrink", undefined, undefined, undefined],
     ],
   );
+  assert.deepEqual(commandOf({ ...shrunk.steps[2], rigName: RIG }, ""), [
+    "shrink",
+    RIG_ID,
+    "dev",
+    "--json",
+  ]);
   const back = inverseSteps(shrunk.steps, { rigId: RIG_ID });
   assert.deepEqual(
     back.steps.map((s) => [s.verb, s.pod.id, s.pod.members.map((m) => m.id)]),
@@ -200,6 +209,7 @@ test("a move: the new place added first, then the old one removed with its work 
     [
       ["add", "dev.qa", ""],
       ["remove", "check.qa", "dev-qa@crew"],
+      ["shrink", "check", ""],
     ],
   );
 });
@@ -872,4 +882,736 @@ test("a library agent added without a runtime starts on its own spec's runtime, 
   // A copy keeps the copied seat's runtime (the tester runs on claude-code).
   assert.equal(add({ id: "qa2", copyOf: "dev.qa" }).steps[0].member.runtime, "claude-code");
   fs.rmSync(lib, { recursive: true, force: true });
+});
+
+test("what a change did: Accept keeps the numbers before it, outcomes reads them 3 and 7 days after, and the card watches it for a week", async () => {
+  const { createRigArchitect } = await import("../architect.mjs");
+  const st = stageRig();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-out-"));
+  let t = Date.parse("2027-01-07T12:00:00Z");
+  const a = createRigArchitect({ rig: st.rig, env: { HOME: home }, now: () => t });
+  const p = await a.propose("crew", {
+    id: "p1",
+    team: tester2(),
+    reason: {
+      line: "Work waits on the tester.",
+      watch: { measure: "waiting", seat: "dev-qa@crew" },
+    },
+  });
+  assert.deepEqual(p.proposal.reason.watch, { measure: "waiting", seat: "dev-qa@crew" });
+  // A watch on a seat that isn't in the rig is dropped, never kept as a guess.
+  const q = await a.propose("crew", {
+    id: "p0",
+    team: tester2(),
+    reason: { line: "x", watch: { measure: "waiting", seat: "nobody@crew" } },
+  });
+  assert.equal(q.proposal.reason.watch, undefined);
+  const p2 = await a.propose("crew", { id: "p2", team: tester2(), reason: p.proposal.reason });
+  assert.equal((await a.accept("crew", "p2", { via: "click" }, p2.proposal.hash)).ok, true);
+  // Right after: the numbers before are kept, nothing after yet.
+  let o = await a.outcomes("crew");
+  assert.equal(o.outcomes.length, 1);
+  assert.deepEqual(o.outcomes[0].measured, { before: true, after3: false, after7: false });
+  assert.equal(o.outcomes[0].watching, true);
+  assert.equal(o.outcomes[0].effect, undefined, "no numbers after yet: no line");
+  const card = await a.architect();
+  assert.deepEqual(
+    card.watching.map((w) => w.team),
+    ["crew"],
+  );
+  // Three days on, the read comes due; the queue here is quiet, so the tester's wait didn't move.
+  t += 3 * 86_400_000;
+  o = await a.outcomes("crew");
+  assert.deepEqual(o.outcomes[0].measured, { before: true, after3: true, after7: false });
+  assert.equal(o.outcomes[0].change.went, "same");
+  assert.match(o.outcomes[0].effect, /work waiting on qa hasn't moved/);
+  // A week on: the 7-day read, and the watch ends.
+  t += 4 * 86_400_000;
+  o = await a.outcomes("crew");
+  assert.equal(o.outcomes[0].measured.after7, true);
+  assert.equal(o.outcomes[0].watching, false);
+  assert.deepEqual((await a.architect()).watching, []);
+  // Its lesson, kept beside the rig's proposals; and one across rigs.
+  assert.equal(a.learn("crew", "Second tester: no change while the queue is quiet.").ok, true);
+  assert.equal(a.learn("", "Wait a week before judging a change.").ok, true);
+  assert.equal(a.learn("crew", " ").ok, false);
+  assert.deepEqual(a.lessons("crew").lessons, [
+    "2027-01-14 Second tester: no change while the queue is quiet.",
+  ]);
+  assert.deepEqual(a.lessons().lessons, ["2027-01-14 Wait a week before judging a change."]);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+// One owner per job, and a backup that stays out of it unless the owner's gone.
+const withBackup = () =>
+  withPods([
+    ...now.pods,
+    {
+      id: "backup",
+      label: "Backups",
+      standby: true,
+      members: [{ id: "dev-qa", label: "Tester backup", backupFor: "dev.qa" }],
+    },
+  ]);
+
+test("a backup is made without starting it (its own pod, imported materialize-only), and Undo takes it away, its work back to its owner", () => {
+  const p = planSteps({
+    rig: RIG,
+    rigId: RIG_ID,
+    now,
+    next: withBackup(),
+    seats,
+    agents: new Map(),
+    specs: new Map(),
+  });
+  assert.equal(p.ok, true, p.why);
+  assert.equal(p.steps.length, 1);
+  const s = p.steps[0];
+  assert.equal(s.verb, "standby");
+  assert.deepEqual(s.backups, [
+    { backup: "backup-dev-qa@crew", owner: "dev-qa@crew", ownerKey: "dev.qa" },
+  ]);
+  assert.equal(s.pod.members[0].cold_start, true);
+  assert.equal(s.pod.members[0].runtime, "claude-code", "it runs as the seat it backs up");
+  assert.deepEqual(commandOf({ ...s, rigName: RIG }, "/f.json"), [
+    "import",
+    "/f.json",
+    "--materialize-only",
+    "--target-rig",
+    RIG_ID,
+    "--json",
+  ]);
+  const inv = inverseSteps(p.steps, { rigId: RIG_ID });
+  assert.deepEqual(
+    inv.steps.map((x) => [x.verb, x.logicalId ?? x.pod, x.fallback]),
+    [
+      ["remove", "backup.dev-qa", "dev-qa@crew"],
+      // The emptied pod of backups goes too, so a backup proposed again can make it again (Core: UNIQUE pods.rig_id, namespace).
+      ["shrink", "backup", undefined],
+    ],
+  );
+  // A backup outside a pod of backups, or of a seat that isn't running, is refused when it's made.
+  const loose = withPods([
+    now.pods[0],
+    { ...now.pods[1], members: [...now.pods[1].members, { id: "qa9", backupFor: "dev.qa" }] },
+  ]);
+  assert.match(
+    planSteps({
+      rig: RIG,
+      rigId: RIG_ID,
+      now,
+      next: loose,
+      seats,
+      agents: new Map(),
+      specs: new Map(),
+    }).why ?? "",
+    /pod of backups/,
+  );
+  const ghost = withPods([
+    ...now.pods,
+    { id: "backup", standby: true, members: [{ id: "x", backupFor: "dev.nobody" }] },
+  ]);
+  assert.match(
+    planSteps({
+      rig: RIG,
+      rigId: RIG_ID,
+      now,
+      next: ghost,
+      seats,
+      agents: new Map(),
+      specs: new Map(),
+    }).why ?? "",
+    /isn't running/,
+  );
+});
+
+test("the backups' watch: an owner offline for 10 minutes with work waiting has it moved to its backup, which starts; once, and recorded", async () => {
+  const { createRigArchitect } = await import("../architect.mjs");
+  const st = stageRig();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-backup-"));
+  let t = Date.parse("2027-01-07T12:00:00Z");
+  const asked = [];
+  let waiting = [{ qitemId: "q1" }, { qitemId: "q2" }];
+  const run = async (args, o) => {
+    if (args[0] === "queue" && args[1] === "list") return { ok: true, value: waiting };
+    if (args[0] === "seat" && args[1] === "move-work" && args.includes("--dry-run"))
+      return {
+        ok: true,
+        value: {
+          source: { nodeId: "n-src" },
+          destination: { nodeId: "n-dst" },
+          members: waiting
+            .filter((r) => !String(r.qitemId).startsWith("qitem-roster-ready-"))
+            .map((r) => ({ qitemId: r.qitemId, action: { kind: "move" } })),
+          jobs: [],
+          omitted: [],
+        },
+      };
+    if (args[0] === "seat" && args[1] === "move-work") {
+      asked.push(args);
+      const n = waiting.length;
+      waiting = []; // Core moved them
+      return { ok: true, value: { ok: true, moved: n } };
+    }
+    if (args[0] === "launch") {
+      asked.push(args);
+      Object.assign(
+        st.live.find((s) => s.logicalId === "backup.dev-qa"),
+        { sessionStatus: "running", activityState: { display: "idle" } },
+      );
+      return { ok: true, value: { ok: true } };
+    }
+    if (args[0] === "send") {
+      asked.push(args);
+      return { ok: true, value: { ok: true } };
+    }
+    return st.rig(args, o);
+  };
+  const a = createRigArchitect({ rig: run, env: { HOME: home }, now: () => t, every: () => {} });
+  const p = await a.propose("crew", {
+    id: "p1",
+    team: withBackup(),
+    reason: { line: "The tester's work waits when it's down." },
+  });
+  assert.equal(p.ok, true, p.why);
+  assert.equal((await a.accept("crew", "p1", { via: "click" }, p.proposal.hash)).ok, true);
+  assert.ok(
+    st.asked.some((x) => x[0] === "import" && x.includes("--materialize-only")),
+    "made, not started",
+  );
+  assert.deepEqual(
+    a.moves("crew").backups.map((b) => [b.owner, b.backup]),
+    [["dev-qa@crew", "backup-dev-qa@crew"]],
+  );
+  // The backup is there (never started); the owner is running: nothing moves.
+  st.live.push({
+    logicalId: "backup.dev-qa",
+    session: "backup-dev-qa@crew",
+    runtime: "claude-code",
+  });
+  await a.watchBackups();
+  assert.equal(asked.length, 0);
+  // The owner goes offline: not yet (10 minutes), then its work moves, the backup starts, and the architect is told.
+  const qa = st.live.find((s) => s.logicalId === "dev.qa");
+  qa.sessionStatus = "exited";
+  await a.watchBackups();
+  t += 5 * 60_000;
+  await a.watchBackups();
+  assert.equal(asked.length, 0, "5 minutes isn't gone");
+  t += 6 * 60_000;
+  await a.watchBackups();
+  assert.deepEqual(
+    asked.map((x) => x.slice(0, 2)),
+    [
+      ["launch", RIG_ID],
+      ["seat", "move-work"],
+      ["send", "architect-lead@rig-architect"],
+    ],
+    "the backup starts first, then the work moves to it",
+  );
+  assert.deepEqual(asked[0].slice(2, 3), ["backup.dev-qa"]);
+  assert.deepEqual(asked[1].slice(2, 5), ["dev-qa@crew", "--to", "backup-dev-qa@crew"]);
+  // Still gone with nothing new: nothing moves again; the card says the move once.
+  await a.watchBackups();
+  assert.equal(asked.filter((x) => x[1] === "move-work").length, 1);
+  let m = (await a.architect()).moves;
+  assert.equal(m.length, 1);
+  assert.deepEqual([m[0].ownerWords, m[0].moved, m[0].started], ["qa", 2, true]);
+  // New work for the still-gone owner moves too, to the backup already running (no second start), said once.
+  waiting = [{ qitemId: "q3" }];
+  await a.watchBackups();
+  assert.equal(asked.filter((x) => x[1] === "move-work").length, 2);
+  assert.equal(asked.filter((x) => x[0] === "launch").length, 1);
+  m = (await a.architect()).moves;
+  assert.deepEqual([m.at(-1).moved, m.at(-1).already], [1, true]);
+  // Back, then gone again with nothing waiting: no move.
+  qa.sessionStatus = "running";
+  await a.watchBackups();
+  qa.sessionStatus = "exited";
+  waiting = [];
+  t += 11 * 60_000;
+  await a.watchBackups();
+  t += 11 * 60_000;
+  await a.watchBackups();
+  assert.equal(asked.filter((x) => x[1] === "move-work").length, 2);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("a copy and a backup start on the model their seat pins, not the runtime's default (a Haiku tester's copy stays on Haiku)", () => {
+  const pinned = seats.map((s) =>
+    s.logicalId === "dev.qa" ? { ...s, modelPin: "claude-haiku-5-5" } : s,
+  );
+  const run = (next) =>
+    planSteps({ rig: RIG, rigId: RIG_ID, now, next, seats: pinned, agents, specs });
+  const copy = run(
+    withPods([
+      now.pods[0],
+      { ...now.pods[1], members: [...now.pods[1].members, { id: "qa2", copyOf: "dev.qa" }] },
+    ]),
+  );
+  assert.equal(copy.ok, true, copy.why);
+  assert.equal(copy.steps[0].member.model, "claude-haiku-5-5");
+  const backup = run(withBackup());
+  assert.equal(backup.ok, true, backup.why);
+  assert.equal(backup.steps[0].pod.members[0].model, "claude-haiku-5-5");
+  // Another runtime named for the copy: the pin is that runtime's model, so it isn't carried.
+  const other = run(
+    withPods([
+      now.pods[0],
+      {
+        ...now.pods[1],
+        members: [...now.pods[1].members, { id: "qa2", copyOf: "dev.qa", runtime: "codex" }],
+      },
+    ]),
+  );
+  assert.equal(other.ok, true, other.why);
+  assert.equal(other.steps[0].member.model, undefined);
+  // An unpinned seat's copy names no model, as before.
+  assert.equal(plan(withBackup()).steps[0].pod.members[0].model, undefined);
+});
+
+test("a running rig's backup is marked as one: it names its owner, its pod stands by, and it reads standby until it's handed work", () => {
+  const live = [
+    ...seats.map((s) => ({ ...s, state: { kind: "idle" } })),
+    {
+      logicalId: "backup.dev-qa",
+      session: null,
+      runtime: "claude-code",
+      state: { kind: "unknown" },
+    },
+  ];
+  const backups = [{ backup: "backup-dev-qa@crew", owner: "dev-qa@crew", ownerKey: "dev.qa" }];
+  const t = markBackups(canvasOfRunning(RIG, live), backups);
+  const pod = t.pods.find((p) => p.id === "backup");
+  assert.equal(pod.standby, true);
+  assert.equal(pod.members[0].backupFor, "dev.qa");
+  assert.equal(t.states["backup.dev-qa"], "standby");
+  assert.equal(t.states["dev.qa"], "idle", "the owner is untouched");
+  assert.equal(t.pods.at(-1).id, "backup", "the backups' pod comes after its owners'");
+  // Started (it was handed its owner's work), it reads as it runs.
+  const up = live.map((s) =>
+    s.logicalId === "backup.dev-qa" ? { ...s, state: { kind: "working" } } : s,
+  );
+  assert.equal(markBackups(canvasOfRunning(RIG, up), backups).states["backup.dev-qa"], "working");
+  // No backups: the same team back.
+  const plain = canvasOfRunning(RIG, live);
+  assert.equal(markBackups(plain, []), plain);
+});
+
+test("a backup's move as Core answers it: the notice isn't work, the count is Core's moved rows, and a backup that came up started", async () => {
+  const { createRigArchitect } = await import("../architect.mjs");
+  const st = stageRig();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-backup2-"));
+  let t = Date.parse("2027-01-07T12:00:00Z");
+  const asked = [];
+  // What `rig queue list --destination <owner>` gives: two rows and OpenRig's roster notice (Core never moves that one).
+  const notice = {
+    qitemId: "qitem-roster-ready-924431a5cc23f6cb9a8b",
+    sourceSession: "daemon@kernel",
+  };
+  let waiting = [notice];
+  const run = async (args, o) => {
+    if (args[0] === "queue" && args[1] === "list") return { ok: true, value: waiting };
+    if (args[0] === "seat" && args[1] === "move-work" && args.includes("--dry-run"))
+      return {
+        ok: true,
+        value: {
+          source: { nodeId: "n-src" },
+          destination: { nodeId: "n-dst" },
+          members: waiting
+            .filter((r) => !String(r.qitemId).startsWith("qitem-roster-ready-"))
+            .map((r) => ({ qitemId: r.qitemId, action: { kind: "move" } })),
+          jobs: [],
+          omitted: [],
+        },
+      };
+    if (args[0] === "seat" && args[1] === "move-work") {
+      asked.push(args);
+      // Core's answer (seat.ts move-work --json): each row's outcome, and what it left out.
+      return {
+        ok: true,
+        value: {
+          ok: true,
+          outcomes: [
+            { qitemId: "q1", outcome: "moved" },
+            { qitemId: "q2", outcome: "moved" },
+          ],
+          omitted: [{ qitemId: notice.qitemId, state: "pending", reason: "information only" }],
+        },
+      };
+    }
+    if (args[0] === "launch") {
+      asked.push(args);
+      // The seat comes up, but launch answers about its startup prompt.
+      Object.assign(
+        st.live.find((s) => s.logicalId === "backup.dev-qa"),
+        { sessionStatus: "running", activityState: { display: "idle" } },
+      );
+      return {
+        ok: false,
+        answer: { error: "Input target changed while waiting; no input written." },
+      };
+    }
+    if (args[0] === "send") {
+      asked.push(args);
+      return { ok: true, value: { ok: true } };
+    }
+    return st.rig(args, o);
+  };
+  const a = createRigArchitect({ rig: run, env: { HOME: home }, now: () => t, every: () => {} });
+  const p = await a.propose("crew", {
+    id: "p1",
+    team: withBackup(),
+    reason: { line: "The tester's work waits when it's down." },
+  });
+  assert.equal((await a.accept("crew", "p1", { via: "click" }, p.proposal.hash)).ok, true);
+  st.live.push({
+    logicalId: "backup.dev-qa",
+    session: "backup-dev-qa@crew",
+    runtime: "claude-code",
+  });
+  st.live.find((s) => s.logicalId === "dev.qa").sessionStatus = "exited";
+  // Gone for 11 minutes with only the notice open: nothing for a backup.
+  await a.watchBackups();
+  t += 11 * 60_000;
+  await a.watchBackups();
+  assert.equal(asked.length, 0, "a notice alone isn't work waiting");
+  // Then real work waits: it moves, the backup comes up, and the record says 2 moved and that it started.
+  waiting = [notice, { qitemId: "q1" }, { qitemId: "q2" }];
+  await a.watchBackups();
+  const m = (await a.architect()).moves;
+  assert.equal(m.length, 1);
+  assert.deepEqual([m[0].moved, m[0].started, m[0].why], [2, true, undefined]);
+  assert.match(
+    asked.find((x) => x[0] === "send")[2],
+    /2 request\(s\) moved, and the backup started/,
+  );
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+// The backup watcher's cases: each owner and team state, and each failure, on the same staged rig.
+async function backupRig({ launch = "up", move = "ok" } = {}) {
+  const { createRigArchitect } = await import("../architect.mjs");
+  const st = stageRig();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-backup3-"));
+  const w = {
+    t: Date.parse("2027-01-07T12:00:00Z"),
+    asked: [],
+    seq: [],
+    waiting: [{ qitemId: "q1" }],
+    launch,
+    move,
+    home,
+    st,
+  };
+  const run = async (args, o) => {
+    w.seq.push(args.slice(0, 2).join(" "));
+    if (args[0] === "queue" && args[1] === "list") {
+      w.asked.push(args);
+      return { ok: true, value: w.waiting };
+    }
+    if (args[0] === "seat" && args[1] === "move-work" && args.includes("--dry-run") && w.dry) {
+      w.asked.push(["dry-run"]);
+      return w.dry();
+    }
+    if (args[0] === "seat" && args[1] === "move-work" && args.includes("--dry-run"))
+      return {
+        ok: true,
+        value: {
+          source: { nodeId: "n-src" },
+          destination: { nodeId: "n-dst" },
+          members: w.waiting
+            .filter((r) => !String(r.qitemId).startsWith("qitem-roster-ready-"))
+            .map((r) => ({ qitemId: r.qitemId, action: { kind: "move" } })),
+          jobs: [],
+          omitted: [],
+        },
+      };
+    if (args[0] === "seat" && args[1] === "move-work") {
+      w.asked.push(args);
+      if (w.move !== "ok")
+        return { ok: false, answer: { error: "seat move-work: unknown command" } };
+      const n = w.waiting.length;
+      w.waiting = [];
+      return { ok: true, value: { ok: true, moved: n } };
+    }
+    if (args[0] === "launch") {
+      w.asked.push(args);
+      if (w.launch !== "up") return { ok: false, answer: { error: "no sign-in for this runtime" } };
+      Object.assign(
+        st.live.find((s) => s.logicalId === "backup.dev-qa"),
+        { sessionStatus: "running", activityState: { display: "idle" } },
+      );
+      return { ok: true, value: { ok: true } };
+    }
+    if (args[0] === "send") {
+      w.asked.push(args);
+      return { ok: true, value: { ok: true } };
+    }
+    return st.rig(args, o);
+  };
+  w.a = createRigArchitect({ rig: run, env: { HOME: home }, now: () => w.t, every: () => {} });
+  const p = await w.a.propose("crew", {
+    id: "p1",
+    team: withBackup(),
+    reason: { line: "The tester's work waits when it's down." },
+  });
+  assert.equal((await w.a.accept("crew", "p1", { via: "click" }, p.proposal.hash)).ok, true);
+  st.live.push({
+    logicalId: "backup.dev-qa",
+    session: "backup-dev-qa@crew",
+    runtime: "claude-code",
+  });
+  for (const s of st.live)
+    if (s.logicalId !== "backup.dev-qa")
+      Object.assign(s, { sessionStatus: "running", activityState: { display: "idle" } });
+  w.qa = st.live.find((s) => s.logicalId === "dev.qa");
+  w.gone = async (mins = 11) => {
+    await w.a.watchBackups();
+    w.t += mins * 60_000;
+    await w.a.watchBackups();
+  };
+  w.count = (verb) => w.asked.filter((x) => x[0] === verb || x[1] === verb).length;
+  w.done = () => fs.rmSync(home, { recursive: true, force: true });
+  return w;
+}
+
+test("a team the person stopped never starts its backups, and an owner stopped on purpose keeps its work", async () => {
+  const w = await backupRig();
+  // The whole team stopped (for the night, or a machine back with its seats down): nothing starts.
+  for (const s of w.st.live) if (s.logicalId !== "backup.dev-qa") s.sessionStatus = "exited";
+  await w.gone(30);
+  assert.equal(w.count("launch") + w.count("move-work"), 0, "a stopped team isn't an owner gone");
+  // The team runs, and the person stops the tester on purpose: its work waits for them.
+  for (const s of w.st.live) if (s.logicalId !== "backup.dev-qa") s.sessionStatus = "running";
+  Object.assign(w.qa, { sessionStatus: "exited", intentionallyStopped: true });
+  await w.gone(30);
+  assert.equal(w.count("launch") + w.count("move-work"), 0, "stopped on purpose isn't gone");
+  // The tester exits on its own: now it's gone, and its work moves.
+  w.qa.intentionallyStopped = false;
+  await w.gone(11);
+  assert.equal(w.count("move-work"), 1);
+  assert.ok(
+    w.asked.find((x) => x[0] === "queue").includes("--all-rigs"),
+    "the owner's rows are read across rigs",
+  );
+  w.done();
+});
+
+test("a move that fails is said once and tried again later; a backup that can't start gets no work, and is tried again later", async () => {
+  const w = await backupRig({ move: "fails" });
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  await w.a.watchBackups();
+  await w.a.watchBackups();
+  assert.equal(w.count("move-work"), 1, "not every tick");
+  assert.equal(w.count("send"), 1, "the architect is told once");
+  let m = (await w.a.architect()).moves;
+  assert.deepEqual([m.length, m[0].failed, m[0].moved], [1, "move", 0]);
+  w.move = "ok";
+  w.t += 31 * 60_000;
+  await w.a.watchBackups();
+  assert.equal(w.count("move-work"), 2, "tried again after the wait");
+  w.done();
+
+  const v = await backupRig({ launch: "fails" });
+  v.qa.sessionStatus = "exited";
+  await v.gone(11);
+  await v.a.watchBackups();
+  assert.equal(v.count("launch"), 1);
+  assert.equal(v.count("move-work"), 0, "no work moves to a backup that isn't up");
+  m = (await v.a.architect()).moves;
+  assert.deepEqual([m.length, m[0].failed, m[0].why], [1, "start", "no sign-in for this runtime"]);
+  v.launch = "up";
+  v.t += 31 * 60_000;
+  await v.a.watchBackups();
+  assert.deepEqual(
+    [v.count("launch"), v.count("move-work")],
+    [2, 1],
+    "started on the retry, then the work moves",
+  );
+  v.done();
+});
+
+test("two passes at once move and start once", async () => {
+  const w = await backupRig();
+  w.qa.sessionStatus = "exited";
+  await w.a.watchBackups();
+  w.t += 11 * 60_000;
+  await Promise.all([w.a.watchBackups(), w.a.watchBackups()]);
+  assert.deepEqual([w.count("launch"), w.count("move-work")], [1, 1]);
+  w.done();
+});
+
+test("the numbers before a change are read before it runs, on the rig as it was", async () => {
+  const w = await backupRig();
+  const firstRead = w.seq.indexOf("queue list"),
+    change = w.seq.findIndex((x) => x.startsWith("import"));
+  assert.ok(firstRead >= 0 && change > firstRead, `read at ${firstRead}, change at ${change}`);
+  w.done();
+});
+
+test("a stopped owner with work waiting is marked, a backup pod with a dash is matched whole, and a bad moves line drops only itself", async () => {
+  const live = [
+    ...seats.map((s) =>
+      s.logicalId === "dev.qa"
+        ? { ...s, state: { kind: "offline", stopped: true }, work: { assigned: 2 } }
+        : { ...s, state: { kind: "idle" } },
+    ),
+    {
+      logicalId: "backup-2.dev-qa",
+      session: null,
+      runtime: "claude-code",
+      state: { kind: "unknown" },
+    },
+  ];
+  const backups = [{ backup: "backup-2-dev-qa@crew", owner: "dev-qa@crew", ownerKey: "dev.qa" }];
+  const t = markBackups(canvasOfRunning(RIG, live), backups, live);
+  const pod = t.pods.find((p) => p.id === "backup-2");
+  assert.equal(pod.standby, true);
+  assert.equal(pod.members[0].backupFor, "dev.qa");
+  assert.equal(t.states["backup-2.dev-qa"], "standby");
+  assert.equal(t.pods.flatMap((p) => p.members).find((m) => m.id === "qa").stoppedWaiting, true);
+  // Not stopped on purpose, or nothing waiting: not marked.
+  const exited = live.map((s) =>
+    s.logicalId === "dev.qa" ? { ...s, state: { kind: "offline" } } : s,
+  );
+  assert.equal(
+    markBackups(canvasOfRunning(RIG, exited), backups, exited)
+      .pods.flatMap((p) => p.members)
+      .find((m) => m.id === "qa").stoppedWaiting,
+    undefined,
+  );
+
+  const w = await backupRig();
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  fs.appendFileSync(
+    path.join(w.home, ".openrig", "rig-architect", "crew", "moves.jsonl"),
+    '{"at": cut short\n',
+  );
+  assert.equal((await w.a.architect()).moves.length, 1, "the good move still shows");
+  w.done();
+});
+
+test("a backup is started only for work Core will move: none movable is said once in Core's reasons, and nothing starts", async () => {
+  const w = await backupRig();
+  w.dry = () => ({
+    ok: true,
+    value: {
+      source: { nodeId: "n-src" },
+      destination: { nodeId: "n-dst" },
+      members: [{ qitemId: "q1", action: { kind: "skip", reason: "its wake is held" } }],
+      jobs: [],
+      omitted: [{ qitemId: "q9", state: "pending", reason: "a transfer is fenced" }],
+    },
+  });
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  await w.a.watchBackups();
+  assert.deepEqual([w.count("launch"), w.count("move-work")], [0, 0], "no start and no apply");
+  assert.equal(w.count("send"), 1, "said once");
+  const m = (await w.a.architect()).moves;
+  assert.deepEqual(
+    [m.length, m[0].failed, m[0].why],
+    [1, "none", "its wake is held; a transfer is fenced"],
+  );
+  w.done();
+});
+
+test("the apply moves exactly the dry run's plan; a running backup Core can't read the activity of isn't started again", async () => {
+  const w = await backupRig();
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  const apply = w.asked.find((x) => x[1] === "move-work");
+  assert.ok(apply.includes("--plan"), "applied with --plan");
+  assert.ok(!apply.includes("--dry-run"));
+  // The backup runs, but Core reads no activity for it: it's up by its session, so new work moves with no second start.
+  Object.assign(
+    w.st.live.find((s) => s.logicalId === "backup.dev-qa"),
+    { sessionStatus: "running", activityState: {} },
+  );
+  w.waiting = [{ qitemId: "q5" }];
+  await w.a.watchBackups();
+  assert.deepEqual([w.count("launch"), w.count("move-work")], [1, 2]);
+  w.done();
+});
+
+test("a move that fails after the backup started says the backup is running with nothing to do", async () => {
+  const w = await backupRig({ move: "fails" });
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  const m = (await w.a.architect()).moves;
+  assert.deepEqual([m[0].failed, m[0].running], ["move", true]);
+  assert.match(w.asked.find((x) => x[0] === "send")[2], /the backup is running with nothing to do/);
+  w.done();
+});
+
+test("a pod's shrink that finds it already gone ran (pod_not_found is what it was for); any other refusal stops the steps", async () => {
+  const shrink = { verb: "shrink", rigId: RIG_ID, pod: "backup", key: "backup" };
+  const gone = await applySteps([shrink], {
+    rig: RIG,
+    run: async () => ({
+      ok: false,
+      answer: { ok: false, code: "pod_not_found", error: "Pod 'backup' not found" },
+    }),
+    dir: fs.mkdtempSync(path.join(os.tmpdir(), "ra-shrink-")),
+  });
+  assert.equal(gone.ok, true);
+  const refused = await applySteps([shrink], {
+    rig: RIG,
+    run: async () => ({ ok: false, answer: { ok: false, code: "rig_busy", error: "busy" } }),
+    dir: fs.mkdtempSync(path.join(os.tmpdir(), "ra-shrink-")),
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.ran[0].why, "busy");
+});
+
+test("a removed seat comes back on Undo on the model it ran on", () => {
+  const pinned = seats.map((s) =>
+    s.logicalId === "dev.qa" ? { ...s, modelPin: "claude-haiku-5-5" } : s,
+  );
+  const p = planSteps({
+    rig: RIG,
+    rigId: RIG_ID,
+    now,
+    next: withPods([
+      now.pods[0],
+      { ...now.pods[1], members: now.pods[1].members.filter((m) => m.id !== "qa") },
+    ]),
+    seats: pinned,
+    agents,
+    specs,
+  });
+  assert.equal(p.ok, true, p.why);
+  const back = inverseSteps(p.steps, { rigId: RIG_ID });
+  assert.equal(back.steps.find((x) => x.verb === "add").member.model, "claude-haiku-5-5");
+});
+
+test("the chart's marks: an accepted change still in place stays marked however many undos and failed tries came after it", async () => {
+  const { createRigArchitect } = await import("../architect.mjs");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-inplace-"));
+  const env = { HOME: home };
+  const f = teamFiles(path.join(home, ".openrig", "rig-architect"), "crew");
+  // 1 accepted and kept; then an accepted change, its undo, another and its undo, and a failed try: 5 versions after it.
+  f.record({ at: "2027-01-01T10:00:00Z", proposal: "p1", ok: true, steps: [] });
+  f.record({ at: "2027-01-02T10:00:00Z", proposal: "p2", ok: true, undone: 3, steps: [] });
+  f.record({ at: "2027-01-02T11:00:00Z", undoes: 2, ok: true, steps: [] });
+  f.record({ at: "2027-01-03T10:00:00Z", proposal: "p3", ok: true, undone: 5, steps: [] });
+  f.record({ at: "2027-01-03T11:00:00Z", undoes: 4, ok: true, steps: [] });
+  f.record({ at: "2027-01-04T10:00:00Z", proposal: "p4", ok: false, steps: [] });
+  const a = createRigArchitect({
+    rig: async () => ({ ok: true, value: [] }),
+    env,
+    every: () => {},
+  });
+  const r = a.proposal("crew");
+  assert.equal(r.versions.length, 5, "the page's last five");
+  assert.ok(!r.versions.some((v) => v.proposal === "p1"), "the kept change isn't among them");
+  assert.deepEqual(
+    r.inPlace.map((v) => v.proposal),
+    ["p1"],
+    "but it is among the changes still in place, so the chart marks it",
+  );
+  fs.rmSync(home, { recursive: true, force: true });
 });

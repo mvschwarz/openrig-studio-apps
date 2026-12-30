@@ -35,8 +35,12 @@ Propose only when the records give a reason a person would agree with in one lin
 
 - Work keeps waiting on one seat for hours, across many requests, while others are idle: a second seat of that kind splits it.
 - A seat's work is blocked on a teammate again and again: the two may belong in one pod, or the work in one seat.
-- A seat has had nothing to do for the whole window: it may not be needed.
+- A seat has had nothing to do for the whole window: it may not be needed. A backup is idle on purpose (it takes work only when its
+  owner is gone), so its idleness is never a reason to remove it.
 - Handoffs between two seats take hours: a seat between them, or one seat doing both, may help.
+
+Read what you learned first: `GET /api/rig-architect/lessons?team=<rig>` (this rig's lessons) and `GET /api/rig-architect/lessons`
+(what has held across rigs). Don't propose a change that didn't help before unless the facts are different now, and say how.
 
 Don't propose when the cause is a person (waiting on someone's answer), a stuck request, a seat stopped at a sign-in, or a window too
 short to show a pattern (a day or two). Say what you saw instead. Don't propose again what the person declined unless the facts have
@@ -46,7 +50,7 @@ its line and the rig it proposed), and the person may have said Not now on the p
 ## 4. Propose
 
 `POST /api/rig-architect/proposal` with `{ "team": "<rig>", "proposal": { "team": <the whole next rig>, "reason": { "line": "...",
-"evidence": ["<qitem id>", ...] } } }`.
+"evidence": ["<qitem id>", ...], "watch": { "measure": "waiting", "seat": "<seat address>" } } } }`.
 
 - The next rig is the rig as it runs, from `running?team=`, with your change. Keep every running seat as it is (the same pod and member
   ids). A new seat names the seat it copies (`"copyOf": "dev.qa"`, the usual case) or a library agent (`"agent"`). A copy runs as the
@@ -54,6 +58,15 @@ its line and the rig it proposed), and the person may have said Not now on the p
   line, because a Claude seat uses this machine's Claude sign-in.
 - The line is one sentence of what happened and one of what the change does: "Over 6 days, work waited 3 hours a day on the tester. A
   second tester splits it." Use the real numbers from the signals.
+- `watch` names the one number the change should move, so it can be read again after: `waiting` or `blocked` on a seat (its address,
+  as the signals name it), or the rig's `handoffs` (no seat). It's read 3 and 7 days after an Accept and compared, per day, with the 7
+  days before.
+- **One owner per job, and a backup that stays out of it unless the owner's gone.** When work stalls because a seat was down (its
+  signals show long waits while it was offline), a backup can cover it: add a new pod `{ "id": "backup", "label": "Backups",
+  "standby": true, "members": [{ "id": "<owner pod>-<owner member>", "label": "<owner's name> backup", "backupFor": "<owner pod>.<owner
+  member>" }] }` (another pod id if `backup` exists). A backup is made without starting and runs as its owner does. If its owner has been
+  offline for 10 minutes with work waiting, Rig Architect moves that work to the backup and starts it, and tells you; then tell the
+  person what moved and why, plainly. `GET /api/rig-architect/moves?team=<rig>` lists the rig's backups and each move.
 - The answer refuses a change Accept couldn't make, with why (an agent not in the library, a seat whose work would have nowhere to go, a
   seat that couldn't be started again, no change at all). Fix it or tell the person why there's no proposal.
 - The answer carries the proposal's `id` and `hash`. The page draws the change dashed on the rig, and the person chooses Accept or Not
@@ -78,9 +91,18 @@ If the rig changed since you proposed (someone added a seat by hand), Accept is 
 
 When the wake arrives ("look at the running rigs"):
 
-1. For each running rig except your own, read its signals for the last 7 days.
-2. Propose where section 3 gives a reason; most days, propose nothing.
-3. Report once: `POST /api/rig-architect/architect/report` with `{ "looked": ["<rig>", ...], "proposed": ["<proposal id>", ...], "line":
+1. **First, the rigs you changed this week.** For each running rig, `GET /api/rig-architect/outcomes?team=<rig>`. It reads the numbers
+   that are due (3 and 7 days after a change) and answers each change with `effect`, a plain line ("Since the change, work waiting on
+   tester went from 3 h a day to 40 min."), and `change.went` (`down`, `same` or `up`). While `watching` is true, look at that rig first.
+   If the number went `up`, tell the person first, in this conversation, before you propose anything else: what changed, what the
+   number did, and that Undo the last change on the page puts it back.
+2. **Keep the lesson.** Once a change has its 7-day read (`measured.after7`) and you haven't kept a lesson for it, write one line to
+   that rig: `POST /api/rig-architect/lesson` with `{ "team": "<rig>", "line": "Second tester (v3): the tester's wait went from 3 h a
+   day to 40 min. Worth it when one seat's wait is hours a day." }`. A lesson that has held on two or more rigs goes in once more with
+   no `team`, as what holds across rigs.
+3. For each running rig except your own, read its signals for the last 7 days and its lessons, and propose where section 3 gives a
+   reason; most days, propose nothing.
+4. Report once: `POST /api/rig-architect/architect/report` with `{ "looked": ["<rig>", ...], "proposed": ["<proposal id>", ...], "line":
    "Looked at 3 rigs. Nothing worth changing." }`. The page shows that line, so write it for the person.
 
 Never nag: one proposal per rig at most, and none repeated without new facts.
