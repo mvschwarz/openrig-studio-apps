@@ -24,6 +24,7 @@ import {
   unreadableWords,
   whoDecides,
 } from "/vendor/context-architect/model.mjs?v=8c7ea49df19f8233d5a1ed6f1d4bf4b26fa9683cc18bf978cc22369329273eae";
+import { applyRoads } from "/vendor/context-architect/roads-view.mjs?v=da29c4cf184b19eebae34bef09776d9b5caaff77b71c00517222c74335df2951";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -350,7 +351,10 @@ window.addEventListener("focus", () => {
 
 // ---------------------------------------------------------------- the agent beside the app: drive and focus
 
-/** An op from the agent beside the app: show-team {team}, show-seat {seat}, open-piece {seat, order}, run-check, open-finding {id}. */
+/**
+ * An op from the agent beside the app: show-team {team}, show-seat {seat}, open-piece {seat, order}, run-check, open-finding {id}; and on
+ * the Roads view build-roads {seat}, propose-roads {seat, roads}.
+ */
 async function apply(op) {
   const k = op?.op;
   if (k === "show-team") {
@@ -385,6 +389,8 @@ async function apply(op) {
       ?.scrollIntoView({ block: "center" });
     return;
   }
+  // The Roads view's own: the missing roads, found by the app or proposed by the agent, listed for the person's one Add.
+  if (k === "build-roads" || k === "propose-roads") return applyRoads(op);
   throw new Error(`unknown op ${k}`);
 }
 

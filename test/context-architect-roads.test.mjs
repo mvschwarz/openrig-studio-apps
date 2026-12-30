@@ -15,6 +15,7 @@ import {
   listFiles,
   managedBlockAfter,
   managedBlockAt,
+  memoFs,
   reach,
   refsIn,
   resolve,
@@ -380,4 +381,43 @@ test("a web address on a page (/classic/, /team/) is no road and no broken sign;
     refsIn("The notes: `/Users/x/notes.md`.").map((r) => r.written),
     ["/Users/x/notes.md"],
   );
+});
+
+test("a relative path is tried only in the tops that hold its first folder, with the same answer as trying them all", () => {
+  const top = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "ca-bases-"));
+  const w = (p, t) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, t);
+  };
+  const [a, b, c] = ["a", "b", "c"].map((x) => path.join(top, x));
+  w(path.join(a, "notes", "x.md"), "# x\n");
+  w(path.join(b, "other", "y.md"), "# y\n");
+  w(path.join(c, "Guides", "deploy.md"), "# deploy\n");
+  fs.mkdirSync(path.join(top, "work"), { recursive: true });
+  const from = path.join(top, "work", "CLAUDE.md");
+  w(from, "# start\n");
+  const roots = [top];
+  for (const fsx of [memoFs(), undefined]) {
+    const env = { roots, bases: [b, a, c], ...(fsx ? { fsx } : {}) };
+    // In a, not b: found in a; the first folder's case doesn't matter (as on a Mac's disk).
+    assert.deepEqual(resolve({ kind: "path", written: "notes/x.md" }, from, env), {
+      kind: "file",
+      to: path.join(a, "notes", "x.md"),
+    });
+    assert.equal(
+      resolve({ kind: "path", written: "guides/deploy.md" }, from, env).to.toLowerCase(),
+      path.join(c, "Guides", "deploy.md").toLowerCase(),
+    );
+    // A .. in the middle can leave its first folder behind: tried everywhere, so it's still found from the top that holds it.
+    assert.equal(
+      resolve({ kind: "path", written: "gone/../notes/x.md" }, from, env).to,
+      path.join(a, "notes", "x.md"),
+    );
+    // Nowhere: still "couldn't follow", read from the file's own folder.
+    assert.deepEqual(resolve({ kind: "path", written: "nope/z.md" }, from, env), {
+      kind: "file",
+      to: path.join(top, "work", "nope", "z.md"),
+      reason: "unclear",
+    });
+  }
 });
