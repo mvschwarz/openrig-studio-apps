@@ -17,7 +17,7 @@ import {
   seatState,
   RIG_NAME,
   work,
-} from "../providers/studio-observatory/observatory-read.mjs";
+} from "../providers/lib/run-signals.mjs";
 import {
   stateWords,
   workingLine,

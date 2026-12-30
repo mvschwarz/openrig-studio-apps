@@ -26,7 +26,7 @@ import {
   NOT_YET,
   START_UNKNOWN,
 } from "../apps/observatory/vendor/observatory/time-model.mjs";
-import { history, outcomes } from "../providers/studio-observatory/observatory-read.mjs";
+import { history, outcomes } from "../providers/lib/run-signals.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const H = 3_600_000;

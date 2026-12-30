@@ -1,11 +1,12 @@
-// What Observatory shows, read from this machine's OpenRig through its own `rig` command: which teams run here, each seat's
-// state now, the team's coordination overhead, and what the team finished. Pure shaping lives here so tests can drive it
-// with recorded answers; observatory-server.mjs only routes requests to it.
+// A team's run signals, read from this machine's OpenRig through its own `rig` command, shared by the apps that watch or learn from how
+// a team runs (Observatory; Rig Architect). Which teams run here, each seat's state now, the team's coordination overhead, and what the
+// team finished.
+// Pure shaping lives here so tests can drive it with recorded answers; each app's provider only routes requests to it.
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 //
 // Every answer says where it came from and when it was read, and anything that couldn't be read comes back as a reason,
 // never as an empty list or a zero that looks like an answer.
-import { rigJson } from "../lib/local-daemon.mjs";
+import { rigJson } from "./local-daemon.mjs";
 
 /** `rig ps --nodes --full` slows to 5 s while a team starts (measured 12-24); the page keeps its last answer meanwhile. */
 const SLOW_READ_MS = 15_000;
