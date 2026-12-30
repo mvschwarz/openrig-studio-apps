@@ -108,6 +108,9 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
   assert.deepEqual(
     [...new Set([...page.matchAll(/postJson\(`\$\{API\}\/([a-z/-]+)`/g)].map((m) => m[1]))].sort(),
     [
+      "architect/list/done",
+      "architect/look",
+      "architect/start",
       "road/apply",
       "road/apply-many",
       "road/gain",
@@ -117,6 +120,16 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
       "road/undo-many",
     ],
   );
+  // The architect's card starts it and asks it to look (the person's clicks), and says when the person is done with its list. It
+  // never sends a list itself (only the architect does) and never writes: its list opens in the same review, written only by Add.
+  assert.doesNotMatch(page, /\$\{API\}\/architect\/roads/);
+  const card = page.slice(
+    page.indexOf("function drawArchitect"),
+    page.indexOf("async function architectListDone"),
+  );
+  assert.doesNotMatch(card, /apply|undo/);
+  assert.match(card, /proposeRoads\(g\.list\.roads, "architect"\)/);
+  assert.match(page, /if \(many\.by === "architect"\) architectListDone\(\);/);
   assert.match(page, /fetch\("\/api\/focus"/);
   assert.doesNotMatch(page, /repair/);
   // The verdicts are short, and "broken" is said only with a sign.
@@ -470,7 +483,7 @@ test("Build me the roads: each box is named by where it goes and its line; an Un
   assert.match(page, /\$\("many-next"\)\?\.remove\(\);\s*focus\(\);/);
   assert.match(
     page,
-    /\$\("many-not"\)\.addEventListener\("click", \(\) => \{\s*setReview\(""\);\s*showHeld\(\);/,
+    /\$\("many-not"\)\.addEventListener\("click", \(\) => \{\s*setReview\(""\);\s*if \(by === "architect"\) architectListDone\(\);\s*showHeld\(\);/,
   );
   assert.equal([...page.matchAll(/\$\{heldButton\(\)\}/g)].length, 2, "after Add and after Undo");
   assert.equal(

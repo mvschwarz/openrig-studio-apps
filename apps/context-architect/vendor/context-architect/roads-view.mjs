@@ -11,7 +11,7 @@ import {
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=1e7e7d964a9e270a083866e4314b890b1efb3389fbf82bf1ec76988af8a9e09d";
+} from "/vendor/context-architect/roads-model.mjs?v=6a3ab77939ff8c8abf1e7e0849bb26cf4d833392034476ff9ea3ca30aba90eb0";
 import {
   areaSvg,
   routeSvg,
@@ -186,6 +186,7 @@ async function pick(session) {
   drawTries(s.tries ?? []);
   drawPlaces();
   drawLists();
+  drawArchitect();
   focus();
 }
 
@@ -461,6 +462,74 @@ async function offerRoad(target) {
   if (g.ok) offerChange({ kind: "road", file: g.file, afterLine: g.afterLine, text: g.text });
 }
 
+// ---------------------------------------------------------------- the architect
+
+/** The app's own agent, as the provider last said: whether it runs, its seat, its last walk, and the list it left for the person. */
+const arch = { state: /** @type {any} */ (null), timer: /** @type {any} */ (0) };
+
+/** Read the architect again and draw its card; while it's starting, again in a few seconds. */
+async function readArchitect() {
+  const a = await getJson(`${API}/architect`);
+  arch.state = a;
+  drawArchitect();
+  clearTimeout(arch.timer);
+  if (a.ok && a.state === "starting") arch.timer = setTimeout(readArchitect, 4000);
+}
+
+/** The architect's card: Start (the person's click), its state and how any agent asks it, Look now, and its list. */
+function drawArchitect() {
+  const el = $("road-architect");
+  const a = arch.state;
+  if (!el) return;
+  if (!a || !a.ok) {
+    el.innerHTML = a ? `<p class="muted">${esc(say(a))}</p>` : "";
+    return;
+  }
+  const said = `<span id="arch-said" class="muted" aria-live="polite"></span>`;
+  const head =
+    a.state === "running"
+      ? `<p><strong>${esc(W.archRunning)}</strong> ${esc(a.needs ? W.archNeeds[a.needs] : W.archAsk(a.seat))}</p>${a.last ? `<p class="muted">${esc(W.archLast(a.last.line))}</p>` : ""}<p><button class="ca-btn" id="arch-look" type="button">${esc(W.archLook)}</button> ${said}</p>`
+      : a.state === "starting"
+        ? `<p class="muted">${esc(W.archStarting)}</p>`
+        : `<p>${esc(a.failed ? W.archFailed(a.failed.why) : a.state === "stopped" ? W.archStopped : W.archAbsent)}</p><p><button class="ca-go" id="arch-start" type="button">${esc(W.archStart)}</button> ${said}</p>`;
+  const l = a.list;
+  const list = !l
+    ? ""
+    : l.session === st.agent
+      ? `<p>${esc(W.archList(l.roads))} <button class="ca-go" id="arch-review" type="button">${esc(W.archReview)}</button></p>`
+      : `<p class="muted">${esc(W.archListFor(l.roads, String(l.session).split("@")[0]))} <button class="ca-btn" id="arch-open" type="button">${esc(W.archOpen)}</button></p>`;
+  el.innerHTML = head + list;
+  $("arch-start")?.addEventListener("click", async () => {
+    /** @type {HTMLButtonElement} */ ($("arch-start")).disabled = true;
+    const r = await postJson(`${API}/architect/start`, {});
+    if (!r.ok) {
+      $("arch-said").textContent = say(r);
+      /** @type {HTMLButtonElement} */ ($("arch-start")).disabled = false;
+      return;
+    }
+    readArchitect();
+  });
+  $("arch-look")?.addEventListener("click", async () => {
+    const r = await postJson(`${API}/architect/look`, {});
+    $("arch-said").textContent = !r.ok ? say(r) : r.already ? W.archAlready : W.archAsked;
+  });
+  // The architect's list opens in the same review as any list: checked again now, and written only by the person's Add.
+  $("arch-review")?.addEventListener("click", async () => {
+    const g = await getJson(`${API}/architect/list`);
+    if (g.ok && g.list?.session === st.agent) proposeRoads(g.list.roads, "architect");
+  });
+  $("arch-open")?.addEventListener("click", async () => {
+    await pick(l.session);
+    drawArchitect();
+  });
+}
+
+/** The person is done with the architect's list (added, or Not now): it leaves the card. */
+async function architectListDone() {
+  await postJson(`${API}/architect/list/done`, {});
+  readArchitect();
+}
+
 // ---------------------------------------------------------------- "Build me the roads"
 
 /** The road list on screen: each road as checked, and who proposed it (this app, or the agent beside it). */
@@ -607,6 +676,7 @@ async function proposeRoads(roads, by, ticks = []) {
   if (!allTicked) weigh();
   $("many-not").addEventListener("click", () => {
     setReview("");
+    if (by === "architect") architectListDone();
     showHeld();
   });
   add.addEventListener("click", () => writeRoads(ticked()));
@@ -628,6 +698,7 @@ async function writeRoads(ids) {
     if (again) again.disabled = false;
     return ($("many-said").textContent = say(a));
   }
+  if (many.by === "architect") architectListDone();
   const refused = a.refused.map((r) => {
     const road = many.roads.find((x) => x.id === r.id);
     return `<li>${esc(W.manyRefused(shortName(road?.file ?? ""), r.detail))}</li>`;
@@ -708,4 +779,9 @@ export function start() {
     if (words && st.agent) ask(words);
   });
   loadAgents();
+  readArchitect();
+  // A list the architect leaves while the page is open shows within half a minute (never while the page is hidden).
+  setInterval(() => {
+    if (!document.hidden) readArchitect();
+  }, 30_000);
 }
