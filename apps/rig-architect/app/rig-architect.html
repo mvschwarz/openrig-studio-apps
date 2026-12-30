@@ -86,7 +86,15 @@
   .st-ready, .st-ready.lead { box-shadow:inset 0 0 0 1.5px var(--c-ok); } .st-ready .ra-st { color:var(--c-ok); }
   .st-attention { box-shadow:inset 0 0 0 1.5px var(--c-warn); }
   .st-failed { box-shadow:inset 0 0 0 1.5px var(--c-bad); } .st-failed .ra-st { color:var(--c-bad); }
+  /* A running team's seats, in Agents' colours: working green, at a prompt amber, offline dim. */
+  .st-working, .st-working.lead { box-shadow:inset 0 0 0 1.5px var(--c-ok); } .st-working .ra-st { color:var(--c-ok); }
+  .st-prompt, .st-asked { box-shadow:inset 0 0 0 1.5px var(--c-warn); } .st-prompt .ra-st, .st-asked .ra-st { color:var(--c-warn); }
+  .st-offline { opacity:.55; }
   .gc-node.selected { box-shadow:inset 0 0 0 2px var(--c-text); }
+  /* A proposed change: an added or moved seat dashed in the signal colour, a seat that stops struck through. */
+  .gc-node.ra-add, .gc-node.ra-moved { box-shadow:none; outline:1.5px dashed var(--c-signal); outline-offset:-1px; background:color-mix(in srgb, var(--c-signal) 8%, var(--or-raised, #1f1f1c)); }
+  .gc-node.ra-add .ra-st, .gc-node.ra-moved .ra-st { color:var(--c-signal); }
+  .gc-node.ra-gone { opacity:.5; } .gc-node.ra-gone .gc-name { text-decoration:line-through; }
   @keyframes pulse { 50% { background:color-mix(in srgb, var(--c-warn) 12%, var(--or-raised, #1f1f1c)); } }
   /* What just changed, said where the person is looking. */
   .said { position:absolute; z-index:4; left:50%; bottom:20px; transform:translateX(-50%); max-width:min(560px, calc(100% - 380px)); padding:10px 16px; border-radius:8px; background:var(--or-popover, #1d1d1a);
@@ -99,6 +107,7 @@
   #begin { padding:48px 40px 40px; max-width:1160px; margin:0 auto; }
   #begin h1 { margin:0 0 6px; font-size:28px; line-height:36px; font-weight:500; letter-spacing:-.01em; }
   #begin > p { margin:0 0 28px; color:var(--c-muted); font-size:15px; line-height:22px; }
+  #begin h2 { margin:40px 0 6px; font-size:20px; line-height:28px; font-weight:500; }
   .picks { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:16px; }
   .pick { display:flex; flex-direction:column; gap:4px; padding:0 0 16px; font:inherit; color:inherit; text-align:left; cursor:pointer; border:0; border-radius:8px; background:var(--c-panel); box-shadow:inset 0 0 0 1px var(--or-card-ring, #2e2e2a); transition:box-shadow .15s, background .15s; }
   .pick:hover { box-shadow:inset 0 0 0 1px var(--c-signal); background:var(--or-raised, #1f1f1c); }
@@ -127,17 +136,17 @@
 </head>
 <body class="or-app">
 <header class="top">
-  <h1 id="teamname">New team</h1>
+  <h1 id="teamname">New rig</h1>
   <span class="meta" id="teamline"></span>
   <div class="tabs" role="group" aria-label="View">
-    <button class="btn" type="button" id="new" hidden>New team</button>
-    <button class="btn" type="button" data-tab="team" aria-pressed="true">Team</button>
+    <button class="btn" type="button" id="new" hidden>New rig</button>
+    <button class="btn" type="button" data-tab="team" aria-pressed="true">Rig</button>
     <button class="btn" type="button" data-tab="library" aria-pressed="false">Library</button>
   </div>
 </header>
 <section id="begin" hidden></section>
 <main id="team">
-  <div class="gc-canvas" id="canvas" tabindex="0" role="group" aria-label="The team as a diagram: its lead, its pods and their agents">
+  <div class="gc-canvas" id="canvas" tabindex="0" role="group" aria-label="The rig as a diagram: its lead, its pods and their agents">
     <div class="gc-stage" id="stage"></div>
     <div class="said" id="said" role="status"></div>
     <div class="gc-ctl" role="group" aria-label="Zoom">
@@ -158,7 +167,7 @@
 </section>
 <script type="module">
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
-import { applyOp, rigTitle, seatName, teamTitle, restartsWhich, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, signIns, starters, withRuntime, watchable, RUNTIME_WORD, STATE_WORD } from "/vendor/rig-architect/view.js?v=6b9416b3d9b31ac4e45e4f2f1b4cddcada0c5b60709a648431bba641c61bbc7c";
+import { applyOp, rigTitle, seatName, teamTitle, restartsWhich, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, runLine, signIns, starters, stateWord, teamDiff, withCopies, withRemoved, withRuntime, watchable, RUNTIME_WORD } from "/vendor/rig-architect/view.js?v=88f139ebb846fe7881aeffcb8fcc32f8ca65cefa5c36952cd52cc1fb17e6134f";
 
 const SURFACE = "rig-architect";
 const $ = (id) => document.getElementById(id);
@@ -166,7 +175,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, ok: false, why: "This Studio didn't answer." }; } };
 const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true, last: null, said: "", folder: "", ownFolder: false, folderWhy: "", watch: false };
+const state = { team: null, library: null, states: {}, fresh: new Set(), selected: "", problems: [], rename: "", ready: false, start: null, confirming: false, notes: [], loading: true, last: null, said: "", folder: "", ownFolder: false, folderWhy: "", watch: false, running: null, watching: "", proposal: null, versions: [], changing: false, changed: "" };
 const FOLDER_KEY = "rig-architect.folder";
 try { state.folder = localStorage.getItem(FOLDER_KEY) ?? ""; } catch { /* no storage: typed each time */ }
 
@@ -174,8 +183,9 @@ try { state.folder = localStorage.getItem(FOLDER_KEY) ?? ""; } catch { /* no sto
 let checkTimer = 0;
 // quiet: the note goes in Changes only, not the pop-up (a team picked from the library: nothing has happened yet).
 function setTeam(team, note, quiet = false) {
+  stopWatching();
   // A team that can't be drawn (a malformed op, or a saved canvas from a bad write) is said, never drawn: the page keeps working.
-  if (team && !drawable(team)) { state.notes = ["That team couldn't be drawn: its pods and seats aren't lists.", ...state.notes].slice(0, 8); draw(); return; }
+  if (team && !drawable(team)) { state.notes = ["That rig couldn't be drawn: its pods and seats aren't lists.", ...state.notes].slice(0, 8); draw(); return; }
   const prev = state.team;
   state.team = team;
   const line = note || changeNote(prev, team);
@@ -203,7 +213,7 @@ async function check() {
   // A newer team (or a newer check) came while this one was out: its answer is about a team that's no longer drawn.
   if (seq !== checkSeq || state.team !== team) return;
   state.checking = false;
-  state.problems = c.ok ? c.problems ?? [] : [c.why || "OpenRig couldn't check this team just now."];
+  state.problems = c.ok ? c.problems ?? [] : [c.why || "OpenRig couldn't check this rig just now."];
   state.rename = c.ok && typeof c.rename === "string" ? c.rename : "";
   state.ready = !!c.ready;
   // The name is taken by this very team, started from here and stopped since: it's the same rig, to start again (as after a reload).
@@ -224,6 +234,7 @@ let undoCanvas = () => {};
 // While a start is still running, a seat OpenRig briefly reads as needing the person or failed is usually still on its way up (it
 // settles in seconds); it shows Starting until the start has ended, so the canvas never flashes a failure that then fixes itself.
 function shownStates() {
+  if (state.watching) return state.team?.states ?? {};
   if (!state.start || state.start.ended) return state.states;
   // "stopped" too: while a new rig is imported OpenRig reads it as stopped for a moment, before its seats launch.
   return Object.fromEntries(Object.entries(state.states).map(([k, v]) => [k, v === "attention" || v === "failed" || v === "stopped" ? "starting" : v]));
@@ -247,7 +258,11 @@ function drawCanvas() {
   const stage = $("stage"), states = shownStates();
   if (!state.team) { stage.innerHTML = ""; drawn = ""; return; }
   const parts = state.library?.parts ?? [], room = $("canvas").clientHeight;
-  const plain = canvasHtml(state.team, { parts, room });
+  // A running team with an open proposal: the proposal's team, with the seats it stops kept in place to be struck through.
+  const next = state.watching && state.proposal ? withCopies(state.proposal.team, state.team) : null;
+  const diff = next ? teamDiff(state.team, next) : null;
+  const shown = diff ? withRemoved(state.team, next, diff) : state.team;
+  const plain = canvasHtml(shown, { parts, room, diff });
   if (plain !== drawn) {
     const was = new Map([...stage.querySelectorAll("[data-seat]")].map((n) => [n.dataset.seat, n]));
     const from = new Map([...was].map(([k, n]) => [k, [n.offsetLeft, n.offsetTop]]));
@@ -272,8 +287,9 @@ function drawCanvas() {
   const lit = litPods(state.team, states);
   for (const n of stage.querySelectorAll("[data-seat]")) {
     const k = n.dataset.seat;
-    n.className = cardClass(k, { lead: n.classList.contains("lead"), states, fresh: state.fresh, selected: state.selected });
-    n.querySelector("[data-st]").textContent = states[k] ? STATE_WORD[states[k]] ?? states[k] : n.classList.contains("lead") ? "Lead" : "";
+    n.className = cardClass(k, { lead: n.classList.contains("lead"), states, fresh: state.fresh, selected: state.selected, diff });
+    // A proposed change's mark says itself over the seat's state ("Stops", "Added").
+    if (!n.dataset.mark) n.querySelector("[data-st]").textContent = states[k] ? stateWord(states[k]) : n.classList.contains("lead") ? "Lead" : "";
   }
   for (const p of stage.querySelectorAll("path.lit")) p.classList.toggle("on", lit.has(p.dataset.pod));
 }
@@ -282,16 +298,25 @@ function drawBegin() {
   $("begin").hidden = !show;
   if (!show) return;
   const picks = starters(state.library);
-  $("begin").innerHTML = `<h1>What should your team do?</h1><p>Pick a team that already works, then make it yours. Nothing starts until you say so.</p>`
-    + (state.libraryWhy ? `<p>${esc(state.libraryWhy)}</p>` : !state.library ? `<p class="meta">Reading OpenRig's teams…</p>` : "")
+  // Your teams first, as they run: each drawn small with what its agents are doing now. Starting a new one is below.
+  const live = (state.running ?? []).filter((t) => t.running && drawable(t.team) && t.team.pods.length);
+  const yours = live.length
+    ? `<h1>Your rigs</h1><p>Running on this machine now. Open one to see what each agent is doing.</p>`
+      + `<div class="picks">${live.map((t) => `<button class="pick" type="button" data-watch="${esc(t.name)}">${miniTeam(t.team)}<b>${esc(teamTitle(t.team))}</b>${t.proposal ? `<span class="n" style="color:var(--c-signal)">A change to consider</span>` : ""}<span class="n">${esc(runLine(t.team))}</span></button>`).join("")}</div>`
+    : "";
+  const reading = state.running === null ? `<p class="meta">Reading the rigs running here…</p>` : state.runningWhy ? `<p class="meta">${esc(state.runningWhy)}</p>` : "";
+  $("begin").innerHTML = yours + (live.length ? `<h2>Start a new rig</h2>` : `<h1>What should this rig do?</h1>${reading}`)
+    + `<p>Pick a rig that already works, then make it yours. Nothing starts until you say so.</p>`
+    + (state.libraryWhy ? `<p>${esc(state.libraryWhy)}</p>` : !state.library ? `<p class="meta">Reading OpenRig's rigs…</p>` : "")
     + `<div class="picks">${picks.map((p) => `<button class="pick" type="button" data-use="${esc(p.rig)}">${miniTeam(p.team)}<b>${esc(p.title)}</b><span>${esc(p.line)}</span><span class="n">${esc(headcount(p.team).count)}: ${esc(headcount(p.team).on)}</span></button>`).join("")}</div>`
     + (state.last ? `<p style="margin-top:24px"><button class="link" type="button" data-back>Back to ${esc(teamTitle(state.last))}</button></p>` : "");
 }
 function draw() {
   const t = state.team;
-  $("teamname").textContent = t ? teamTitle(t) : "New team";
+  $("teamname").textContent = t ? teamTitle(t) : "New rig";
   $("teamline").textContent = t?.summary ?? ""; $("teamline").title = t?.summary ?? "";
   $("new").hidden = !t;
+  $("new").textContent = state.watching ? "Your rigs" : "New rig";
   $("team").hidden = !t || !$("library").hidden;
   drawBegin();
   drawCanvas();
@@ -309,6 +334,8 @@ function seatLabel(key) {
   return (typeof m?.label === "string" && m.label.trim()) || (p ? `${id} in ${p.label || p.id}` : key);
 }
 const AGENTS_LINK = `<a href="/agents" target="_top">Agents</a>`;
+// Agents showing just this rig (the address Studio's own sidebar gives a rig on this machine), so its seats aren't among every agent.
+const rigAgentsHref = (name) => `/agents?in=${encodeURIComponent(`rig:here|${name}`)}`;
 function drawSeat() {
   const s = seats().find((m) => m.key === state.selected);
   $("seat").hidden = !s;
@@ -319,15 +346,15 @@ function drawSeat() {
   $("seatjob").textContent = part?.job ?? "";
   // Before the team starts, what a seat runs on is the person's choice: every starter has a Codex seat, and a machine may have only
   // its Claude sign-in (or only Codex). Once started, it's a fact of the running team.
-  const runsOn = state.start ? esc(RUNTIME_WORD[s.runtime] ?? s.runtime)
+  const runsOn = state.start || state.watching ? esc(RUNTIME_WORD[s.runtime] ?? s.runtime ?? "")
     : `<span class="runs" role="group" aria-label="Runs on">${Object.entries(RUNTIME_WORD).map(([rt, w]) =>
       `<button class="btn" type="button" data-runtime="${esc(rt)}" aria-pressed="${s.runtime === rt}">${esc(w)}</button>`).join("")}</span>`;
-  $("seatinfo").innerHTML = [["Called", esc(`${s.id}, in ${s.podLabel}`)], ["Runs on", runsOn],
-    ["Comes from", esc(s.from ? `the public ${s.from} rig` : "added here")], ...(st ? [["Now", esc(STATE_WORD[st])]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
+  $("seatinfo").innerHTML = [["Called", esc(`${s.id}, in ${s.podLabel}`)], ...(s.runtime ? [["Runs on", runsOn]] : []),
+    ...(state.watching ? [] : [["Comes from", esc(s.from ? `the public ${s.from} rig` : "added here")]]), ...(st ? [["Now", esc(stateWord(st))]] : [])].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
 }
 function drawProblems() {
   // Once this team is starting, its own rig is on the machine: the list is about starting it, so it steps aside.
-  if (state.start) { $("problemsbox").hidden = true; return; }
+  if (state.start || state.watching) { $("problemsbox").hidden = true; return; }
   $("problemsbox").hidden = !state.problems.length;
   $("problems").innerHTML = state.problems.map((p) => `<li>${esc(p)}</li>`).join("")
     + (state.rename ? `<li class="fix"><button class="btn" type="button" data-rename="${esc(state.rename)}">Name it ${esc(state.rename)}</button></li>` : "");
@@ -359,6 +386,22 @@ function leadListed(session) {
 function drawStart() {
   const t = state.team, s = state.start, el = $("start");
   if (!t) { el.innerHTML = ""; delete el.dataset.key; return; }
+  if (state.watching) {
+    const pr = state.proposal, last = (state.versions ?? []).findLast((v) => v.proposal && !v.undone);
+    const change = pr ? changeNote(t, pr.team) : "";
+    const proposed = pr
+      ? `<div class="ask"><h2>A change to consider</h2><p>${esc(pr.reason?.line ?? "")}</p>${change ? `<p class="meta">${esc(change)}</p>` : ""}`
+        + `<div class="row"><button class="btn primary" type="button" data-act="accept" ${state.changing ? "disabled" : ""}>Accept</button><button class="btn" type="button" data-act="decline" ${state.changing ? "disabled" : ""}>Not now</button></div></div>`
+      : "";
+    // Who made the last change, as it was recorded: the person's own words when they accepted it in the chat beside the app.
+    const how = !state.changed && last?.accepted?.via === "chat" ? `Accepted by ${last.accepted.by} in chat: “${last.accepted.words}”` : "";
+    const made = state.changed || how ? `<p class="note" role="status">${esc(state.changed || how)}</p>` : "";
+    const undo = !pr && last ? `<button class="btn" type="button" data-act="undo" ${state.changing ? "disabled" : ""}>Undo the last change</button>` : "";
+    el.innerHTML = proposed + made + undo + `<div class="ask"><h2>Running on this machine</h2><p class="meta">${esc(runLine(t))}</p><a class="btn${pr ? "" : " primary"}" href="${esc(rigAgentsHref(t.name))}" target="_top">Open this rig in Agents</a>`
+      + (state.watch ? `<p class="meta"><a href="/apps/observatory" target="_top">Watch it work in Observatory</a></p>` : "")
+      + (state.runWhy ? `<p class="meta">${esc(state.runWhy)}</p>` : "") + `</div>`;
+    return;
+  }
   const all = seats(), n = all.length, shown = shownStates();
   const bar = `<div class="bar" aria-hidden="true">${all.map((x) => `<i class="${esc(shown[x.key] ?? "")}"></i>`).join("")}</div>`;
   const up = Object.values(state.states).filter((x) => x === "ready").length;
@@ -368,7 +411,7 @@ function drawStart() {
     && Object.values(state.states).some((x) => x !== "ready" && x !== "attention" && x !== "failed" && x !== "stopped");
   if (s && (!s.ended || settling)) {
     // The clock ticks on its own (tick): redrawing this block each second would restart its bar.
-    const html = `<div class="ask"><h2>Starting your team</h2><span class="big" data-clock>${clock(Date.now() - s.at)}</span>${bar}<p class="meta">${up} of ${n} running</p></div>`;
+    const html = `<div class="ask"><h2>Starting your rig</h2><span class="big" data-clock>${clock(Date.now() - s.at)}</span>${bar}<p class="meta">${up} of ${n} running</p></div>`;
     const key = `${up}|${all.map((x) => shown[x.key]).join()}`;
     if (el.dataset.key !== key) { el.dataset.key = key; el.innerHTML = html; }
     return;
@@ -388,9 +431,9 @@ function drawStart() {
     // own start and end (its check before the start, and the agents' last seconds, aren't in it).
     if (s.here && !s.doneAt) s.doneAt = Date.now();
     const took = s.here ? s.doneAt - s.at : s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0;
-    el.innerHTML = `<div class="ask"><h2>Your team is running</h2>${took > 0 ? `<span class="big"><small>Started in</small> ${clock(took)}</span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
+    el.innerHTML = `<div class="ask"><h2>Your rig is running</h2>${took > 0 ? `<span class="big"><small>Started in</small> ${clock(took)}</span>` : ""}${bar}<p class="meta">${n} agents up${s.folder ? `, working in ${esc(s.folder)}` : ""}.</p>`
       + (session && !leadListed(session) ? `<button class="btn primary" type="button" disabled>Give the lead its first task</button><p class="meta">Studio is adding ${esc(teamTitle(t))} to Agents. It takes a few seconds.</p>`
-        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">${slow.has(session) ? "Studio may take a moment more to list it. If its page says so, look again shortly. " : ""}The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="/agents" target="_top">Open your team in Agents</a>`)
+        : session ? `<a class="btn primary" href="/agents/${encodeURIComponent(session)}" target="_top">Give the lead its first task</a><p class="meta">${slow.has(session) ? "Studio may take a moment more to list it. If its page says so, look again shortly. " : ""}The whole team is in ${AGENTS_LINK}.</p>` : `<a class="btn primary" href="${esc(rigAgentsHref(t.name))}" target="_top">Open your rig in Agents</a>`)
       // Observatory opens on the team started last, so this lands on the team just started: who's working, what coordinating costs, what got done.
       + (state.watch ? `<p class="meta"><a href="/apps/observatory" target="_top">Watch it work in Observatory</a></p>` : "") + `</div>`;
     return;
@@ -421,11 +464,11 @@ function drawStart() {
           + (state.folderWhy ? `<span class="err" role="alert">${esc(state.folderWhy)}</span>` : `<span class="hint">A folder on this machine. They can read and change what's in it, and OpenRig adds its notes for them there (CLAUDE.md, AGENTS.md, .claude/, .codex/). What's already there stays.</span>`)
           + `</label><button class="link" type="button" data-act="own">No project yet? Use an empty folder</button>`)
       + `<div><b>${esc(headcount(t).on)}</b><br><span class="meta">They use this machine's ${esc(signIns(t))} sign-in${signIns(t).includes(" and ") ? "s" : ""}, so their work counts toward ${signIns(t).includes(" and ") ? "those plans" : "that plan"}.</span></div>`
-      + `<div class="row"><button class="btn primary" type="button" data-act="go" ${ready ? "" : "disabled"}>Start the team</button><button class="btn" type="button" data-act="keep">Keep editing</button></div></div>`;
+      + `<div class="row"><button class="btn primary" type="button" data-act="go" ${ready ? "" : "disabled"}>Start the rig</button><button class="btn" type="button" data-act="keep">Keep editing</button></div></div>`;
     return;
   }
-  el.innerHTML = `<div class="ask"><div><h2>${esc(headcount(t).count)}</h2><span class="meta">${esc(headcount(t).on)}</span></div><button class="btn primary" type="button" data-act="ask" ${state.ready ? "" : "disabled"}>Start this team</button>`
-    + (state.ready ? "" : `<p class="meta">${state.checking ? "Checking this team…" : "It can start once the list below is clear."}</p>`) + `</div>`;
+  el.innerHTML = `<div class="ask"><div><h2>${esc(headcount(t).count)}</h2><span class="meta">${esc(headcount(t).on)}</span></div><button class="btn primary" type="button" data-act="ask" ${state.ready ? "" : "disabled"}>Start this rig</button>`
+    + (state.ready ? "" : `<p class="meta">${state.checking ? "Checking this rig…" : "It can start once the list below is clear."}</p>`) + `</div>`;
 }
 
 // ---- starting (only ever the person's own click)
@@ -509,6 +552,7 @@ $("start").addEventListener("click", (e) => {
   else if (act === "keep") { state.confirming = false; drawStart(); }
   else if (act === "go") startTeam();
   else if (act === "again") startTeam({ again: true });
+  else if (act === "accept" || act === "decline" || act === "undo") changeTeam(act);
 });
 $("start").addEventListener("input", (e) => {
   if (e.target.id !== "folder") return;
@@ -519,6 +563,8 @@ $("start").addEventListener("input", (e) => {
 });
 $("start").addEventListener("keydown", (e) => { if (e.target.id === "folder" && e.key === "Enter" && state.folder.trim()) startTeam(); });
 $("new").addEventListener("click", () => {
+  // From a running team: back to your teams; the design saved for the agent beside the app stays as it was.
+  if (state.watching) { stopWatching(); state.team = null; state.selected = ""; draw(); loadRunning(); return; }
   state.last = state.team; dropStart(); state.confirming = false; state.selected = ""; state.notes = [];
   setTeam(null, " "); state.notes = []; draw();
 });
@@ -530,6 +576,8 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
 });
 function use(e) {
   if (e.target.closest("[data-back]")) { const t = state.last; state.last = null; resume(t); return; }
+  const watching = e.target.closest("[data-watch]")?.dataset.watch;
+  if (watching) { watch(watching); return; }
   const name = e.target.closest("[data-use]")?.dataset.use;
   const rig = state.library?.rigs?.find((r) => r.name === name);
   if (!rig) return;
@@ -540,6 +588,71 @@ function use(e) {
 }
 $("library").addEventListener("click", use);
 $("begin").addEventListener("click", use);
+
+// ---- your teams, as they run (drawn as they are, never started or changed from here)
+let runTimer = 0, listTimer = 0, runGen = 0;
+async function loadRunning() {
+  clearTimeout(listTimer);
+  const r = await api("/api/rig-architect/running");
+  // A Studio without this read (an older provider) or a failed read shows no teams, never an error: starting a new one still works.
+  // A failed read keeps the last list; with none, the first screen says the teams couldn't be read, never that there are none.
+  if (r.ok && Array.isArray(r.teams)) { state.running = r.teams; state.runningWhy = ""; }
+  else if (!state.running?.length) { state.running = []; state.runningWhy = r.status === 404 ? "" : "Your rigs couldn't be read just now. This page tries again in a minute."; }
+  if (!state.team) drawBegin();
+  // While the first screen shows, what each team is doing is read again now and then (every team's seats is a long read on a big
+  // machine, so not often).
+  listTimer = setTimeout(() => { if (!state.team && $("library").hidden) loadRunning(); }, 60000);
+}
+function stopWatching() { if (!state.watching) return; state.watching = ""; state.runWhy = ""; state.proposal = null; state.versions = []; state.changed = ""; runGen++; clearTimeout(runTimer); }
+function watch(name) {
+  const listed = (state.running ?? []).find((t) => t.name === name);
+  if (!listed) return;
+  if (state.team && !state.watching) state.last = state.team;
+  dropStart(); state.confirming = false; state.notes = []; state.said = ""; state.selected = "";
+  state.team = listed.team; state.watching = name; state.runWhy = "";
+  draw(); followRun();
+}
+async function followRun() {
+  clearTimeout(runTimer);
+  if (!state.watching) return;
+  const gen = runGen, name = state.watching;
+  const [r, pr] = await Promise.all([api(`/api/rig-architect/running?team=${encodeURIComponent(name)}`), api(`/api/rig-architect/proposal?team=${encodeURIComponent(name)}`)]);
+  if (gen !== runGen || state.watching !== name) return;
+  // The open proposal (from the agent beside the app, or one saved before a reload), read with the team so both draw together.
+  // A new proposal: what the last change said steps aside for it.
+  if (pr.ok) { if (pr.proposal && pr.proposal.id !== state.proposal?.id) state.changed = ""; state.proposal = pr.proposal ?? null; state.versions = pr.versions ?? []; }
+  if (r.ok && drawable(r.team)) {
+    if (!r.team.pods.length) state.runWhy = `${teamTitle(state.team)} has no agents running on this machine now.`;
+    else {
+      // The label comes with the list (the team's own read doesn't carry it); a seat added or removed redraws the cards.
+      state.team = { ...r.team, ...(state.team?.label ? { label: state.team.label } : {}) };
+      state.runWhy = "";
+    }
+  } else state.runWhy = "OpenRig didn't answer just now; this is what each agent was doing when it last did.";
+  draw();
+  runTimer = setTimeout(followRun, 5000);
+}
+
+// A step's seat as the canvas shows it: "Tester 2 (qa2)", from the proposal's team or the rig now.
+function stepSeat(key, pr) {
+  const [pod, id] = String(key ?? "").split(".");
+  const m = [pr?.team, state.team].flatMap((t) => t?.pods ?? []).find((p) => p.id === pod)?.members?.find((x) => x.id === id);
+  return m ? `${seatName(m)} (${m.id})` : String(key ?? "");
+}
+// A proposal is changed only by the person's own click: Accept makes it with Core's own commands, Not now closes it, Undo puts the
+// last change back. What happened is said in the panel, step by step when one failed.
+async function changeTeam(act) {
+  const name = state.watching, pr = state.proposal;
+  if (!name || state.changing) return;
+  state.changing = true; state.changed = act === "decline" ? "" : act === "undo" ? "Putting the last change back…" : "Making the change…"; drawStart();
+  // Accept names exactly what was drawn (its hash) and says it was the person's click.
+  const r = await post(`/api/rig-architect/${act}`, { team: name, ...(pr && act !== "undo" ? { id: pr.id } : {}), ...(act === "accept" ? { hash: pr.hash, accepted: { via: "click" } } : {}) });
+  state.changing = false;
+  const failed = (r.ran ?? []).find((x) => !x.ok);
+  state.changed = act === "decline" ? "" : r.ok ? (act === "undo" ? "Undone. The rig is back as it was before that change." : "Done. The rig is changing now, and new seats show as they start.")
+    : failed ? `It stopped at ${stepSeat(failed.key, pr)}: ${failed.why}. ${(r.ran ?? []).filter((x) => x.ok).length} of ${(r.ran ?? []).length} steps ran.` : r.why || "That didn't work just now.";
+  followRun();
+}
 
 // ---- the library
 async function loadLibrary() {
@@ -566,6 +679,12 @@ async function poll() {
       if (out.select !== undefined) { state.selected = out.select; draw(); }
       if (out.check) check();
       if (out.refused) { state.notes = [out.refused, ...state.notes].slice(0, 8); draw(); }
+      // A proposal for a running team: saved where the person and the agent both read it, then drawn on that team.
+      if (out.propose) {
+        const saved = await post("/api/rig-architect/proposal", { team: out.propose.rig, proposal: out.propose.proposal });
+        if (!saved.ok) { state.notes = [saved.why || "That proposal couldn't be saved.", ...state.notes].slice(0, 8); draw(); }
+        else { if (state.watching !== out.propose.rig) { if (!(state.running ?? []).some((t) => t.name === out.propose.rig)) await loadRunning(); watch(out.propose.rig); } else followRun(); }
+      }
     }
     applied = Math.max(applied, gen);
   }
@@ -591,9 +710,16 @@ async function resume(t) {
 }
 // Whether this Studio has Observatory, read once: a running team links to it. No answer is no link, never an error.
 api("/api/studio/apps").then((r) => { state.watch = watchable(r); drawStart(); });
-api("/api/rig-architect/team").then((r) => {
-  if (!r.ok || !r.team || state.team || !drawable(r.team)) { state.loading = false; draw(); return; }
-  return resume(r.team);
+// The first screen is your teams as they run (they fill in when OpenRig answers; a big machine takes a while), and starting a new one.
+// A saved design still starting is followed again (a reload mid-start); any other saved design is one click away ("Back to …").
+loadRunning();
+api("/api/rig-architect/team").then(async (r) => {
+  const saved = r.ok && r.team && drawable(r.team) ? r.team : null;
+  if (!saved || state.team) { state.loading = false; draw(); return; }
+  const p = await api(`/api/rig-architect/start?name=${encodeURIComponent(saved.name)}`);
+  if (p.ok && !p.ended && (!p.team || designKey(p.team) === designKey(saved))) return resume(saved);
+  if (!state.team) state.last = saved;
+  state.loading = false; draw();
 });
 poll();
 </script>

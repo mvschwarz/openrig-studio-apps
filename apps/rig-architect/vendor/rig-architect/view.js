@@ -20,6 +20,108 @@ export const STATE_WORD = Object.freeze({
   failed: "Didn't start",
 });
 
+/** A running seat's state in Studio's own words for it (the Agents cards'): what canvasOfRunning gives each seat. */
+export const RUN_WORD = Object.freeze({
+  working: "Working",
+  prompt: "Waiting at a prompt",
+  asked: "Needs you",
+  idle: "Idle",
+  // Studio calls a seat that isn't running Stopped.
+  offline: "Stopped",
+  unknown: "Running",
+});
+/** A seat's state word, whether the team is starting (STATE_WORD) or running (RUN_WORD). */
+export const stateWord = (st) => STATE_WORD[st] ?? RUN_WORD[st] ?? st ?? "";
+
+/** A running team in one line: "4 agents: 2 working, 1 waiting at a prompt, 1 idle". A seat that reports no activity (a plain
+ *  terminal, say) is in the total but not named: "1 running" beside "2 working" would read as a different thing. */
+export function runLine(team) {
+  const seats = seatsOf(team),
+    states = team?.states ?? {};
+  const n = {};
+  for (const s of seats) {
+    const st = states[s.key];
+    if (RUN_WORD[st]) n[st] = (n[st] ?? 0) + 1;
+  }
+  const parts = ["working", "asked", "prompt", "idle", "offline"]
+    .filter((k) => n[k])
+    .map((k) => `${n[k]} ${RUN_WORD[k].toLowerCase()}`);
+  const count = `${seats.length} ${seats.length === 1 ? "agent" : "agents"}`;
+  return parts.length ? `${count}: ${parts.join(", ")}` : count;
+}
+
+/** A proposed change's marks on the canvas, in the words a card shows: an added seat, one that stops, one that moves to another pod. */
+export const MARK_WORD = Object.freeze({ add: "Added", gone: "Stops", moved: "Moves here" });
+
+/**
+ * What a proposal changes against the team now: seats added, removed, and moved (the same member and agent in another pod). Keys are
+ * "<pod>.<member>". -> { added: Set, removed: Set, moved: Map<newKey, oldKey> }
+ */
+export function teamDiff(now, next) {
+  const was = new Map(seatsOf(now).map((s) => [s.key, s])),
+    will = new Map(seatsOf(next).map((s) => [s.key, s]));
+  const added = [...will.keys()].filter((k) => !was.has(k)),
+    removed = [...was.keys()].filter((k) => !will.has(k));
+  const moved = new Map(),
+    taken = new Set();
+  for (const k of added) {
+    const s = will.get(k);
+    const from = removed.find(
+      (r) => !taken.has(r) && was.get(r).id === s.id && was.get(r).agent === s.agent,
+    );
+    if (from) {
+      moved.set(k, from);
+      taken.add(from);
+    }
+  }
+  return {
+    added: new Set(added.filter((k) => !moved.has(k))),
+    removed: new Set(removed.filter((r) => !taken.has(r))),
+    moved,
+  };
+}
+
+/** The proposal's team with the seats it removes kept where they were (in their pod, at their place), so the canvas can strike them
+ *  through. A pod the proposal drops entirely comes back after the rest. */
+export function withRemoved(now, next, diff = teamDiff(now, next)) {
+  const pods = (next?.pods ?? []).map((p) => ({ ...p, members: [...(p.members ?? [])] }));
+  for (const p of now?.pods ?? []) {
+    (p.members ?? []).forEach((m, i) => {
+      if (!diff.removed.has(`${p.id}.${m.id}`)) return;
+      let into = pods.find((x) => x.id === p.id);
+      if (!into) pods.push((into = { ...p, members: [] }));
+      into.members.splice(Math.min(i, into.members.length), 0, m);
+    });
+  }
+  return { ...next, pods };
+}
+
+/** The proposal's team with each copied seat ("copyOf": "<pod>.<member>") running on what the seat it copies runs on, unless it says. */
+export function withCopies(next, now) {
+  const runs = new Map(seatsOf(now).map((s) => [s.key, s.runtime]));
+  return {
+    ...next,
+    pods: (next?.pods ?? []).map((p) => ({
+      ...p,
+      members: (p.members ?? []).map((m) =>
+        m.copyOf && !m.runtime && runs.get(m.copyOf) ? { ...m, runtime: runs.get(m.copyOf) } : m,
+      ),
+    })),
+  };
+}
+
+/** A card's mark from a diff: "add", "gone", "moved" or "". */
+export const markOf = (key, diff) =>
+  !diff
+    ? ""
+    : diff.removed.has(key)
+      ? "gone"
+      : diff.moved.has(key)
+        ? "moved"
+        : diff.added.has(key)
+          ? "add"
+          : "";
+
 /** The sizes the team is drawn at (canvas px at 100%): cards big enough to say what each agent does. */
 export const C = Object.freeze({
   w: 264,
@@ -51,7 +153,7 @@ export const teamTitle = (t) => (typeof t?.label === "string" && t.label.trim())
 export const restartsWhich = (t, start) => {
   const name = typeof start?.name === "string" ? start.name : "";
   return name && teamTitle(t) !== name
-    ? ` It restarts ${name}, the team saved on this machine.`
+    ? ` It restarts ${name}, the rig saved on this machine.`
     : "";
 };
 
@@ -102,7 +204,7 @@ export function teamLayout(team) {
 /** A card's classes: the page also sets these in place while a team starts, so its colours move instead of jumping. */
 export const cardClass = (
   key,
-  { lead = false, states = {}, fresh = new Set(), selected = "" } = {},
+  { lead = false, states = {}, fresh = new Set(), selected = "", diff = null } = {},
 ) =>
   [
     "gc-node",
@@ -110,6 +212,7 @@ export const cardClass = (
     states[key] && `st-${states[key]}`,
     fresh.has(key) && "fresh",
     selected === key && "selected",
+    markOf(key, diff) && `ra-${markOf(key, diff)}`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -118,7 +221,13 @@ export const cardClass = (
 export const litPods = (team, states = {}) =>
   new Set(
     seatsOf(team)
-      .filter((s) => s.id !== "lead" && ["starting", "ready"].includes(states[s.key]))
+      .filter(
+        (s) =>
+          s.id !== "lead" &&
+          ["starting", "ready", "working", "prompt", "asked", "idle", "unknown"].includes(
+            states[s.key],
+          ),
+      )
       .map((s) => s.pod),
   );
 
@@ -130,7 +239,7 @@ export const litPods = (team, states = {}) =>
  */
 export function canvasHtml(
   team,
-  { states = {}, fresh = new Set(), selected = "", parts = [], room = 0 } = {},
+  { states = {}, fresh = new Set(), selected = "", parts = [], room = 0, diff = null } = {},
 ) {
   if (!seatsOf(team).length) return "";
   const lay = teamLayout(team);
@@ -139,11 +248,12 @@ export function canvasHtml(
   const card = (n, lead = false) => {
     const s = n.seat,
       st = states[s.key],
+      mark = markOf(s.key, diff),
       job = parts.find((p) => p.agent === s.agent)?.job ?? "";
     return (
-      `<button type="button" class="${esc(cardClass(s.key, { lead, states, fresh, selected }))}" style="left:${n.x}px;top:${n.y + off}px;width:${C.w}px;height:${C.h}px" data-seat="${esc(s.key)}">` +
+      `<button type="button" class="${esc(cardClass(s.key, { lead, states, fresh, selected, diff }))}" style="left:${n.x}px;top:${n.y + off}px;width:${C.w}px;height:${C.h}px" data-seat="${esc(s.key)}"${mark ? ` data-mark="${mark}"` : ""}>` +
       `<span class="ra-top"><span class="gc-name">${esc(seatName(s))}</span>` +
-      `<span class="ra-st" data-st>${esc(st ? (STATE_WORD[st] ?? st) : "")}</span></span>` +
+      `<span class="ra-st" data-st>${esc(mark ? MARK_WORD[mark] : st ? stateWord(st) : "")}</span></span>` +
       `<span class="ra-job">${esc(job)}</span>` +
       `<span class="ra-foot"><span class="ra-id">${esc(s.id)}</span><span class="ra-rt ${s.runtime === "codex" ? "codex" : "claude"}">${esc(RUNTIME_WORD[s.runtime] ?? s.runtime)}</span>` +
       `${s.from ? `<span class="ra-from">from ${esc(s.from)}</span>` : ""}</span></button>`
@@ -230,7 +340,7 @@ export const starters = (library) =>
 /** The kernel is the rig every machine already runs for itself (its Advisor and Operator), not a team to start from: the Library
  *  lists it, without "Use this". */
 export const KERNEL_WORDS =
-  "The kernel runs this machine itself (its Advisor and Operator), so it isn't a team to start from.";
+  "The kernel runs this machine itself (its Advisor and Operator), so it isn't a rig to start from.";
 export const startsFrom = (rigName) => rigName !== "kernel";
 
 /** How many agents, and on what: { count: "4 agents", on: "3 on Claude Code, 1 on Codex" }. */
@@ -306,6 +416,8 @@ export function changeNote(prev, next) {
  *   { op: "use-rig", rig }            a public rig from the library, drawn as the team
  *   { op: "select", seat }            show this seat's details
  *   { op: "check" }                   say what's wrong with the team now
+ *   { op: "propose", rig, team, reason: { line, evidence? }, id? }  a change to a running team, drawn as a diff until the person
+ *                                     accepts it or says not now (the newest replaces the open one)
  * Starting is never a drive op: only the person's own click starts a team. -> { team?, note?, select?, check?, refused? }
  */
 /** A team's design as one comparable string: its pods, their seats (agent and runtime) and its lines, in order. Names, labels,
@@ -345,12 +457,32 @@ export function applyOp(op, { library = null } = {}) {
       ? { team: rig.team, note: `Based on ${rigTitle(rig)}.`, quiet: true }
       : { refused: `The library has no rig called ${String(op.rig ?? "")}.` };
   }
+  if (op.op === "propose") {
+    if (!drawable(op.team))
+      return {
+        refused: "propose needs the whole next team: pods, each with its members as a list.",
+      };
+    const line = typeof op.reason?.line === "string" ? op.reason.line.trim() : "";
+    if (!line) return { refused: "propose needs one line saying why (reason.line)." };
+    if (typeof op.rig !== "string" || !op.rig)
+      return { refused: "propose names the running rig it changes (rig)." };
+    return {
+      propose: {
+        rig: op.rig,
+        proposal: {
+          team: op.team,
+          reason: { line: line.slice(0, 300), evidence: op.reason.evidence ?? [] },
+          ...(op.id ? { id: String(op.id) } : {}),
+        },
+      },
+    };
+  }
   if (op.op === "select") return { select: String(op.seat ?? "") };
   if (op.op === "check") return { check: true };
   if (op.op === "start")
     return {
       refused:
-        "Starting a team is the person's own click, so the app doesn't take start from an agent.",
+        "Starting a rig is the person's own click, so the app doesn't take start from an agent.",
     };
   return { refused: `Unknown op ${String(op.op ?? "")}.` };
 }

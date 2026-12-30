@@ -8,6 +8,12 @@
     "/api/rig-architect/library",
     "/api/rig-architect/team",
     "/api/rig-architect/check",
-    "/api/rig-architect/start"
+    "/api/rig-architect/start",
+    "/api/rig-architect/running",
+    "/api/rig-architect/signals",
+    "/api/rig-architect/proposal",
+    "/api/rig-architect/accept",
+    "/api/rig-architect/decline",
+    "/api/rig-architect/undo"
   ]
 }

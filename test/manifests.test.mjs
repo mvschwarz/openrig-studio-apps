@@ -118,6 +118,24 @@ test("every verb an app requires is answered by a provider here, and no verb is 
     }
 });
 
+test("every call an app makes to its own provider's routes is one of that provider's verbs, optional ones too", () => {
+  // A Studio forwards only a provider's declared verbs, so an optional call missing here answers "no such contract route" even from the
+  // provider that ships beside the app, and the app falls back as if it were an older provider.
+  for (const { id, m } of APPS) {
+    const own = PROVIDERS.find((p) => p.d.package === m.provider?.package);
+    if (!own) continue;
+    const verbs = own.d.verbs ?? [];
+    const spaces = new Set(verbs.map((v) => v.split("/").slice(0, 3).join("/") + "/"));
+    for (const verb of Object.keys(m.calls ?? {})) {
+      if (![...spaces].some((s) => verb.startsWith(s))) continue;
+      assert.ok(
+        verbs.some((d) => verbMatches(d, verb)),
+        `${id}: ${verb} is under ${own.name}'s routes but isn't one of its verbs`,
+      );
+    }
+  }
+});
+
 test("every vendor folder an app declares resolves (its own vendor/, then the shared vendor/), and every /vendor/ folder a page loads is declared", () => {
   for (const { id, dir, m } of APPS) {
     for (const v of m.vendor ?? [])

@@ -26,7 +26,8 @@ export async function teams({ run = rigJson } = {}) {
   // Both at once: the full node read (used only for when each team started) takes 2-5 s while a team is starting.
   const [r, nodes] = await Promise.all([
     run(["ps", "--json"], { timeout: SLOW_READ_MS }),
-    run(["ps", "--nodes", "-A", "--json", "--full"], { timeout: SLOW_READ_MS }),
+    // Every team's nodes: on a large machine this read takes tens of seconds, so it gets the long read's time.
+    run(["ps", "--nodes", "-A", "--json", "--full"], { timeout: OVERHEAD_READ_MS }),
   ]);
   if (!r.ok) return failed(r);
   // The start times order the teams and pick the one the page follows: without them the order would be wrong, and the page would
@@ -35,21 +36,33 @@ export async function teams({ run = rigJson } = {}) {
   const list = (Array.isArray(r.value) ? r.value : []).filter(
     (x) => x && typeof x === "object" && !x.isArchived && RIG_NAME.test(String(x.name ?? "")),
   );
-  const started = new Map();
+  const started = new Map(),
+    members = new Map();
   if (nodes.ok && Array.isArray(nodes.value))
     for (const n of nodes.value) {
-      const at = typeof n?.startupCompletedAt === "string" ? n.startupCompletedAt : null;
+      if (!n || typeof n !== "object") continue;
+      const at = typeof n.startupCompletedAt === "string" ? n.startupCompletedAt : null;
       if (at && n.rigName && (!started.has(n.rigName) || at < started.get(n.rigName)))
         started.set(n.rigName, at);
+      // Each team's seats, from the same read: a page that lists the teams can draw each one without reading it again.
+      if (typeof n.rigName === "string") {
+        if (!members.has(n.rigName)) members.set(n.rigName, []);
+        members.get(n.rigName).push(seatOf(n));
+      }
     }
   const out = list.map((x) => ({
     name: String(x.name),
-    running: x.status === "running",
+    // Some of its seats up ("partial": 28 of 36, say) is a team running too; runningSeats says how many.
+    running: x.status === "running" || x.status === "partial",
+    runningSeats: Number(x.runningCount) || 0,
     seats: Number(x.nodeCount) || 0,
     startedAt: started.get(String(x.name)) ?? null,
     kernel: x.name === "kernel",
     // The team's own display name: its spec's label, as `rig ps --json` gives it ("Build and check").
     displayName: typeof x.label === "string" && x.label.trim() ? x.label.trim().slice(0, 80) : null,
+    members: (members.get(String(x.name)) ?? []).sort((a, b) =>
+      a.logicalId.localeCompare(b.logicalId),
+    ),
   }));
   out.sort(
     (a, b) =>
@@ -66,20 +79,59 @@ export async function teams({ run = rigJson } = {}) {
  */
 export function seatState(n) {
   const life = n?.lifecycleState;
-  if (n?.intentionallyStopped || life === "stopped" || n?.sessionStatus === "exited")
+  // Its session gone (exited or failed, or detached: Core no longer finds its terminal) is Offline, as Agents counts it: Studio reads a
+  // seat's state as Core's sessionStatus with "failed" folded into "exited" (places/machines.mjs nodeState), and Agents' offline set is
+  // exited, stopped and detached.
+  if (
+    n?.intentionallyStopped ||
+    life === "stopped" ||
+    ["exited", "failed", "detached"].includes(n?.sessionStatus)
+  )
     return { kind: "offline", cls: "offline", at: null };
   // A plain terminal isn't an agent: its activity is a guess from its screen, so an open one reads "Running" (Agents' word for on).
   if (n?.runtime === "terminal") return { kind: "unknown", cls: "unknown", at: null };
   const d = n?.activityState?.display;
+  // A seat Core's startup says is held and never finished starting (startupStatus attention_required with no startupCompletedAt,
+  // Studio's own sign-in rule), or one stopped by its provider's sign-in error, is waiting on a person at its prompt, whatever the
+  // screen read says. Core can leave attention_required on a seat that later finished starting: that one reads by its activity.
+  const held =
+    (n?.startupStatus === "attention_required" && !n?.startupCompletedAt) ||
+    (n?.needsAttention === true && n?.agentActivity?.reason === "provider_auth_error");
   // Core's node read names it lastActivityAt (rig ps --nodes --json --full); lastActivity is kept for an older answer.
   const lastRaw = n?.lastActivityAt ?? n?.lastActivity;
   const last = typeof lastRaw === "string" ? lastRaw : null;
   // Agents (everything.mjs rowOf) words every needs-input seat "Waiting at a prompt", whatever the prompt is (a permission, a
   // model switch, a selection); "Needs you" there means an open question to the person, which this read doesn't see.
-  if (d === "needs-input") return { kind: "prompt", cls: "waiting", at: last };
+  if (held || d === "needs-input") return { kind: "prompt", cls: "waiting", at: last };
   if (d === "working") return { kind: "working", cls: "working", at: last };
   if (d === "idle") return { kind: "idle", cls: "idle", at: last };
   return { kind: "unknown", cls: "unknown", at: null };
+}
+
+/** A seat from Core's node read (`rig ps --nodes --json --full`), as team() and teams() both give it. */
+export function seatOf(n) {
+  const logicalId = String(n?.logicalId ?? "");
+  return {
+    logicalId,
+    pod: logicalId.includes(".") ? logicalId.split(".")[0] : null,
+    session: typeof n.canonicalSessionName === "string" ? n.canonicalSessionName : null,
+    runtime: typeof n.runtime === "string" ? n.runtime : null,
+    // The seat's own display name: its spec member's label, as `rig ps --nodes --json --full` gives it ("Builder", "Checker").
+    displayName: typeof n.label === "string" && n.label.trim() ? n.label.trim().slice(0, 80) : null,
+    model: typeof n.modelObservation?.model === "string" ? n.modelObservation.model : null,
+    state: seatState(n),
+    work: {
+      assigned: Number(n.assignedWorkCount) || 0,
+      pending: Number(n.pendingWorkCount) || 0,
+    },
+    startedAt: typeof n.startupCompletedAt === "string" ? n.startupCompletedAt : null,
+    // What it takes to start the same seat again (a copy of it, or itself after a removal): its team's id, agent, folder and profile.
+    rigId: typeof n.rigId === "string" ? n.rigId : null,
+    agentRef: typeof n.agentRef === "string" ? n.agentRef : null,
+    specName: typeof n.resolvedSpecName === "string" ? n.resolvedSpecName : null,
+    cwd: typeof n.cwd === "string" ? n.cwd : null,
+    profile: typeof n.profile === "string" ? n.profile : null,
+  };
 }
 
 /** One team's seats now: who's working, from the same node read Studio's Agents use. */
@@ -91,27 +143,7 @@ export async function team(rig, { run = rigJson } = {}) {
   });
   if (!r.ok) return failed(r);
   const nodes = (Array.isArray(r.value) ? r.value : []).filter((n) => n && typeof n === "object");
-  const seats = nodes
-    .map((n) => {
-      const logicalId = String(n.logicalId ?? "");
-      return {
-        logicalId,
-        pod: logicalId.includes(".") ? logicalId.split(".")[0] : null,
-        session: typeof n.canonicalSessionName === "string" ? n.canonicalSessionName : null,
-        runtime: typeof n.runtime === "string" ? n.runtime : null,
-        // The seat's own display name: its spec member's label, as `rig ps --nodes --json --full` gives it ("Builder", "Checker").
-        displayName:
-          typeof n.label === "string" && n.label.trim() ? n.label.trim().slice(0, 80) : null,
-        model: typeof n.modelObservation?.model === "string" ? n.modelObservation.model : null,
-        state: seatState(n),
-        work: {
-          assigned: Number(n.assignedWorkCount) || 0,
-          pending: Number(n.pendingWorkCount) || 0,
-        },
-        startedAt: typeof n.startupCompletedAt === "string" ? n.startupCompletedAt : null,
-      };
-    })
-    .sort((a, b) => a.logicalId.localeCompare(b.logicalId));
+  const seats = nodes.map(seatOf).sort((a, b) => a.logicalId.localeCompare(b.logicalId));
   return { ok: true, rig, seats, observedAt: new Date().toISOString() };
 }
 
@@ -401,7 +433,8 @@ export async function history(
     open: 0,
     // Still filling: it began before now and ends after it, or it's the last one of a window that runs up to (about) now.
     partial:
-      from + i * width < now && (from + (i + 1) * width > now || (i === n - 1 && to >= now - 5 * 60_000)),
+      from + i * width < now &&
+      (from + (i + 1) * width > now || (i === n - 1 && to >= now - 5 * 60_000)),
     // Not yet: it begins at or after now (a young team's first hour runs ahead of the clock). Nothing is measured there.
     future: from + i * width >= now,
   }));
@@ -449,5 +482,281 @@ export async function history(
     buckets: out.map(({ hours, ...b }) => ({ ...b, timeToDoneHours: median(hours) })),
     complete: closedRows.length < CLOSED_LIMIT && openRows.length < OPEN_LIMIT,
     observedAt: new Date(now).toISOString(),
+  };
+}
+
+// ---- the queue's own records, per seat and for the team (Rig Architect's architect reads them to learn how a team really runs) ----
+const WINDOW_STATES = "pending,in-progress,blocked,done,handed-off";
+const OPEN_STATES = "pending,in-progress,blocked";
+const OPEN = new Set(OPEN_STATES.split(","));
+/** Rows read per seat (and per person), each read on its own, so the cap scales with the team and never with the machine. A busy
+ *  seat can have thousands of rows a week, about 1.3 KB each; 4,000 stays well inside rigJson's 8 MB answer. */
+export const SEAT_LIMIT = 4000;
+/** Reads at once: a big team's seats are read a few at a time, not all together. */
+const READS_AT_ONCE = 4;
+const EVIDENCE = 5;
+/** The few longest of a measure, as { qitemId, ms }, longest first: what a reason can point at. */
+const longest = (xs) =>
+  xs
+    .filter((x) => x.ms > 0)
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, EVIDENCE);
+const sum = (xs) => xs.reduce((n, x) => n + x.ms, 0);
+const at = (v) => {
+  const t = Date.parse(String(v ?? ""));
+  return Number.isFinite(t) ? t : null;
+};
+const measure = (xs) => ({ count: xs.length, totalMs: sum(xs), longest: longest(xs) });
+const rowsOf = (v) => (Array.isArray(v) ? v : Array.isArray(v?.items) ? v.items : []);
+
+/** A seat's queue address as Core writes it: its canonical session name, or `<pod>-<member>@<rig>` from its member id. */
+export const seatAddress = (rig, s) =>
+  typeof s?.session === "string" && s.session
+    ? s.session
+    : `${String(s?.logicalId ?? "").replaceAll(".", "-")}@${rig}`;
+
+/**
+ * A team's queue signals over a window, shaped from Core's queue rows (pure: tests drive it with recorded rows). Only what the rows
+ * themselves say, each measure with the requests it came from:
+ * - per seat: waiting (work addressed to it, from created, or the window's start if later, until claimed, or until now while
+ *   unclaimed), blocked (open and blocked now, since it was last changed, by what it waits on, and how many on a teammate), held
+ *   (claimed until done or handed on);
+ * - for the team: handoff latency (a request handed on, from its creation until the next seat claimed it), open depth now, and what
+ *   waits on a person.
+ * Open and blocked are "now" measures, so they come from the open rows however long ago they last changed; the rest from the window.
+ * What waits on a person is open work this team sent to a registered person, or blocked on one, matched exactly by address; with no
+ * reading of who the people are it's null (not measured), never 0.
+ * Idle share isn't here: the rows don't say when a seat sat idle (Observatory's seat states do).
+ * @param {{ seats?: string[], windowed?: any[], open?: any[], people?: string[] | null, toPeople?: any[] }} read
+ * @param {string} rig @param {number} now ms @param {number} [since] ms, the window's start
+ */
+export function shapeQueueSignals(
+  { seats: seatList = [], windowed = [], open = [], people = null, toPeople = [] },
+  rig,
+  now,
+  since = -Infinity,
+) {
+  const team = new Set(seatList);
+  const mine = (s) => typeof s === "string" && (team.has(s) || s.endsWith(`@${rig}`));
+  const seats = new Map();
+  const seat = (s) => {
+    if (!seats.has(s))
+      seats.set(s, { seat: s, waiting: [], blocked: [], held: [], open: 0, onTeam: 0 });
+    return seats.get(s);
+  };
+  for (const s of seatList) seat(s);
+  const handoffs = [];
+  const waited = new Set();
+  const wait = (s, r) => {
+    const created = at(r.tsCreated),
+      claimed = at(r.claimedAt);
+    const until = claimed ?? (r.state === "pending" ? now : null);
+    // Claimed before the window began: it didn't wait in this window.
+    if (created === null || until === null || until <= since || waited.has(r.qitemId)) return;
+    waited.add(r.qitemId);
+    s.waiting.push({ qitemId: r.qitemId, ms: until - Math.max(created, since) });
+  };
+  for (const r of Array.isArray(windowed) ? windowed : []) {
+    const dest = r?.destinationSession;
+    if (!mine(dest) || typeof r?.qitemId !== "string") continue;
+    const s = seat(dest),
+      created = at(r.tsCreated),
+      claimed = at(r.claimedAt),
+      updated = at(r.tsUpdated);
+    wait(s, r);
+    const until = claimed ?? (r.state === "pending" ? now : null);
+    // The same window rule: a handoff claimed before the window began isn't this window's.
+    if (r.handedOffFrom && created !== null && until !== null && until > since)
+      handoffs.push({ qitemId: r.qitemId, ms: until - created, from: String(r.handedOffFrom) });
+    if (claimed !== null && (r.state === "done" || r.state === "handed-off") && updated !== null)
+      s.held.push({ qitemId: r.qitemId, ms: updated - claimed });
+  }
+  const person = new Set(Array.isArray(people) ? people : []);
+  const onPerson = new Map();
+  // Who a row is addressed to, for a row blocked on another live row (Core's usual form: blockedOn is that row's id): blocked on a
+  // teammate's row is blocked on that teammate; on a row a person holds, it waits on that person.
+  const ownerOf = new Map();
+  for (const r of [
+    ...(Array.isArray(windowed) ? windowed : []),
+    ...(Array.isArray(open) ? open : []),
+    ...(Array.isArray(toPeople) ? toPeople : []),
+  ])
+    if (typeof r?.qitemId === "string" && typeof r?.destinationSession === "string")
+      ownerOf.set(r.qitemId, r.destinationSession);
+  // This team's open asks to a person (they're the waits on a person themselves).
+  const askIds = new Set(
+    (Array.isArray(toPeople) ? toPeople : [])
+      .filter(
+        (r) => person.has(r?.destinationSession) && mine(r?.sourceSession) && OPEN.has(r?.state),
+      )
+      .map((r) => r.qitemId),
+  );
+  let depth = 0;
+  for (const r of Array.isArray(open) ? open : []) {
+    const dest = r?.destinationSession;
+    if (!mine(dest) || typeof r?.qitemId !== "string" || !OPEN.has(r.state)) continue;
+    const s = seat(dest),
+      updated = at(r.tsUpdated);
+    s.open++;
+    depth++;
+    // Still waiting now, however long ago it last changed: counted from the window's start.
+    if (r.state === "pending") wait(s, r);
+    if (r.state === "blocked" && updated !== null) {
+      const on = String(r.blockedOn ?? "");
+      s.blocked.push({ qitemId: r.qitemId, ms: now - updated, on });
+      const who = team.has(on) || person.has(on) ? on : (ownerOf.get(on) ?? "");
+      // Blocked on this team's own ask to a person: that ask is counted (below) as the wait on the person, so this row isn't counted again.
+      const onOwnAsk = on !== who && askIds.has(on);
+      // Waiting on a teammate, never on itself (a row blocked on its own seat, or on another row addressed to it).
+      if (team.has(who) && who !== dest) s.onTeam++;
+      if (person.has(who) && !onOwnAsk)
+        onPerson.set(r.qitemId, { qitemId: r.qitemId, ms: now - updated, on: who });
+    }
+  }
+  for (const r of Array.isArray(toPeople) ? toPeople : []) {
+    const created = at(r?.tsCreated);
+    if (!person.has(r?.destinationSession) || !mine(r?.sourceSession) || !OPEN.has(r?.state))
+      continue;
+    if (typeof r.qitemId === "string" && created !== null && !onPerson.has(r.qitemId))
+      onPerson.set(r.qitemId, { qitemId: r.qitemId, ms: now - created, on: r.destinationSession });
+  }
+  return {
+    seats: [...seats.values()]
+      .map((s) => ({
+        seat: s.seat,
+        open: s.open,
+        waiting: measure(s.waiting),
+        held: measure(s.held),
+        blocked: {
+          ...measure(s.blocked),
+          on: [...new Set(s.blocked.map((b) => b.on).filter(Boolean))],
+          onTeam: s.onTeam,
+        },
+      }))
+      .sort((a, b) => b.waiting.totalMs - a.waiting.totalMs || a.seat.localeCompare(b.seat)),
+    team: {
+      open: depth,
+      waitingOnPerson: people === null ? null : measure([...onPerson.values()]),
+      handoffs: measure(handoffs),
+    },
+  };
+}
+
+/** Run `fns` a few at a time, keeping their order. */
+async function fewAtATime(fns, n = READS_AT_ONCE) {
+  const out = new Array(fns.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, fns.length) }, async () => {
+      while (next < fns.length) {
+        const i = next++;
+        out[i] = await fns[i]();
+      }
+    }),
+  );
+  return out;
+}
+
+/**
+ * The team's queue signals over the last `days` (1 to 30), read with this machine's own `rig` command, one seat at a time
+ * (`--destination`), so a busy machine never cuts a team's numbers short: each seat says whether its own read was capped.
+ * For each seat, the window's rows (waiting, held, handoffs) and its open rows however old (open depth, blocked). Who the people
+ * are comes from the human registry (`rig gateway human list`), and each person's open rows are read the same way; if the registry
+ * can't be read, what waits on a person is null with its reason.
+ */
+export async function queueSignals(
+  rig,
+  { days = 7 } = {},
+  { run = rigJson, now = () => Date.now() } = {},
+) {
+  if (!RIG_NAME.test(String(rig ?? "")))
+    return { ok: false, reason: "bad-request", detail: "name a team" };
+  const d = Number(days);
+  if (!Number.isInteger(d) || d < 1 || d > 30)
+    return { ok: false, reason: "bad-request", detail: "days is 1 to 30" };
+  const t = now(),
+    sinceMs = t - d * 86_400_000,
+    since = new Date(sinceMs).toISOString();
+  const roster = await team(rig, { run });
+  if (!roster.ok) return roster;
+  const seats = roster.seats.map((s) => seatAddress(rig, s));
+  // --all-rigs: a Studio started from one agent's terminal still reads this team's rows.
+  // Each read is tried twice: on a busy machine a read can occasionally fail once, and a single failure would leave the whole team
+  // unread.
+  const list =
+    (dest, states, extra = []) =>
+    async () => {
+      const args = [
+        "queue",
+        "list",
+        "--all-rigs",
+        "--destination",
+        dest,
+        "--state",
+        states,
+        ...extra,
+        "--limit",
+        String(SEAT_LIMIT),
+        "--json",
+      ];
+      const first = await run(args, { timeout: SLOW_READ_MS });
+      return first.ok || first.reason === "no-rig-cli"
+        ? first
+        : run(args, { timeout: SLOW_READ_MS });
+    };
+  const reads = await fewAtATime(
+    seats.flatMap((s) => [
+      list(s, WINDOW_STATES, ["--updated-since", since]),
+      list(s, OPEN_STATES),
+    ]),
+  );
+  const bad = reads.find((r) => !r.ok);
+  if (bad) return failed(bad);
+  const windowed = [],
+    open = [],
+    capped = new Map();
+  seats.forEach((s, i) => {
+    const w = rowsOf(reads[2 * i].value),
+      o = rowsOf(reads[2 * i + 1].value);
+    windowed.push(...w);
+    open.push(...o);
+    capped.set(s, w.length >= SEAT_LIMIT || o.length >= SEAT_LIMIT);
+  });
+  // Who the people are: Core routes a row to a person by this registry, so an exact address match is what "waits on a person" means.
+  const reg = await run(["gateway", "human", "list", "--json"], { timeout: SLOW_READ_MS });
+  const people =
+    reg.ok && Array.isArray(reg.value?.humans)
+      ? reg.value.humans.map((x) => x?.address).filter((a) => typeof a === "string" && a)
+      : null;
+  let toPeople = [],
+    peopleCapped = false,
+    peopleReason = people === null ? (reg.reason ?? "unreadable") : null;
+  if (people?.length) {
+    const pr = await fewAtATime(people.map((p) => list(p, OPEN_STATES)));
+    const prBad = pr.find((r) => !r.ok);
+    if (prBad) peopleReason = prBad.reason ?? "unreadable";
+    else {
+      toPeople = pr.flatMap((r) => rowsOf(r.value));
+      peopleCapped = pr.some((r) => rowsOf(r.value).length >= SEAT_LIMIT);
+    }
+  }
+  const shaped = shapeQueueSignals(
+    { seats, windowed, open, people: peopleReason ? null : (people ?? []), toPeople },
+    rig,
+    t,
+    sinceMs,
+  );
+  return {
+    ok: true,
+    rig,
+    days: d,
+    since,
+    seats: shaped.seats.map((s) => ({ ...s, capped: capped.get(s.seat) ?? false })),
+    team: {
+      ...shaped.team,
+      ...(peopleReason ? { waitingOnPersonReason: peopleReason } : {}),
+    },
+    capped: [...capped.values()].some(Boolean) || peopleCapped,
+    observedAt: new Date(t).toISOString(),
   };
 }
