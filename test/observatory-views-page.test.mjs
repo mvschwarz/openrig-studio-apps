@@ -146,3 +146,51 @@ test("an open still reading for a team the person has left commits nothing", asy
   assert.equal(mod.viewState().team, "bakery");
   assert.equal(mod.viewState().view, null, "the cafe's chart never lands under the bakery");
 });
+
+test("a view about another team moves the page there and draws: the open's own move never passes it", async (t) => {
+  const els = page();
+  const { mod, dir } = await freshViews();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bk = view("bk", "The bakery, week by week");
+  bk.view.team = "bakery";
+  globalThis.fetch = async (url) => {
+    if (url.startsWith("/api/observatory/views")) return answer({ ok: true, views: [bk] });
+    if (url.startsWith("/api/observatory/overhead")) return answer(overhead());
+    return answer({ ok: false });
+  };
+  mod.openTeam("cafe");
+  // As the page's own toTeam does: it moves the views to the team (openTeam), then answers.
+  const toTeam = async (team) => {
+    mod.openTeam(team);
+    return { rig: team, startedAt: null };
+  };
+  const opened = await mod.openView("bk", { rig: "cafe", fresh: true, now: T0, toTeam });
+  assert.equal(opened?.id, "bk", "it opened");
+  assert.equal(mod.viewState().view, "bk");
+  assert.equal(mod.viewState().team, "bakery");
+  assert.match(els.views.innerHTML, /The bakery, week by week/);
+});
+
+test("while an open moves the page to its view's team, the person picking another team still passes it", async (t) => {
+  page();
+  const { mod, dir } = await freshViews();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bk = view("bk", "The bakery, week by week");
+  bk.view.team = "bakery";
+  globalThis.fetch = async (url) => {
+    if (url.startsWith("/api/observatory/views")) return answer({ ok: true, views: [bk] });
+    if (url.startsWith("/api/observatory/overhead")) return answer(overhead());
+    return answer({ ok: false });
+  };
+  mod.openTeam("cafe");
+  const toTeam = async (team) => {
+    mod.openTeam(team);
+    // The person picks the pantry while the page is still moving.
+    mod.openTeam("pantry");
+    return { rig: team, startedAt: null };
+  };
+  const opened = await mod.openView("bk", { rig: "cafe", now: T0, toTeam });
+  assert.equal(opened, null, "passed by the person's own pick");
+  assert.equal(mod.viewState().team, "pantry");
+  assert.equal(mod.viewState().view, null, "no bakery chart under the pantry");
+});

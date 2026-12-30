@@ -91,6 +91,9 @@ export async function readSky() {
 }
 
 let openSeq = 0;
+// The open that's moving the page to its own view's team, while it does: that move doesn't pass it (any other move does).
+let movingFor = null,
+  movingTo = null;
 
 /** The page moved to another team by itself (it follows the newest team until someone picks one): the ring follows, keeping the tab,
  *  and a chart for the previous team closes, so one team's chart never sits under another's ring. */
@@ -114,8 +117,8 @@ export function openTeam(name, { keepTab = false } = {}) {
     vs.team = null;
   } else {
     // Another team: the chart drawn for the last one closes, so its numbers never sit under this team (a view is read for one team).
-    // And an open still reading for the last team commits nothing.
-    if (vs.rig && name !== vs.rig) openSeq++;
+    // And an open still reading for the last team commits nothing, unless this move is that open's own (its view is about this team).
+    if (vs.rig && name !== vs.rig && !(movingFor === openSeq && name === movingTo)) openSeq++;
     if (vs.open && vs.rig && name !== vs.rig) {
       vs.open = vs.chart = null;
       vs.why = "";
@@ -161,7 +164,13 @@ export async function openView(
   // A view that names its team shows that team (the page moves to it first), never another team's numbers under its title.
   if (c.view.team && c.view.team !== rig) {
     if (!toTeam) throw new Error(`this view is about ${c.view.team}; open that team first`);
-    ({ rig, startedAt } = await toTeam(c.view.team));
+    movingFor = ticket;
+    movingTo = c.view.team;
+    try {
+      ({ rig, startedAt } = await toTeam(c.view.team));
+    } finally {
+      if (movingFor === ticket) movingFor = movingTo = null;
+    }
     if (passed()) return null;
   }
   const w = viewWindow(c.view, now, startedAt);

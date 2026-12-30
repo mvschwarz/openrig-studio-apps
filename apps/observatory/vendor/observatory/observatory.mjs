@@ -45,7 +45,7 @@ import {
   hideNames,
   viewState,
   drawViews,
-} from "/vendor/observatory/views.mjs?v=f3c617d96699f42dbee9d711df3ee0d0e49a554728dc07497e5b6081e26706f3";
+} from "/vendor/observatory/views.mjs?v=e354eae6a42682c9094373200e035fcde8d231f2c7c873f720ec803219378294";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
