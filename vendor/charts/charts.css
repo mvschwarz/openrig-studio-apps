@@ -243,6 +243,15 @@
   fill: var(--chart-bg);
   font-size: 10px;
 }
+/* A label wider than its bar: the text colour, haloed in the background's, so it reads on the bar and off it. */
+.obs-bar-value.wide,
+.obs-bar-sofar.wide {
+  fill: var(--chart-text);
+  stroke: var(--chart-bg);
+  stroke-width: 3px;
+  paint-order: stroke;
+  stroke-linejoin: round;
+}
 .obs-half {
   stroke: var(--chart-text);
   stroke-width: 2;
