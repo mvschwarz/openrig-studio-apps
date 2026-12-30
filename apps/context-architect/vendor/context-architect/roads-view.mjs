@@ -11,7 +11,7 @@ import {
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=218b838e9cdd8004cf0ce2352f101a3658743b33fab22633b89cbec682cd4900";
+} from "/vendor/context-architect/roads-model.mjs?v=1e7e7d964a9e270a083866e4314b890b1efb3389fbf82bf1ec76988af8a9e09d";
 import {
   areaSvg,
   routeSvg,
@@ -169,6 +169,7 @@ async function pick(session) {
     $("road-many").innerHTML = "";
     // A list the agent sent for the agent the person just left goes with it: the next focus no longer says it's kept.
     held = null;
+    reviewGen++;
   }
   st.agent = session;
   $("road-agent-name").textContent = String(session).split("@")[0];
@@ -500,18 +501,34 @@ const asProposed = (g) => ({
   why: g.why,
 });
 
+/** Each review, and each new agent, moves this on: an answer that comes back for an earlier one is dropped, never drawn. */
+let reviewGen = 0;
+/** The review part of the panel: what was there is replaced, but earlier Adds' results (.many-done, each with its own Undo) stay above
+ *  it. @param {string} html */
+function setReview(html) {
+  const el = $("road-many");
+  const done = [...el.querySelectorAll(".many-done")];
+  el.innerHTML = html;
+  el.prepend(...done);
+  return el;
+}
+const STALE = { ok: false, stale: true };
+
 /** Find the roads this agent is missing, check them all, and list them for the person (the agent beside the app sees them in focus). */
 async function buildRoads() {
-  const el = $("road-many");
-  el.innerHTML = `<p class="muted">${esc(W.manyLooking)}</p>`;
-  const g = await getJson(`${API}/road/gaps?session=${encodeURIComponent(st.agent ?? "")}`);
+  const gen = ++reviewGen,
+    agent = st.agent;
+  setReview(`<p class="muted">${esc(W.manyLooking)}</p>`);
+  const g = await getJson(`${API}/road/gaps?session=${encodeURIComponent(agent ?? "")}`);
+  // Another agent picked, or another list started, meanwhile: this answer is theirs no more.
+  if (gen !== reviewGen || st.agent !== agent) return STALE;
   if (!g.ok) {
-    el.textContent = say(g);
+    setReview(`<p>${esc(say(g))}</p>`);
     return g;
   }
   focus({ gaps: g.roads });
   if (!g.roads.length) {
-    el.innerHTML = `<p>${esc(W.manyNone)}</p>`;
+    setReview(`<p>${esc(W.manyNone)}</p>`);
     return g;
   }
   return proposeRoads(
@@ -524,10 +541,13 @@ async function buildRoads() {
 /** Check a list of roads and show it for review: every good one ticked, a refused one unticked with why. */
 async function proposeRoads(roads, by, ticks = []) {
   const el = $("road-many");
-  el.innerHTML = `<p class="muted">${esc(W.manyChecking(roads.length))}</p>`;
-  const m = await postJson(`${API}/road/propose-many`, { read: { session: st.agent }, roads });
+  const gen = ++reviewGen,
+    agent = st.agent;
+  setReview(`<p class="muted">${esc(W.manyChecking(roads.length))}</p>`);
+  const m = await postJson(`${API}/road/propose-many`, { read: { session: agent }, roads });
+  if (gen !== reviewGen || st.agent !== agent) return STALE;
   if (!m.ok) {
-    el.textContent = say(m);
+    setReview(`<p>${esc(say(m))}</p>`);
     return m;
   }
   Object.assign(many, { roads: m.roads, by });
@@ -546,13 +566,19 @@ async function proposeRoads(roads, by, ticks = []) {
       <div class="ca-diff">${r.was ? `<div class="del">- ${esc(r.was)}</div>` : ""}<div class="add">+ ${esc(r.text)}</div></div>
       <p class="muted">${r.why ? `${esc(r.why)} · ` : ""}${esc(what)}</p></li>`;
   };
-  el.innerHTML = `<h2>${esc(W.manyTitle)}</h2>
-    <p id="many-line">${esc(W.manyLine(m.roads.filter((r, i) => r.ok && ticks[i] !== false && r.tick !== false).length, m.gained))}</p>
+  // The headline's gain is for the ticked roads only: the list's own sum counts every good one, so when some start unticked it says how
+  // many until their gain is weighed (weigh, below).
+  const startTicked = m.roads.filter(
+    (r, i) => r.ok && ticks[i] !== false && r.tick !== false,
+  ).length;
+  const allTicked = startTicked === m.roads.filter((r) => r.ok).length;
+  setReview(`<h2>${esc(W.manyTitle)}</h2>
+    <p id="many-line">${esc(allTicked ? W.manyLine(startTicked, m.gained) : W.manyLineCount(startTicked))}</p>
     <p class="muted">${esc(W.manyBy[by] ?? W.manyBy.app)}</p>
     <ol class="ca-many">${m.roads.map(item).join("")}</ol>
     <p><button class="ca-go" id="many-add" type="button"></button> <button class="ca-btn" id="many-not" type="button">${esc(W.buildNot)}</button></p>
     <p id="many-said" aria-live="polite"></p>
-    <p id="many-held" class="muted" aria-live="polite">${held ? esc(W.manyHeld) : ""}</p>`;
+    <p id="many-held" class="muted" aria-live="polite">${held ? esc(W.manyHeld) : ""}</p>`);
   const ticked = () =>
     [...el.querySelectorAll("[data-many]")]
       .filter((b) => /** @type {HTMLInputElement} */ (b).checked)
@@ -563,21 +589,24 @@ async function proposeRoads(roads, by, ticks = []) {
     add.disabled = !n;
   };
   count(ticked().length);
-  // Unticking (or ticking again) says what the rest would bring; a late answer for an older choice is dropped.
+  // Unticking (or ticking again) says what the rest would bring. Until that's known the line claims no gain; a late answer for an older
+  // choice, or for a review that's gone, is dropped.
   let asked = 0;
+  const line = /** @type {HTMLElement} */ ($("many-line"));
   const weigh = async () => {
     const ids = ticked();
     count(ids.length);
+    line.textContent = W.manyLineCount(ids.length);
     const mine = ++asked;
-    const g = await postJson(`${API}/road/gain`, { read: { session: st.agent }, ids });
-    if (mine === asked && g.ok && $("many-line"))
-      $("many-line").textContent = W.manyLine(ids.length, g.gained);
+    const g = await postJson(`${API}/road/gain`, { read: { session: agent }, ids });
+    if (mine === asked && gen === reviewGen && line.isConnected && g.ok)
+      line.textContent = W.manyLine(ids.length, g.gained);
   };
   el.querySelector(".ca-many")?.addEventListener("change", weigh);
   // Some start unticked (a fix found by a name alone): the first line says what the ticked ones bring, as every later one does.
-  if (ticked().length !== m.roads.filter((r) => r.ok).length) weigh();
+  if (!allTicked) weigh();
   $("many-not").addEventListener("click", () => {
-    el.innerHTML = "";
+    setReview("");
     showHeld();
   });
   add.addEventListener("click", () => writeRoads(ticked()));
@@ -593,7 +622,12 @@ async function writeRoads(ids) {
     new Set((st.summary?.dots ?? []).filter((d) => d.step !== null).map((d) => d.file));
   const before = reachedNow();
   const a = await postJson(`${API}/road/apply-many`, { ids });
-  if (!a.ok) return ($("many-said").textContent = say(a));
+  // Nothing was written: the list stays as it was, and Add can be pressed again.
+  if (!a.ok) {
+    const again = /** @type {HTMLButtonElement | null} */ ($("many-add"));
+    if (again) again.disabled = false;
+    return ($("many-said").textContent = say(a));
+  }
   const refused = a.refused.map((r) => {
     const road = many.roads.find((x) => x.id === r.id);
     return `<li>${esc(W.manyRefused(shortName(road?.file ?? ""), r.detail))}</li>`;
@@ -620,7 +654,9 @@ async function writeRoads(ids) {
     const said = /** @type {HTMLElement} */ (done.querySelector(".done-said"));
     if (!u.ok) return (said.textContent = say(u));
     await pick(st.agent);
-    done.innerHTML = `<p>${esc(u.refused.length ? W.manyUndonePart(u.restored.length, u.refused.length, keptRoads(u.refused)) : W.manyUndone)}${heldButton()}</p>${u.refused.length ? `<ul class="muted">${u.refused.map((r) => `<li>${esc(W.manyRefused(shortName(r.file), r.detail))}</li>`).join("")}</ul>` : ""}`;
+    // "Changed since" only when every file it couldn't put back did change; otherwise (one that can't be written) the plain words.
+    const changedOnly = u.refused.every((r) => r.reason === "changed");
+    done.innerHTML = `<p>${esc(!u.refused.length ? W.manyUndone : changedOnly ? W.manyUndonePart(u.restored.length, u.refused.length, keptRoads(u.refused)) : W.manyUndoneNot(u.restored.length, u.refused.length))}${heldButton()}</p>${u.refused.length ? `<ul class="muted">${u.refused.map((r) => `<li>${esc(W.manyRefused(shortName(r.file), r.detail))}</li>`).join("")}</ul>` : ""}`;
     $("many-next")?.addEventListener("click", showHeld);
   });
 }
@@ -647,13 +683,13 @@ export async function applyRoads(op) {
     throw new Error(`couldn't read ${op.seat ?? "the agent"}'s roads`);
   if (op.op === "build-roads") {
     const r = await buildRoads();
-    if (!r.ok) throw new Error(say(r));
+    if (!r.ok && !r.stale) throw new Error(say(r));
     return;
   }
   if (!Array.isArray(op.roads) || !op.roads.length)
     throw new Error("propose-roads needs roads: [{ file, afterLine or replaceLine, text, why }]");
   const m = await proposeRoads(op.roads.map(asProposed), "agent");
-  if (!m.ok) throw new Error(say(m));
+  if (!m.ok && !m.stale) throw new Error(say(m));
 }
 
 export function start() {

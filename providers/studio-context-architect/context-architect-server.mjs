@@ -40,6 +40,18 @@ const send = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
+/** Forget a roads read in both caches (the minute-long lastRead and the shared promise), so the next read walks the files as they are
+ *  now: one query's (a person's Build), or every one (after a write or an Undo). A road query's key is its JSON object. */
+function forgetRoads(k) {
+  if (k !== undefined) {
+    lastRead.delete(k);
+    shared.delete(k);
+    return;
+  }
+  lastRead.clear();
+  for (const key of [...shared.keys()]) if (key.startsWith("{")) shared.delete(key);
+}
+
 // One read per key at a time, and its answer reused for SHARE_MS, so a page and the agent beside it cost one read.
 const SHARE_MS = 2000;
 const shared = new Map();
@@ -195,7 +207,7 @@ const server = http.createServer(async (req, res) => {
         const rq = roadQuery(url.searchParams);
         // A person's Build reads the files as they are now, never a read up to a minute old (a file put back just
         // before was missed).
-        if (rq.ok) lastRead.delete(JSON.stringify(rq.query));
+        if (rq.ok) forgetRoads(JSON.stringify(rq.query));
         body = rq.ok ? gaps(await readRoads(rq.query)) : rq;
         break;
       }
@@ -226,7 +238,7 @@ const server = http.createServer(async (req, res) => {
           body = url.pathname.endsWith("/apply-many")
             ? proposals.applyMany(b.ids)
             : proposals.undoMany(b.batch);
-          if (body.ok) lastRead.clear();
+          if (body.ok) forgetRoads();
         }
         break;
       }
@@ -249,7 +261,7 @@ const server = http.createServer(async (req, res) => {
           body = rq.ok ? proposals.propose(await readRoads(rq.query), b) : rq;
         } else {
           body = url.pathname.endsWith("/apply") ? proposals.apply(b.id) : proposals.undo(b.id);
-          if (body.ok) lastRead.clear(); // the next read walks the files as they are now
+          if (body.ok) forgetRoads(); // the next read walks the files as they are now
         }
         break;
       }

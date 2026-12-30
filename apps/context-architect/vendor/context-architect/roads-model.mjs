@@ -89,6 +89,8 @@ export const ROAD_WORDS = Object.freeze({
   manyChecking: (n) => (n === 1 ? "Checking 1 road…" : `Checking ${n} roads…`),
   manyTitle: "Proposed roads",
   manyNone: "No missing road worth building: every place worth reaching already has one.",
+  // How many roads, with no claim about what they bring: while that's being weighed for the ticked ones, or if it couldn't be.
+  manyLineCount: (n) => `${n === 1 ? "1 road" : `${n} roads`}.`,
   manyLine: (n, gained) =>
     `${n === 1 ? "1 road" : `${n} roads`}. Together they bring ${gained === 1 ? "1 more file" : `${gained} more files`} onto this agent's map.`,
   manyBy: {
@@ -96,7 +98,13 @@ export const ROAD_WORDS = Object.freeze({
     agent: "Proposed by the agent beside this app. Untick any you don't want.",
   },
   manyAt: (file, line) => `${file}, line ${line}`,
-  manyEnd: (file, line) => (line ? `${file}, after line ${line}` : `${file}, at the end`),
+  // null is the end; 0 is before the first line (the provider takes both).
+  manyEnd: (file, line) =>
+    line == null
+      ? `${file}, at the end`
+      : line === 0
+        ? `${file}, at the top`
+        : `${file}, after line ${line}`,
   manyBrings: (n) => (n === 1 ? "brings 1 file" : `brings ${n} files`),
   manyFixes: "fixes a sign that points nowhere",
   manyAdd: (n) => (n === 1 ? "Add 1 road" : `Add ${n} roads`),
@@ -111,6 +119,9 @@ export const ROAD_WORDS = Object.freeze({
     "The person is reviewing another list of roads. Yours is kept and shows once they add theirs or close it, so there's no need to send it again.",
   manyUndone: "The roads are taken out again.",
   // Some files changed after the roads went in: those roads stay, and the person knows which.
+  // Some files couldn't be put back for another reason (one that can't be written): the reasons are listed below it.
+  manyUndoneNot: (out, kept) =>
+    `${out === 1 ? "1 file is back as it was" : `${out} files are back as they were`}. ${kept === 1 ? "1 file" : `${kept} files`} couldn't be put back, so the roads in ${kept === 1 ? "it" : "them"} stay. Why is below.`,
   manyUndonePart: (out, kept, roads = kept) =>
     `${out === 1 ? "1 file is back as it was" : `${out} files are back as they were`}. ${kept === 1 ? "1 file" : `${kept} files`} changed since, so ${roads === 1 ? "its road stays: take it" : `the roads in ${kept === 1 ? "it" : "them"} stay: take them`} out there by hand.`,
   // Each box's name: where it goes and the line itself, so two roads into one file don't sound alike.

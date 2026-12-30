@@ -12,6 +12,7 @@ import {
   gaps,
   homeFor,
   MANY_MAX,
+  sureMove,
 } from "../providers/studio-context-architect/roads-write.mjs";
 
 /** A team whose builder misses four things: a moved file, a guide named without a way in, and two folders nothing leads to. */
@@ -257,8 +258,16 @@ test("a Build reads the files as they are now, not a read from a minute ago", ()
   assert.ok(at > 0);
   assert.match(
     server.slice(at, at + 700),
-    /lastRead\.delete\(JSON\.stringify\(rq\.query\)\)[^]*gaps\(await readRoads\(rq\.query\)\)/,
+    /forgetRoads\(JSON\.stringify\(rq\.query\)\)[^]*gaps\(await readRoads\(rq\.query\)\)/,
   );
+  // Fresh means both caches: the minute-long read and the shared promise a second reader would get.
+  const forget = server.slice(
+    server.indexOf("function forgetRoads"),
+    server.indexOf("// One read per key at a time"),
+  );
+  assert.match(forget, /lastRead\.delete\(k\);\s*shared\.delete\(k\);/);
+  assert.match(forget, /lastRead\.clear\(\);[^]*shared\.delete\(key\)/);
+  assert.doesNotMatch(server, /lastRead\.clear\(\);\s*\/\/ the next read/);
 });
 
 // Review of the batch: what a write that fails partway, a duplicate line, a guess and unsafe text do.
@@ -437,4 +446,87 @@ test("a road keeps the file as it is: a BOM stays, a CRLF file with no last newl
     text: "- Guides: read `guides/README.md`.",
   });
   assert.match(fm.detail, /front matter/);
+});
+
+test("a BOM stays at byte zero whether a road goes before line 1 or replaces it, and a tilde fence is refused", async () => {
+  const s = await setup();
+  const P = new Proposals();
+  const dir = path.dirname(s.first);
+  const line = "The project: `../../SPEC.md`, its intent.";
+  const top = path.join(dir, "TOP.md"),
+    first = path.join(dir, "FIRST.md");
+  fs.writeFileSync(top, "\uFEFF# Agent\nline two\n");
+  fs.writeFileSync(first, "\uFEFF# Agent\nline two\n");
+  const m = P.proposeMany(await s.read(), [
+    { file: top, afterLine: 0, text: line },
+    { file: first, replaceLine: 1, text: line },
+  ]);
+  assert.deepEqual(
+    m.roads.map((r) => r.ok),
+    [true, true],
+  );
+  P.applyMany(m.roads.map((r) => r.id));
+  // Red before: the BOM moved to line 2, or was lost with line 1.
+  assert.equal(fs.readFileSync(top, "utf8"), `\uFEFF${line}\n# Agent\nline two\n`);
+  assert.equal(fs.readFileSync(first, "utf8"), `\uFEFF${line}\nline two\n`);
+  const fence = P.propose(await s.read(), {
+    file: s.first,
+    afterLine: 0,
+    text: "~~~ read `../../SPEC.md`",
+  });
+  assert.equal(fence.ok, false);
+  assert.match(fence.detail, /code fences/);
+});
+
+test("a fix's old folder is the nearest existing folder, never a file of that name; a list never pushes out its own proposals", async () => {
+  const s = await setup();
+  const v = await s.read();
+  fs.writeFileSync(path.join(path.dirname(s.first), "old.md"), "# a file, not a folder\n");
+  // Red before: existsSync took the file "old.md" as the folder it stopped at, so this guess was ticked as sure.
+  assert.equal(sureMove(s.first, "old.md/permissions.md", v.roots), false);
+  // 190 written records kept for their Undo, then a list of 60: every one of its proposals is still there to Add.
+  const P = new Proposals();
+  for (let i = 0; i < 190; i++)
+    P.all.set(`done-${i}`, { id: `done-${i}`, applied: { before: "", sha: "", at: "", line: 1 } });
+  const many = P.proposeMany(
+    v,
+    Array.from({ length: MANY_MAX }, (_, i) => ({
+      file: s.first,
+      afterLine: null,
+      text: `The project: \`../../SPEC.md\`, note ${i}.`,
+    })),
+  );
+  assert.ok(many.roads.every((r) => r.ok));
+  // Red before: the oldest ten of this same list were gone, and Add refused them as not found.
+  assert.ok(many.roads.every((r) => P.all.has(r.id)));
+});
+
+test("gain counts one change per line, as Add does: two replacements of one line weigh as the first", async () => {
+  const s = await setup();
+  const v = await s.read();
+  const P = new Proposals();
+  // Each replacement of line 3 would bring its own folder; Add writes only the first.
+  const one = P.propose(v, {
+    file: s.first,
+    replaceLine: 3,
+    text: "The project: `../../SPEC.md`; guides: `../../guides/README.md`.",
+  });
+  const two = P.propose(v, {
+    file: s.first,
+    replaceLine: "03",
+    text: "The project: `../../SPEC.md`; playbooks: `../../playbooks/README.md`.",
+  });
+  assert.ok(one.ok && two.ok);
+  const first = P.gainOf(v, [one.id]);
+  assert.ok(first.gained > 0);
+  assert.notDeepEqual(P.gainOf(v, [two.id]), first);
+  assert.deepEqual(P.gainOf(v, [one.id, two.id]), first);
+  // A first change to the line that brings nothing still keeps the line: the second one's gain isn't counted.
+  const none = P.propose(v, {
+    file: s.first,
+    replaceLine: 3,
+    text: "The project: `../../SPEC.md`, its intent.",
+  });
+  assert.ok(none.ok);
+  assert.deepEqual(P.gainOf(v, [none.id, two.id]), P.gainOf(v, [none.id]));
 });

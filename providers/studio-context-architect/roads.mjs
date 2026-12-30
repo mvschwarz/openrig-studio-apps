@@ -176,11 +176,19 @@ export function memoFs() {
     }
     return dirs.get(p);
   };
-  // A folder's entry names (lower case, NFC), so a path whose first folder isn't there is ruled out without a stat.
+  // A folder's entry names (lower case, NFC), so a path whose first folder isn't there is ruled out without a stat. null when the folder
+  // can't be listed (it may still let a known path be read): unknown, never empty, so nothing is ruled out on it.
   const names = new Map();
   const namesIn = (p) => {
-    if (!names.has(p))
-      names.set(p, new Set(readdir(p).map((e) => e.name.normalize("NFC").toLowerCase())));
+    if (!names.has(p)) {
+      let list;
+      try {
+        list = new Set(fs.readdirSync(p).map((e) => e.normalize("NFC").toLowerCase()));
+      } catch {
+        list = null;
+      }
+      names.set(p, list);
+    }
     return names.get(p);
   };
   return { stat, exists: (p) => stat(p) !== null, readdir, namesIn };
@@ -261,7 +269,11 @@ export function resolve(ref, fromFile, env) {
     const cands = [
       path.resolve(path.dirname(fromFile), w),
       ...(env.bases ?? roots)
-        .filter((r) => !plain || fx.namesIn(r).has(first))
+        .filter((r) => {
+          if (!plain) return true;
+          const here = fx.namesIn(r);
+          return !here || here.has(first);
+        })
         .map((r) => path.resolve(r, w)),
     ];
     abs =

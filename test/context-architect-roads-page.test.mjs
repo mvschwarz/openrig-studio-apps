@@ -425,7 +425,7 @@ test("Build me the roads: each box is named by where it goes and its line; an Un
   );
   assert.match(
     page,
-    /u\.refused\.length \? W\.manyUndonePart\(u\.restored\.length, u\.refused\.length, keptRoads\(u\.refused\)\) : W\.manyUndone/,
+    /!u\.refused\.length \? W\.manyUndone : changedOnly \? W\.manyUndonePart\(u\.restored\.length, u\.refused\.length, keptRoads\(u\.refused\)\) : W\.manyUndoneNot\(u\.restored\.length, u\.refused\.length\)/,
   );
   assert.equal(
     ROAD_WORDS.manyUndonePart(2, 1),
@@ -443,11 +443,11 @@ test("Build me the roads: each box is named by where it goes and its line; an Un
   // The first headline counts only the ticked roads, and weighs them when some start unticked.
   assert.match(
     page,
-    /W\.manyLine\(m\.roads\.filter\(\(r, i\) => r\.ok && ticks\[i\] !== false && r\.tick !== false\)\.length, m\.gained\)/,
+    /const startTicked = m\.roads\.filter\(\s*\(r, i\) => r\.ok && ticks\[i\] !== false && r\.tick !== false,?\s*\)\.length;/,
   );
   assert.match(
     page,
-    /if \(ticked\(\)\.length !== m\.roads\.filter\(\(r\) => r\.ok\)\.length\) weigh\(\);/,
+    /const allTicked = startTicked === m\.roads\.filter\(\(r\) => r\.ok\)\.length;[\s\S]*if \(!allTicked\) weigh\(\);/,
   );
   // A fix found by a file's name alone starts unticked: the person judges it.
   assert.match(
@@ -465,12 +465,12 @@ test("Build me the roads: each box is named by where it goes and its line; an Un
   // Moving to another agent drops a list kept for the one left (its Show button goes with the panel).
   assert.match(
     page,
-    /if \(session !== st\.agent\) \{[^}]*\$\("road-many"\)\.innerHTML = "";[^}]*held = null;\s*\}/,
+    /if \(session !== st\.agent\) \{[^}]*\$\("road-many"\)\.innerHTML = "";[^}]*held = null;\s*reviewGen\+\+;\s*\}/,
   );
   assert.match(page, /\$\("many-next"\)\?\.remove\(\);\s*focus\(\);/);
   assert.match(
     page,
-    /\$\("many-not"\)\.addEventListener\("click", \(\) => \{\s*el\.innerHTML = "";\s*showHeld\(\);/,
+    /\$\("many-not"\)\.addEventListener\("click", \(\) => \{\s*setReview\(""\);\s*showHeld\(\);/,
   );
   assert.equal([...page.matchAll(/\$\{heldButton\(\)\}/g)].length, 2, "after Add and after Undo");
   assert.equal(
@@ -500,7 +500,7 @@ test("Build me the roads: each box is named by where it goes and its line; an Un
     /surface: "context-architect",\s*selection: [^\n]*\n\s*view: \{\s*open: "roads",\s*agent: st\.agent,\s*question:/,
   );
   assert.match(fb, /\.\.\.extra,\s*\},\s*by: "context-architect",\s*\}\)/);
-  assert.match(page, /done\.innerHTML = `<p>\$\{esc\(u\.refused\.length/);
+  assert.match(page, /done\.innerHTML = `<p>\$\{esc\(!u\.refused\.length/);
   assert.doesNotMatch(
     page.slice(page.indexOf("async function writeRoads")),
     /\bel\.innerHTML = `<p>\$\{esc\(u\./,
@@ -511,4 +511,45 @@ test("Build me the roads: each box is named by where it goes and its line; an Un
     page,
     /proposeRoads\(\s*g\.roads\.map\(asProposed\),\s*"app",\s*g\.roads\.map\(\(r\) => r\.tick !== false\),?\s*\)/,
   );
+});
+
+test("the review list: earlier results stay, late answers are dropped, a failed Add can be pressed again, words fit", () => {
+  const page = fs.readFileSync(path.join(V, "roads-view.mjs"), "utf8");
+  // Replacing a list keeps earlier Adds' results and their Undo: every redraw of the review goes through setReview, which puts them back.
+  assert.match(
+    page,
+    /function setReview\(html\) \{[^}]*const done = \[\.\.\.el\.querySelectorAll\("\.many-done"\)\];\s*el\.innerHTML = html;\s*el\.prepend\(\.\.\.done\);/,
+  );
+  const build = page.slice(
+    page.indexOf("async function buildRoads"),
+    page.indexOf("async function proposeRoads"),
+  );
+  const propose = page.slice(
+    page.indexOf("async function proposeRoads"),
+    page.indexOf("async function writeRoads"),
+  );
+  for (const f of [build, propose]) {
+    assert.doesNotMatch(f, /el\.innerHTML =|el\.textContent =/, "no redraw clears the results");
+    // A late answer for an earlier review, or another agent, is dropped before anything is drawn.
+    assert.match(f, /const gen = \+\+reviewGen,\s*agent = st\.agent;/);
+    assert.match(f, /if \(gen !== reviewGen \|\| st\.agent !== agent\) return STALE;/);
+  }
+  assert.match(page, /held = null;\s*reviewGen\+\+;/, "a new agent drops answers for the last one");
+  // The gain line claims a gain only for the ticked roads, once known, for this review.
+  assert.match(
+    propose,
+    /allTicked \? W\.manyLine\(startTicked, m\.gained\) : W\.manyLineCount\(startTicked\)/,
+  );
+  assert.match(propose, /if \(mine === asked && gen === reviewGen && line\.isConnected && g\.ok\)/);
+  // A failed Add leaves the list as it was, and Add can be pressed again.
+  assert.match(
+    page,
+    /if \(!a\.ok\) \{\s*const again = [^;]*\$\("many-add"\)\);\s*if \(again\) again\.disabled = false;/,
+  );
+  // Where a road goes: null is the end, 0 the top.
+  assert.equal(ROAD_WORDS.manyEnd("SPEC.md", null), "SPEC.md, at the end");
+  assert.equal(ROAD_WORDS.manyEnd("SPEC.md", 0), "SPEC.md, at the top");
+  assert.equal(ROAD_WORDS.manyEnd("SPEC.md", 4), "SPEC.md, after line 4");
+  assert.match(ROAD_WORDS.manyUndoneNot(1, 1), /couldn't be put back/);
+  assert.doesNotMatch(ROAD_WORDS.manyUndoneNot(1, 1), /changed/);
 });

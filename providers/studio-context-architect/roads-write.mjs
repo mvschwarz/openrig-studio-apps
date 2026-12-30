@@ -194,6 +194,8 @@ export function gaps(v, { max = GAPS_MAX } = {}) {
     if (targets.has(c.to) || (c.replaceLine && lines.has(at))) return;
     // Only what propose would take: a line inside the project as it really is, one line of a road's length.
     if (!inside(realPath(c.file), roots) || !c.text || c.text.length > LINE_MAX) return;
+    // A line propose would refuse as unsafe (a comment or block marker, a fence, a direction mark) never takes a place in the list.
+    if (UNSAFE.test(c.text) || /[\r\n]/.test(c.text)) return;
     // And it leads somewhere on the map: a line propose would refuse isn't offered.
     if (!reachesOf(v, c.file, c.text.trim()).length) return;
     if (c.replaceLine) lines.add(at);
@@ -271,11 +273,8 @@ export function gaps(v, { max = GAPS_MAX } = {}) {
           (INDEX.includes(path.basename(f).toLowerCase()) || path.basename(f) === "SKILL.md") &&
           !DATED.test(within(f)),
       )
-      .sort(
-        (a, b) =>
-          INDEX.indexOf(path.basename(a).toLowerCase()) -
-          INDEX.indexOf(path.basename(b).toLowerCase()),
-      )[0];
+      // A folder's own index first, in INDEX's order; a skill only when the folder has no index.
+      .sort((a, b) => indexRank(a) - indexRank(b))[0];
     if (!idx) continue;
     const home = homeFor(v, idx);
     if (!home) continue;
@@ -341,7 +340,15 @@ export function sureMove(from, written, roots) {
       ? w
       : path.resolve(path.dirname(from), w);
   let d = path.dirname(base);
-  while (!fs.existsSync(d) && d !== path.dirname(d)) d = path.dirname(d);
+  // The nearest existing folder: a file of that name on the way (old.md beside the source) isn't one.
+  const isDir = (x) => {
+    try {
+      return fs.statSync(x).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  while (!isDir(d) && d !== path.dirname(d)) d = path.dirname(d);
   return inside(realPath(d), roots.map(realPath)) && realPath(d) !== realPath(path.dirname(from));
 }
 /** Why a file couldn't be written, in a person's words: an error code means nothing to them. @param {any} error */
@@ -355,8 +362,14 @@ const unwritable = (error) => {
   return `That file couldn't be written${why ? ` (${why})` : ""}`;
 };
 
-/** Text a road line may not carry: a comment or OpenRig block marker, a code fence, or a direction mark (it would change how the file reads). */
-const UNSAFE = /<!--|-->|```|MANAGED BLOCK|[\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/** Where a file ranks as a folder's way in: an index by INDEX's order, then a skill. @param {string} f */
+const indexRank = (f) => {
+  const i = INDEX.indexOf(path.basename(f).toLowerCase());
+  return i < 0 ? INDEX.length : i;
+};
+/** Text a road line may not carry: a comment or OpenRig block marker, a code fence (``` or ~~~), or a direction mark (it would change how
+ *  the file reads). */
+const UNSAFE = /<!--|-->|```|~~~|MANAGED BLOCK|[\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 /** The front matter's last line (1-based), or 0 when the file has none. @param {string[]} lines */
 const frontMatterEnd = (lines) => {
   if ((lines[0] ?? "").replace(/\r$/, "").trim() !== "---") return 0;
@@ -383,15 +396,14 @@ export class Proposals {
     this.all = new Map();
   }
 
-  /** Keep a proposal; past KEEP the oldest unwritten one goes (a written one stays, so its Undo always works). */
+  /** Keep a proposal. Open proposals and written ones (kept for their Undo) are counted apart, KEEP each: past it the oldest of that kind
+   *  goes, so a list of up to MANY_MAX roads never pushes out its own proposals however many were written before. */
   keep(p) {
     this.all.set(p.id, p);
-    if (this.all.size <= KEEP) return;
-    for (const [id, q] of this.all)
-      if (!q.applied) {
-        this.all.delete(id);
-        return;
-      }
+    for (const applied of [false, true]) {
+      const kind = [...this.all].filter(([, q]) => !!q.applied === applied);
+      for (const [id] of kind.slice(0, Math.max(0, kind.length - KEEP))) this.all.delete(id);
+    }
   }
 
   /**
@@ -431,13 +443,14 @@ export class Proposals {
         detail: `a road is one line of at most ${LINE_MAX} characters`,
       };
     const content = utf8(fs.readFileSync(file));
+    // A BOM belongs to the file, not to its first line: it's set apart, so line 1 and "before line 1" mean the text.
     if (content === null)
       return {
         ok: false,
         reason: "bad-request",
         detail: "That file isn't UTF-8 text, so a road isn't written into it.",
       };
-    const lines = content.split("\n");
+    const lines = content.replace(/^\uFEFF/, "").split("\n");
     const after = p.afterLine == null ? null : Number(p.afterLine);
     if (after !== null && !(Number.isInteger(after) && after >= 0 && after <= lines.length))
       return { ok: false, reason: "bad-request", detail: "that line isn't in the file" };
@@ -527,7 +540,7 @@ export class Proposals {
       ...(replace !== null ? { was: lines[replace - 1].replace(/\r$/, "").trim() } : {}),
       // A fix that rewrites a path is offered ticked only when it's surely the moved file (sureMove), decided here so a list from
       // anywhere, the agent's too, gets the same answer.
-      ...(replace !== null && this.guess(file, lines[replace - 1], typed, v.roots)
+      ...(replace !== null && this.guess(from, lines[replace - 1], typed, v.roots)
         ? { tick: false }
         : {}),
       reaches: reaches.map(shown),
@@ -567,14 +580,15 @@ export class Proposals {
         reason: "changed",
         detail: "The file changed since this road was proposed. Propose it again.",
       };
-    const lines = content.split("\n");
+    const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const lines = content.slice(bom.length).split("\n");
     const crlf = content.includes("\r\n");
     const at = p.replaceLine
       ? p.replaceLine - 1
       : (p.afterLine ?? (lines[lines.length - 1] === "" ? lines.length - 1 : lines.length));
     // The line ending the file uses: a replaced line keeps its own; a new one takes the file's (place).
     place(lines, at, !!p.replaceLine, p.text, crlf);
-    const next = lines.join("\n");
+    const next = bom + lines.join("\n");
     writeWhole(p.file, next, fs.statSync(p.file).mode & 0o7777);
     p.applied = { before: content, sha: sha(next), at: new Date().toISOString(), line: at + 1 };
     return { ok: true, id: p.id, file: shown(p.file), line: at + 1 };
@@ -647,7 +661,13 @@ export class Proposals {
           text: String(p?.text ?? ""),
           ...(why ? { why } : {}),
         };
-      const r = this.propose(v, p);
+      // A file that can't be read now (it went, or lost its permission, after the map was read) refuses only its own road.
+      let r;
+      try {
+        r = this.propose(v, p);
+      } catch {
+        r = { ok: false, reason: "bad-request", detail: "That file couldn't be read just now." };
+      }
       if (r.ok) lines.add(at);
       return r.ok
         ? { ...r, ...(why ? { why } : {}) }
@@ -669,8 +689,17 @@ export class Proposals {
    * @param {any} v a Roads read @param {string[]} ids
    */
   gainOf(v, ids) {
+    // As Add does: a second road changing the same line of the same file isn't counted (applyMany refuses it).
+    const seen = new Set();
     const ps = (Array.isArray(ids) ? ids : [])
       .map((id) => this.all.get(String(id)))
+      .filter((p) => {
+        if (!p?.replaceLine) return true;
+        const k = `${realPath(p.file)}:${Number(p.replaceLine)}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
       .filter((p) => p?.extra);
     const replaced = new Set(
       ps.filter((p) => p.replaceLine).map((p) => `${p.extra.from}:${p.replaceLine}`),
@@ -740,7 +769,9 @@ export class Proposals {
         refuse(ps, "changed", "The file changed since this road was proposed. Propose it again.");
         continue;
       }
-      const lines = content.split("\n");
+      // A BOM stays at byte zero, apart from the lines it comes before.
+      const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+      const lines = content.slice(bom.length).split("\n");
       const crlf = content.includes("\r\n");
       // Where each goes in the file as it is; then in order down the file (added lines before a replaced one at the same place), each
       // shifted by the lines added above it.
@@ -759,7 +790,7 @@ export class Proposals {
         lineOf.set(p.id, k + 1);
         if (!p.replaceLine) shift++;
       }
-      const next = lines.join("\n");
+      const next = bom + lines.join("\n");
       // One file that can't be written (no permission, a full disk) refuses its own roads, said so; the files written before it stay
       // written, and Undo can take them back (the batch is kept as each file lands, never only at the end).
       try {
