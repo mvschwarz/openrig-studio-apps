@@ -46,7 +46,9 @@ export const ROAD_WORDS = Object.freeze({
   noneWhy: "Nothing this agent can reach answers that, and no file is about it.",
   from: (where, line) => (line ? `From ${where}, line ${line}` : `From ${where}`),
   start: "where it starts",
-  stop: "no way in",
+  // Where a road stops, beside its big ringed x, and a moved file's old name under its new one.
+  stop: "The road stops here",
+  itWas: (old) => `it was ${old}`,
   // The map and its lists.
   reach: "Everything this agent can reach",
   reachLine: (c, shown) =>
@@ -113,6 +115,17 @@ export function nearestReached(dots, target) {
 /** A file's short name: its last folder and name, the way a person scans a list. @param {string} f */
 export const shortName = (f) => parts(f).slice(-2).join("/");
 
+/**
+ * A moved file's old name, as its sign still writes it: the name alone, or with its folder when only the folder changed (the name alone
+ * wouldn't say what moved). "" when the sign wrote nothing. @param {string} written @param {string} now the file as it is now
+ */
+export const oldName = (written, now) => {
+  // The file, not a part of it: "old/checklist.md#steps" was old/checklist.md.
+  const w = parts(String(written ?? "").replace(/[#?].*$/, ""));
+  const name = w.pop() ?? "";
+  return name && name === parts(now).pop() && w.length ? `${w.pop()}/${name}` : name;
+};
+
 /** About how wide a label is at the drawing's sizes (route-svg's R: 18 px mono). @param {string} s */
 export const labelWidth = (s) => Math.round(String(s).length * 18 * 0.6);
 
@@ -123,10 +136,13 @@ const cut = (s, n) => (s.length > n ? s.slice(0, Math.max(1, n - 1)) + "…" : s
  * One road as a picture, close up: the stops in a row (alternating a little up and down so neighbours' labels clear), the working part
  * lit, each stop's name under it and its path behind it (a tooltip); when the road doesn't arrive, faint red dots run on to the answer
  * with a red x where it stops. Under 640 px wide (a phone) it runs top to bottom with its labels to the right.
- * @param {{ stops: {file:string, label?:string, title:string|null, via: {line:number, when:string}|null}[], target?: {file:string, label?:string, title:string|null} | null }} road
- * @param {{ w?: number, plain?: boolean }} [size] plain: the road in ink, not the accent (beside a broken one, so only the answer is lit)
+ * @param {{ stops: {file:string, label?:string, title:string|null, via: {line:number, when:string}|null}[], target?: {file:string, label?:string, title:string|null, was?: string} | null }} road
+ *   target.was: a moved file's old name, which its sign still writes ("it was messaging.md" under it).
+ * @param {{ w?: number, plain?: boolean, walk?: "go" | "still" | null, walkFrom?: string | { file: string, x?: number, y?: number } | null }} [size] plain: the road in ink, not the accent (beside a broken one,
+ *   so only the answer is lit); walk: the agent walks the road once (to where it stops, or to the answer), or stands at its end ("still",
+ *   for a person who asked for less motion); null: no agent drawn.
  */
-export function roadLayout(road, { w = 1280, plain = false } = {}) {
+export function roadLayout(road, { w = 1280, plain = false, walk = null, walkFrom = null } = {}) {
   const stops = road.stops;
   const n = stops.length + (road.target ? 1 : 0);
   // One stop (it already knows): the dot with its name beside it, nothing to space out.
@@ -145,15 +161,29 @@ export function roadLayout(road, { w = 1280, plain = false } = {}) {
       : "";
   // The name or the line under it, whichever is longer.
   const lastEnd = road.target ?? stops[stops.length - 1];
-  const lastSub = lastEnd ? shortLabel(lastEnd.label ?? lastEnd.file) : "";
+  // A moved file's line under it is its old name ("it was old/handoff-checklist.md"), so that's the line it needs room for.
+  const targetSub = road.target
+    ? road.target.was
+      ? ROAD_WORDS.itWas(road.target.was)
+      : shortLabel(road.target.label ?? road.target.file)
+    : "";
+  const lastSub = road.target
+    ? targetSub
+    : lastEnd
+      ? shortLabel(lastEnd.label ?? lastEnd.file)
+      : "";
   const left = Math.max(40, half(firstName)),
     right = Math.max(40, half(lastName.length >= lastSub.length ? lastName : lastSub));
   const gap = n > 1 ? (w - left - right) / (n - 1) : 0;
   const room = tall ? Math.floor((w - 80) / (18 * 0.6)) : roomFor(gap);
+  // Room above the top row for the walking agent (it stands 45 px above its dot), and on a phone a longer last leg to an unreached file,
+  // so the ringed stop sits clear of both dots with red dots after it.
+  const top = walk && !one ? 8 : 0;
+  const stretch = tall && !one && road.target && stops.length ? 48 : 0;
   const at = (i) =>
     tall
-      ? { x: 30, y: 40 + i * 96 }
-      : { x: Math.round(left + gap * i), y: n > 2 && i % 2 ? 96 : 44 };
+      ? { x: 30, y: top + 40 + i * 96 + (i === stops.length ? stretch : 0) }
+      : { x: Math.round(left + gap * i), y: top + (n > 2 && i % 2 ? 96 : 44) };
   const side = tall ? /** @type {"right"} */ ("right") : /** @type {"below"} */ ("below");
   const nodes = stops.map((s, i) => ({
     id: `s${i}`,
@@ -179,7 +209,7 @@ export function roadLayout(road, { w = 1280, plain = false } = {}) {
       id: "target",
       kind: "piece",
       label: cut(road.target.title ?? shortName(road.target.file), room),
-      sub: cut(shortLabel(road.target.label ?? road.target.file), room),
+      sub: cut(targetSub, room),
       ...t,
       on: false,
       labelSide: side,
@@ -192,6 +222,8 @@ export function roadLayout(road, { w = 1280, plain = false } = {}) {
       state: "broken",
       why: "no way in",
       vertical: tall,
+      // The road up to the stop is drawn as the road before it is (lit, or ink beside the long way); red dots only after the stop.
+      lead: /** @type {"lit"|"plain"} */ (plain ? "plain" : "lit"),
       stopAt: last
         ? {
             x: Math.round((last.x + t.x) / 2),
@@ -201,8 +233,20 @@ export function roadLayout(road, { w = 1280, plain = false } = {}) {
         : undefined,
     });
   }
-  const h = one ? 80 : tall ? 40 + n * 96 : n > 2 ? 170 : 120;
-  return { w, h, nodes, edges };
+  const h = top + stretch + (one ? 80 : tall ? 40 + n * 96 : n > 2 ? 170 : 120);
+  // Just after a fix the agent waits where the road stopped (half way along the leg from the sign's file) and walks on from there.
+  // Where it stopped, when the broken picture said (its x, so it starts exactly there in this picture of the same width).
+  const wf = typeof walkFrom === "string" ? { file: walkFrom } : walkFrom;
+  const from = wf ? stops.findIndex((s, i) => s.file === wf.file && i < stops.length - 1) : -1;
+  const stoodAt =
+    wf && Number.isFinite(wf.x) && Number.isFinite(wf.y) ? { walkAt: { x: wf.x, y: wf.y } } : {};
+  return {
+    w,
+    h,
+    nodes,
+    edges,
+    ...(walk && !one ? { walk, ...(from >= 0 ? { walkFrom: `s${from}`, ...stoodAt } : {}) } : {}),
+  };
 }
 
 /**

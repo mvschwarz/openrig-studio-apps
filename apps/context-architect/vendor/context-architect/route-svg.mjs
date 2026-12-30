@@ -93,8 +93,10 @@ export const pillWidth = (label) => Math.round(label.length * R.mono * 0.6 + R.p
  *   nodes: { id: string, kind: "trailhead"|"router"|"piece", label: string, sub?: string, x: number, y: number, href?: string,
  *            labelSide?: "right"|"left"|"below", on?: boolean, bad?: boolean, why?: string, font?: "mono"|"sans" }[],
  *   edges: { from: string, to: string|null, state: "lit"|"plain"|"dim"|"broken", why?: string, via?: { x: number, y: number }[],
- *            stopAt?: { x: number, y: number, label: string }, vertical?: boolean }[],
- * }} map
+ *            stopAt?: { x: number, y: number, label: string }, vertical?: boolean, lead?: "lit"|"plain" }[],
+ *   walk?: "go" | "still", walkFrom?: string, walkAt?: { x: number, y: number },
+ * }} map  lead: how a broken road is drawn up to its stop (as the road before it); walk: the agent walks the road once, or stands at its end
+ *   walkFrom: the dot whose leg the walk starts half way along (where the road stopped, just after a fix), or at walkAt (where the x was)
  * @returns {string} an <svg> element
  */
 export function routeSvg(map) {
@@ -113,6 +115,9 @@ export function routeSvg(map) {
   }
   // Lines under the dots: dim first, then the route being asked about on top.
   const order = { dim: 0, broken: 1, plain: 2, lit: 3 };
+  // The road the agent walks, leg by leg in the road's own order: each lit or plain leg, then a broken one up to where it stops.
+  /** @type {Map<object, string>} */
+  const walked = new Map();
   for (const e of [...map.edges].sort((a, b) => order[a.state] - order[b.state])) {
     const a = nodes.get(e.from),
       b = e.to ? nodes.get(e.to) : null;
@@ -129,6 +134,21 @@ export function routeSvg(map) {
       ? `M${from.x},${from.y} L${to.x},${to.y}`
       : road([from, ...(e.via ?? []), to]);
     const why = e.why ? `<title>${esc(e.why)}</title>` : "";
+    if (e.state === "lit" || e.state === "plain") {
+      // From where the road stopped: half way between the two dots, on to the next.
+      const mid = map.walkAt ?? {
+        x: Math.round((a.x + (b?.x ?? to.x)) / 2),
+        y: Math.round((a.y + (b?.y ?? to.y)) / 2),
+      };
+      walked.set(
+        e,
+        e.from !== map.walkFrom
+          ? d
+          : e.vertical
+            ? `M${mid.x},${mid.y} L${to.x},${to.y}`
+            : road([mid, to]),
+      );
+    }
     if (e.state === "lit")
       out.push(
         `<path class="road lit" d="${d}" fill="none" stroke="${INK.accent}" stroke-width="${R.lit}" stroke-linecap="round">${why}</path>`,
@@ -141,24 +161,56 @@ export function routeSvg(map) {
       out.push(
         `<path class="road" d="${d}" fill="none" stroke="${INK.dim}" stroke-width="${R.dim}" stroke-opacity="0.75">${why}</path>`,
       );
-    else {
+    else if (!e.stopAt) {
       out.push(
         `<path class="road broken" d="${d}" fill="none" stroke="${INK.stop}" stroke-width="${R.lit}" stroke-opacity="0.55" stroke-dasharray="1 10" stroke-linecap="round">${why}</path>`,
       );
-      if (e.stopAt) {
-        const { x, y } = e.stopAt,
-          k = R.x;
-        out.push(
-          `<g class="stop"><circle cx="${x}" cy="${y}" r="${k + 6}" fill="${INK.bg}"/><path d="M${x - k},${y - k} L${x + k},${y + k} M${x + k},${y - k} L${x - k},${y + k}" stroke="${INK.stop}" stroke-width="4" stroke-linecap="round"/>`,
-          e.vertical
-            ? `<text x="${x + k + 14}" y="${y + 6}" text-anchor="start" fill="${INK.stop}" font-size="${R.sans}" font-family="${SANS}">${esc(e.stopAt.label)}</text></g>`
-            : `<text x="${x}" y="${y + 40}" text-anchor="middle" fill="${INK.stop}" font-size="${R.sans}" font-family="${SANS}">${esc(e.stopAt.label)}</text></g>`,
-        );
-      }
+    } else {
+      // A road that stops: it runs on as it was up to a big ringed x, "The road stops here", and only then faint red dots to
+      // the file it couldn't reach.
+      const stop = { x: e.stopAt.x, y: e.stopAt.y };
+      const lead = e.vertical ? `M${from.x},${from.y} L${stop.x},${stop.y}` : road([from, stop]);
+      const rest = e.vertical ? `M${stop.x},${stop.y} L${to.x},${to.y}` : road([stop, to]);
+      walked.set(e, lead);
+      out.push(
+        e.lead === "plain"
+          ? `<path class="road plain lead" d="${lead}" fill="none" stroke="${INK.ink}" stroke-width="${R.lit - 0.5}" stroke-linecap="round" stroke-opacity="0.85">${why}</path>`
+          : `<path class="road lit lead" d="${lead}" fill="none" stroke="${INK.accent}" stroke-width="${R.lit}" stroke-linecap="round">${why}</path>`,
+        `<path class="road broken" d="${rest}" fill="none" stroke="${INK.stop}" stroke-width="${R.lit}" stroke-opacity="0.7" stroke-dasharray="1 9" stroke-linecap="round">${why}</path>`,
+      );
+      const { x, y } = stop,
+        k = R.x,
+        ring = k + 10;
+      out.push(
+        `<g class="stop"><circle cx="${x}" cy="${y}" r="${ring}" fill="${INK.bg}" stroke="${INK.stop}" stroke-width="3"/><path d="M${x - k + 3},${y - k + 3} L${x + k - 3},${y + k - 3} M${x + k - 3},${y - k + 3} L${x - k + 3},${y + k - 3}" stroke="${INK.stop}" stroke-width="4" stroke-linecap="round"/>`,
+        e.vertical
+          ? `<text x="${x + ring + 12}" y="${y + 6}" text-anchor="start" fill="${INK.ink}" font-size="${R.sans}" font-weight="600" font-family="${SANS}">${esc(e.stopAt.label)}</text></g>`
+          : `<text x="${x}" y="${y + ring + 26}" text-anchor="middle" fill="${INK.ink}" font-size="${R.sans}" font-weight="600" font-family="${SANS}">${esc(e.stopAt.label)}</text></g>`,
+      );
     }
   }
+  // The agent: it walks the road once, to the end of the last leg it can take, or stands there for a person who asked for
+  // less motion. Its path is the legs in order, each after the first without its move-to.
+  let walkerAt = "";
+  const first = map.walkFrom ? map.edges.findIndex((e) => e.from === map.walkFrom) : -1;
+  const legs = map.edges
+    .filter((e, i) => walked.has(e) && i >= first)
+    .map((e) => /** @type {string} */ (walked.get(e)));
+  if (map.walk && legs.length) {
+    const path = legs.map((d, i) => (i ? d.replace(/^M[^A-Za-z]*/, "") : d)).join(" ");
+    const end = /(-?[\d.]+),(-?[\d.]+)\s*$/.exec(path);
+    // It stands on the road (its feet just above the line), so at a stop the ringed x under it stays in sight.
+    const body = `<g transform="translate(0,-36)"><rect x="-11" y="-9" width="22" height="16" rx="2" fill="${INK.accent}"/><rect x="-6" y="-4" width="4" height="4" fill="${INK.bg}"/><rect x="2" y="-4" width="4" height="4" fill="${INK.bg}"/><rect x="-9" y="7" width="5" height="5" fill="${INK.accent}"/><rect x="4" y="7" width="5" height="5" fill="${INK.accent}"/></g>`;
+    walkerAt =
+      map.walk === "go"
+        ? `<g class="walker" aria-hidden="true">${body}<animateMotion dur="${Math.min(4, 0.9 + legs.length * 0.8).toFixed(1)}s" fill="freeze" calcMode="paced" path="${path}"/></g>`
+        : end
+          ? `<g class="walker" aria-hidden="true" transform="translate(${end[1]},${end[2]})">${body}</g>`
+          : "";
+  }
   for (const n of nodes.values()) {
-    const lit = n.bad ? INK.stop : n.on ? INK.accent : INK.ink;
+    // What a road couldn't reach is a grey dot with its name as it is: the red is the road's, where it stops.
+    const lit = n.on ? INK.accent : INK.ink;
     const open = n.href ? `<a href="${esc(n.href)}">` : "",
       close = n.href ? "</a>" : "";
     const tip = n.why ? `<title>${esc(n.why)}</title>` : "";
@@ -188,7 +240,7 @@ export function routeSvg(map) {
       const anchor = side === "left" ? "end" : side === "below" ? "middle" : "start";
       const sans = n.font === "sans";
       out.push(
-        `<g class="node piece${n.on ? " on" : ""}">${open}${tip}<circle cx="${n.x}" cy="${n.y}" r="${n.on ? R.dot + 2 : R.dot}" fill="${n.bad ? INK.stop : n.on ? INK.accent : INK.ink}"/>`,
+        `<g class="node piece${n.on ? " on" : ""}">${open}${tip}<circle cx="${n.x}" cy="${n.y}" r="${n.on ? R.dot + 2 : R.dot}" fill="${n.bad ? INK.dim : n.on ? INK.accent : INK.ink}"/>`,
         `<text x="${tx}" y="${ty}" text-anchor="${anchor}" fill="${lit}" font-size="${sans ? R.sans : R.mono}" font-family="${sans ? SANS : MONO}">${esc(n.label)}</text>`,
         n.sub
           ? `<text x="${tx}" y="${ty + 22}" text-anchor="${anchor}" fill="${INK.muted}" font-size="${R.sub}" font-family="${sans ? SANS : MONO}">${esc(n.sub)}</text>`
@@ -197,7 +249,7 @@ export function routeSvg(map) {
       );
     }
   }
-  out.push("</svg>");
+  out.push(walkerAt, "</svg>");
   return out.join("");
 }
 

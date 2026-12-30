@@ -311,6 +311,7 @@ export function fixFor(v, b) {
       line: b.line,
       was: was.trim(),
       to: shown(to),
+      written: String(b.written),
     };
   const rel = /^[~/$]/.test(b.written)
     ? shown(to)
@@ -321,6 +322,8 @@ export function fixFor(v, b) {
     was: was.trim(),
     text: was.replace(b.written, rel).trim(),
     to: shown(to),
+    // The path as the sign wrote it, so the picture can say "it was messaging.md" under the file's new name.
+    written: String(b.written),
   };
 }
 

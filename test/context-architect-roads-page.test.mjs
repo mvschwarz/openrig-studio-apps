@@ -10,7 +10,9 @@ import {
   placeNames,
   mainPlaces,
   mapLayout,
+  labelWidth,
   marked,
+  oldName,
   nearestReached,
   roadLayout,
   shortLabel,
@@ -228,4 +230,164 @@ test("the long way beside its broken sign: both roads in plain ink, only the ans
   );
   assert.match(routeSvg(plain), /class="road plain"/);
   assert.equal(plain.nodes.at(-1).on, true, "the answer is still lit");
+});
+
+// A broken road runs on as it was up to a big ringed x, "The road stops here", then faint red dots to the file it
+// couldn't reach, a grey dot named as it is ("it was messaging.md" for a moved one); the agent walks it once, or stands still.
+test("a broken road: as it was up to a ringed x and its words, red dots after, a grey file with its old name", () => {
+  const stops = [
+    { file: "~/p/CLAUDE.md", title: null, via: null },
+    { file: "~/p/docs/index.md", title: "Docs", via: { line: 4, when: "See `docs/index.md`." } },
+  ];
+  const map = roadLayout({
+    stops,
+    target: { file: "~/p/docs/messages.md", title: null, was: "messaging.md" },
+  });
+  const broken = map.edges.at(-1);
+  assert.deepEqual(
+    [broken.state, broken.lead, broken.stopAt.label],
+    ["broken", "lit", ROAD_WORDS.stop],
+  );
+  assert.equal(ROAD_WORDS.stop, "The road stops here");
+  assert.equal(map.nodes.at(-1).sub, "it was messaging.md");
+  const svg = routeSvg(map);
+  // Up to the stop: the lit road, then red dots, and nothing red is a solid line before it.
+  assert.match(svg, /class="road lit lead"[^>]*stroke="var\(--accent/);
+  assert.match(svg, /class="road broken"[^>]*stroke-dasharray/);
+  assert.match(
+    svg,
+    /<g class="stop"><circle [^>]*r="21"[^>]*stroke="var\(--bad[^"]*"[^>]*stroke-width="3"\/>/,
+    "a big ringed x",
+  );
+  assert.match(svg, /font-weight="600"[^>]*>The road stops here<\/text>/);
+  // The file it couldn't reach is grey, its name in ink: the red is the road's.
+  assert.match(svg, /<circle cx="\d+" cy="\d+" r="7" fill="#8d9088"\/>/);
+  assert.match(svg, />it was messaging\.md</);
+  // Beside the long way (plain), the road up to the stop is ink, not the accent.
+  assert.match(
+    routeSvg(roadLayout({ stops, target: { file: "~/p/x.md", title: null } }, { plain: true })),
+    /class="road plain lead"/,
+  );
+});
+
+test("a file that only changed folder says the folder, a phone's last leg has room, the agent's head stays inside", () => {
+  // The name alone when it changed; with its folder when only the folder did ("it was handoff-checklist.md" said nothing).
+  assert.equal(oldName("docs/messaging.md", "~/p/docs/messages.md"), "messaging.md");
+  assert.equal(
+    oldName("old/handoff-checklist.md", "~/p/handoff-checklist.md"),
+    "old/handoff-checklist.md",
+  );
+  assert.equal(
+    oldName("handoff-checklist.md", "~/p/docs/handoff-checklist.md"),
+    "handoff-checklist.md",
+  );
+  assert.equal(oldName("", "~/p/x.md"), "");
+  assert.equal(
+    oldName("old/handoff-checklist.md#steps", "~/p/handoff-checklist.md"),
+    "old/handoff-checklist.md",
+  );
+  const stops = [
+    { file: "~/p/CLAUDE.md", title: null, via: null },
+    { file: "~/p/docs/index.md", title: "Acme", via: { line: 4, when: "x" } },
+  ];
+  const target = { file: "~/p/m.md", title: null };
+  // Wide, the old name under the file fits inside the drawing: the last dot stands in far enough for it.
+  const wide = roadLayout({ stops, target: { ...target, was: "old/handoff-checklist.md" } });
+  const end = wide.nodes.at(-1);
+  assert.equal(end.sub, "it was old/handoff-checklist.md");
+  assert.ok(end.x + labelWidth(end.sub) / 2 <= wide.w, "the whole old name shows");
+  // On a phone the leg to the file it couldn't reach is 48 px longer than the others, so the ring sits clear of both dots.
+  const phone = roadLayout({ stops, target }, { w: 390 });
+  const ys = phone.nodes.map((n) => n.y);
+  assert.equal(ys[2] - ys[1], ys[1] - ys[0] + 48);
+  assert.ok(phone.h >= ys[2] + 40, "the drawing grows with it");
+  // The agent stands 45 px above its dot: with a walk, every dot has that room above it, wide and on a phone.
+  for (const w of [1280, 390]) {
+    const m = roadLayout(
+      { stops: [...stops, { ...stops[1], file: "~/p/z.md" }], target },
+      { w, walk: "go" },
+    );
+    assert.ok(Math.min(...m.nodes.map((n) => n.y)) - 45 >= 2, `room above at ${w}`);
+  }
+});
+
+test("just after a fix the agent starts where the road stopped and walks on to the file; after a new road, from the start", () => {
+  const stops = [
+    { file: "~/p/CLAUDE.md", title: null, via: null },
+    { file: "~/p/docs/index.md", title: "Docs", via: { line: 4, when: "x" } },
+    { file: "~/p/docs/handoff.md", title: "Handoff", via: { line: 2, when: "y" } },
+  ];
+  const pathOf = (svg) => /animateMotion[^>]* path="([^"]+)"/.exec(svg)?.[1] ?? "";
+  for (const w of [1280, 390]) {
+    const map = roadLayout({ stops }, { w, walk: "go", walkFrom: "~/p/docs/index.md" });
+    assert.equal(map.walkFrom, "s1");
+    const [, a, b] = map.nodes;
+    const d = pathOf(routeSvg(map));
+    // One leg, from half way between the sign's file and the file it was after, to that file.
+    assert.match(
+      d,
+      new RegExp(`^M${Math.round((a.x + b.x) / 2)},${Math.round((a.y + b.y) / 2)}\\b`),
+      `starts at the stop (${w})`,
+    );
+    assert.equal((d.match(/M/g) ?? []).length, 1);
+    // The broken road stopped at the same place.
+    const broken = roadLayout(
+      { stops: stops.slice(0, 2), target: { file: "~/p/docs/handoff.md", title: null } },
+      { w, walk: "go" },
+    );
+    const stop = broken.edges.at(-1).stopAt;
+    if (w === 1280)
+      assert.deepEqual(
+        [stop.x, stop.y],
+        [Math.round((a.x + b.x) / 2), Math.round((a.y + b.y) / 2)],
+      );
+  }
+  // Given where the x stood in the broken picture, it starts exactly there.
+  const exact = pathOf(
+    routeSvg(
+      roadLayout({ stops }, { walk: "go", walkFrom: { file: "~/p/docs/index.md", x: 777, y: 91 } }),
+    ),
+  );
+  assert.match(exact, /^M777,91\b/);
+  // No walkFrom, or one that isn't on the road: the whole road from its first dot.
+  const whole = pathOf(routeSvg(roadLayout({ stops }, { walk: "go" })));
+  const all = pathOf(routeSvg(roadLayout({ stops }, { walk: "go", walkFrom: "~/p/elsewhere.md" })));
+  assert.equal(all, whole);
+  assert.ok(
+    whole.length >
+      pathOf(routeSvg(roadLayout({ stops }, { walk: "go", walkFrom: "~/p/docs/index.md" }))).length,
+  );
+});
+
+test("the agent walks the road once: to where it stops, or to the answer; it stands still for less motion, and isn't drawn unless asked", () => {
+  const stops = [
+    { file: "~/p/CLAUDE.md", title: null, via: null },
+    { file: "~/p/docs/index.md", title: "Docs", via: { line: 4, when: "x" } },
+    { file: "~/p/docs/team.md", title: "Team", via: { line: 2, when: "y" } },
+  ];
+  const go = routeSvg(
+    roadLayout({ stops, target: { file: "~/p/m.md", title: null } }, { walk: "go" }),
+  );
+  const walk =
+    /<g class="walker" aria-hidden="true">[^]*?<animateMotion dur="[\d.]+s" fill="freeze" calcMode="paced" path="([^"]+)"\/><\/g>/.exec(
+      go,
+    );
+  assert.ok(walk, "it walks once and stays where it ends");
+  assert.equal((walk[1].match(/M/g) ?? []).length, 1, "one path: the legs joined, in order");
+  assert.ok(go.lastIndexOf("walker") > go.lastIndexOf('class="node'), "drawn over the dots");
+  // To the answer, on a road that arrives (after a fix).
+  assert.match(routeSvg(roadLayout({ stops }, { walk: "go" })), /animateMotion/);
+  // Less motion: standing at the end, no animation.
+  const still = routeSvg(roadLayout({ stops }, { walk: "still" }));
+  assert.match(
+    still,
+    /<g class="walker" aria-hidden="true" transform="translate\([\d.-]+,[\d.-]+\)">/,
+  );
+  assert.doesNotMatch(still, /animateMotion/);
+  assert.doesNotMatch(routeSvg(roadLayout({ stops })), /walker/, "no walk asked for: no agent");
+  assert.doesNotMatch(
+    routeSvg(roadLayout({ stops: [stops[0]] }, { walk: "go" })),
+    /walker/,
+    "one dot: nowhere to walk",
+  );
 });
