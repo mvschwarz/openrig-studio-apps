@@ -17,6 +17,7 @@ import {
   filesWrite,
   filesVersions,
   parentActor,
+  agentIdentity,
   filesRaw,
   filesSearch,
   filesTags,
@@ -55,6 +56,22 @@ if (BY_FROM_PARENT && !SOCKET) {
   );
   process.exit(2);
 }
+// OPENRIG_STUDIO_IDENTITY_HEADER names the header the Studio's admission writes who is asking in (x-openrig-identity, with
+// {"agent":"<member@rig>"}). It's read only when that's set AND this process runs under the Studio's per-boot child key (its marker
+// on globalThis): every request then came through the Studio, so the header is what admission wrote, not what a client sent. Set
+// that way, a write with no usable identity is unknown (null), never the caller's word. Otherwise the header is ignored.
+const CHILD_MARKER = Symbol.for("openrig.studio.childKey");
+const STUDIO_IDENTITY = (() => {
+  const name = String(process.env.OPENRIG_STUDIO_IDENTITY_HEADER || "")
+    .toLowerCase()
+    .trim();
+  return /^[a-z0-9-]{1,64}$/.test(name) && globalThis[CHILD_MARKER] === true ? name : null;
+})();
+// Exactly one value of a header, else nothing: a header sent twice names no one.
+const oneValue = (req, name) => {
+  const all = req.headersDistinct?.[name];
+  return Array.isArray(all) && all.length === 1 ? all[0] : undefined;
+};
 const ROOTS = argv.reduce(
   (a, v, i) => (v === "--root" && argv[i + 1] ? [...a, argv[i + 1]] : a),
   [],
@@ -168,8 +185,13 @@ const server = http.createServer(async (req, res) => {
         if (e.notFound) return json(res, 404, { ok: false, gone: true, error: String(e.message) });
         return json(res, e.notText ? 415 : 400, { ok: false, error: String(e.message) });
       }
-      // Who made it: with --by-from-parent, the actor the parent Studio sent (unknown when none or unusable); otherwise the check's own.
-      const actor = BY_FROM_PARENT ? parentActor(req.headers["x-openrig-by"]) : owner.by;
+      // Who made it: with --by-from-parent, the actor the parent Studio sent (unknown when none or unusable); else, with the Studio's
+      // identity header read (above), the agent it names (unknown when none or unusable); otherwise the check's own.
+      const actor = BY_FROM_PARENT
+        ? parentActor(req.headers["x-openrig-by"])
+        : STUDIO_IDENTITY
+          ? agentIdentity(oneValue(req, STUDIO_IDENTITY))
+          : owner.by;
       journal.record(fp, mtime, R, actor);
       // In a versioned folder the save is a commit of this one file, authored by who the Studio says made it (else unknown). A locked
       // index (someone's own git running) leaves it to the watcher, which commits it once the lock is gone, still as this save.

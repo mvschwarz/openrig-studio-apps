@@ -222,14 +222,8 @@ export function filesVersions(p, roots) {
 // says (x-openrig-by). Attribution only, never permission: at most 512 bytes of JSON with exactly one of person or email as a short
 // string; anything else is unknown (null), never a refusal, so attribution never blocks a write.
 export function parentActor(header) {
-  if (typeof header !== "string" || !header || Buffer.byteLength(header) > 512) return null;
-  let v;
-  try {
-    v = JSON.parse(header);
-  } catch {
-    return null;
-  }
-  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const v = smallObject(header);
+  if (!v) return null;
   const keys = Object.keys(v);
   if (keys.length !== 1 || !["person", "email"].includes(keys[0])) return null;
   const s = v[keys[0]];
@@ -237,6 +231,31 @@ export function parentActor(header) {
   if (typeof s !== "string" || !s.trim() || s.length > 200 || /[\u0000-\u001f]/.test(s))
     return null;
   return { [keys[0]]: s.trim() };
+}
+
+// A header's value as a JSON object of at most 512 bytes, else null.
+function smallObject(header) {
+  if (typeof header !== "string" || !header || Buffer.byteLength(header) > 512) return null;
+  let v;
+  try {
+    v = JSON.parse(header);
+  } catch {
+    return null;
+  }
+  return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+}
+
+// The agent identity the Studio's admission wrote: who a write through Files was made by when it reached this provider through the
+// Studio's apps runtime, x-openrig-identity: {"agent":"<member@rig>"}, from a seat admission checked. Attribution only, never
+// permission: exactly one key, agent, one seat in the shape member@rig. Anything else (a person, an email, a second key) is unknown
+// (null), so this header can never make a write a person's.
+const AGENT_SEAT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}@[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+export function agentIdentity(header) {
+  const v = smallObject(header);
+  if (!v) return null;
+  const keys = Object.keys(v);
+  if (keys.length !== 1 || keys[0] !== "agent") return null;
+  return typeof v.agent === "string" && AGENT_SEAT.test(v.agent) ? { agent: v.agent } : null;
 }
 
 // ---- write journal ---------------------------------------------------------
@@ -764,13 +783,16 @@ export function pendingSave(at, actor) {
   pendingSaves.set(at.real, { actor, mtimeMs });
 }
 
-// Who a commit is authored as: the person or e-mail the Studio says made it, else unknown. Never a file's own text.
+// Who a commit is authored as: an agent as itself, by its seat, with an address that is no one's mailbox (never as a person or the
+// owner); the person or e-mail the Studio says made it; else unknown. Never a file's own text.
 const authorOf = (actor) =>
-  actor?.person
-    ? { name: String(actor.person), email: "person@localhost" }
-    : actor?.email
-      ? { name: String(actor.email), email: String(actor.email) }
-      : UNKNOWN;
+  actor?.agent
+    ? { name: String(actor.agent), email: "agent@localhost" }
+    : actor?.person
+      ? { name: String(actor.person), email: "person@localhost" }
+      : actor?.email
+        ? { name: String(actor.email), email: String(actor.email) }
+        : UNKNOWN;
 const oneLine = (s, n = 80) =>
   String(s ?? "")
     // eslint-disable-next-line no-control-regex -- control characters are exactly what this removes

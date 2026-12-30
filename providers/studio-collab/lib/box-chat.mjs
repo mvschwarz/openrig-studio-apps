@@ -47,6 +47,278 @@ export function sessionOf(s) {
 // read of the same record (a paired agent's current session, read on every Conversation poll) goes straight to it.
 export const EARLIER_WINDOW = 1024 * 1024,
   EARLIER_STEPS = [256 * 1024, EARLIER_WINDOW];
+// Paging back: a read with `before` (a record offset an earlier answer's olderFrom gave) shows the window that ends there, by the same
+// steps, chosen here from Core's answer (readPageBack). Each answer says olderFrom, the offset of its first whole message line, while the record
+// goes further back, so successive pages meet at a line boundary: nothing is read twice and no line falls between two pages. A line longer
+// than the whole window can't be shown.
+/** A record window's whole lines. Core serves the bytes from `start` decoded as UTF-8, so a window that starts inside a character opens with
+ *  one U+FFFD per orphan byte (3 bytes each when encoded again, 1 in the record). Past the window's first newline the text maps back to the
+ *  record's bytes exactly; only where that first whole line starts needs working out, from the one fact that pins it: `end` (a line start
+ *  the page met before) lands just after a newline, or, for the newest window, the text runs to the record's end.
+ *  -> { text, from }: the whole lines (cut at `end` when given) and the record offset of their first byte; null when no line starts here. */
+export function recordLines(suffix, start, { end, total, truncated = false } = {}) {
+  if (start === 0)
+    return {
+      text:
+        end === undefined ? suffix : Buffer.from(suffix, "utf8").subarray(0, end).toString("utf8"),
+      from: 0,
+    };
+  const nl = suffix.indexOf("\n");
+  if (nl < 0) return null;
+  const rest = Buffer.from(suffix.slice(nl + 1), "utf8"),
+    head = Buffer.byteLength(suffix.slice(0, nl + 1));
+  let odd = 0;
+  while (odd < 3 && suffix.charCodeAt(odd) === 0xfffd) odd++;
+  // Each leading U+FFFD is an orphan byte (the first whole line starts 2 bytes earlier in the record) or a real one: most orphans first.
+  const froms = Array.from({ length: odd + 1 }, (_, j) => start + head - 2 * (odd - j));
+  const fits =
+    end !== undefined
+      ? (f) => end >= f && end - f <= rest.length && (end === f || rest[end - f - 1] === 0x0a)
+      : !truncated && Number.isSafeInteger(total)
+        ? (f) => f + rest.length === total
+        : () => false;
+  const from = froms.find(fits) ?? froms[0];
+  if (end === undefined) return { text: suffix.slice(nl + 1), from };
+  return { text: end <= from ? "" : rest.subarray(0, end - from).toString("utf8"), from };
+}
+/** Where the next page back ends, for a window read from `start` (never below `floor`, the line a page stops at) with recordLines' `lines`
+ *  and nativeMessages' `rows`, of which the last `kept` made messages: the window's first whole line; the first kept message's line when
+ *  the window held more messages than a read keeps (its oldest are the next page's); the window's start when no line starts in it (one line
+ *  longer than the window). undefined at the record's start (or at floor). */
+export function olderFromOf({ lines, rows, kept, start, floor = 0, before }) {
+  const whole =
+    lines && (before !== undefined ? lines.from < before : lines.text.length > 0)
+      ? lines.from
+      : null;
+  let olderFrom = start > floor ? (whole ?? start) : undefined;
+  const dropped = rows.length - kept;
+  if (dropped > 0) {
+    const parts = lines.text.split("\n");
+    olderFrom = lines.from;
+    for (let n = 0; n < rows[dropped]; n++) olderFrom += Buffer.byteLength(parts[n]) + 1;
+  }
+  return olderFrom;
+}
+/** A page back's place, as box-chat takes it: before (a record offset an answer's olderFrom gave), after (a line start the caller already
+ *  has, at most before; only with before). -> an error answer when either isn't a whole offset, else null. */
+const pageRefusal = ({ before, after }) => {
+  const offset = (x) => Number.isSafeInteger(x) && x >= 0;
+  return (before !== undefined && !offset(before)) ||
+    (after !== undefined && !(before !== undefined && offset(after) && after <= before))
+    ? [
+        400,
+        {
+          result: "unavailable",
+          reason: "That place in the conversation isn't one this machine can read.",
+          error: "invalid_before",
+        },
+      ]
+    : null;
+};
+// Core's record routes (generation-record and its variants) serve at most this many bytes from sinceBytes per read: the answer runs from
+// sinceBytes to min(totalBytes, sinceBytes + MAX_SUFFIX), or, from a Core that takes untilBytes, to min(untilBytes, totalBytes) under the
+// same cap. Mirrors Core's own cap, so a page back can ask for exactly the bytes that end where it ends.
+export const MAX_SUFFIX = 8 * 1024 * 1024;
+// How long box-chat waits for Core: CALL_TIMEOUT_MS for a call, RECORD_READ_TIMEOUT_MS for a conversation record read. Core forwards a paired
+// machine's record read with its own 30 s deadline (READ_THROUGH_RECORD_TIMEOUT_MS; a paired machine over a slow link, ~0.92 MB/s,
+// measured), so a record read waits past it: Core's answer, or its refusal, arrives before box-chat gives up.
+export const CALL_TIMEOUT_MS = 15_000,
+  RECORD_READ_TIMEOUT_MS = 35_000;
+// Claude Code record lines a Conversation never reads, asked to be left out of a read beside sinceBytes (Core's omit): file snapshots and
+// request logs can be most of a long record's bytes. Never "attachment": a message that reached Claude Code mid-turn is recorded only as
+// one. Core's untilBytes and the window from sinceBytes stay in record bytes with omit.
+export const OMIT_CLAUDE = "file-history-snapshot,api-request,api-request-blob,data-flow-records";
+const OMITTED = '{"type":"openrig.omitted"';
+/** A suffix served with omit has each left-out line as {"type":"openrig.omitted",...,"bytes":n}; pad each back to n bytes (a line no
+ *  window reads), so every record offset this module computes, and every check of a served length against one, stays exact. A suffix
+ *  without markers (an older Core) comes back as it is. */
+export function padOmitted(suffix) {
+  if (!suffix.includes(OMITTED)) return suffix;
+  return suffix
+    .split("\n")
+    .map((line) => {
+      if (!line.startsWith(OMITTED)) return line;
+      let n;
+      try {
+        n = JSON.parse(line).bytes;
+      } catch {
+        return line;
+      }
+      return Number.isSafeInteger(n) && n >= OMITTED.length + 1
+        ? OMITTED + "}" + " ".repeat(n - OMITTED.length - 1)
+        : line;
+    })
+    .join("\n");
+}
+const inputsOf = (messages) =>
+  messages.filter((m) => m.from === "user" && m.native?.kind !== "context").length;
+/** Whether a successful answer to a read asked with untilBytes kept to that bound. A Core that takes untilBytes says where the bytes it
+ *  served end (untilBytes: the bound, or the record's end or Core's cap when either comes first); an older Core leaves the field out.
+ *  -> true (bounded), false (no field: an older Core, which served up to MAX_SUFFIX from since), null (a field that isn't that end). */
+const untilKept = (body, since, until) =>
+  !("untilBytes" in body)
+    ? false
+    : body.untilBytes === Math.min(until, body.totalBytes, since + MAX_SUFFIX)
+      ? true
+      : null;
+/** A page back the old way: a Core read per step (256 KiB, then EARLIER_WINDOW), each cut at end. Each read ships up to MAX_SUFFIX
+ *  and uses at most EARLIER_WINDOW of it, so it is kept only for an answer readPageBack can't use. No untilBytes: a line that crosses end
+ *  is recovered (or measured for its notice) from the bytes past it. Arguments and answer as readPageBack's. */
+async function steppedPageBack({ end, floor, windowMessages, read, parse }) {
+  let limit = EARLIER_STEPS[0],
+    start,
+    got,
+    w;
+  for (;;) {
+    start = Math.max(floor, end - limit);
+    got = await read(start);
+    if (got.refused) return got;
+    w = parse(got.body.suffix, start, end, got.body);
+    if (
+      start === floor ||
+      limit >= EARLIER_WINDOW ||
+      (inputsOf(w.messages) > 0 && w.messages.length >= windowMessages)
+    )
+      break;
+    limit = EARLIER_STEPS.find((x) => x > limit) ?? EARLIER_WINDOW;
+  }
+  return {
+    body: got.body,
+    start,
+    ...w,
+    olderFrom: olderFromOf({ ...w, kept: w.messages.length, start, floor, before: end }),
+  };
+}
+/** The page that ends at `end`, chosen from one Core answer served from `since` that holds [since, end) whole, exactly as a Core read per
+ *  step would choose it (256 KiB, then at most EARLIER_WINDOW of record, the same stopping rules; recordLines and messagesFromWindow see
+ *  what Core would have served from that start). A window that holds no message at all (tool output, metadata) is passed over and the
+ *  window that ends at its olderFrom is tried next, within the same answer, until one holds a message, the floor is reached, or the
+ *  answer's first whole line is; olderFrom is then the start of what was examined, so the next page goes on from there. Only the chosen
+ *  window's text makes messages. -> readPageBack's answer and `first` (the answer's first whole line), or null when the answer doesn't
+ *  hold [since, end) whole (a Core serving less, a record cut since, or no usable line boundary). A byte-exact answer may end inside a
+ *  long JSON line: messagesFromWindow already turns a cut visible message into a bounded notice. */
+function pageFromAnswer({ since, body, end, floor, windowMessages, parse }) {
+  const all =
+    Number.isSafeInteger(body.totalBytes) && body.totalBytes >= end
+      ? recordLines(body.suffix, since, { end })
+      : null;
+  if (!all || Buffer.byteLength(all.text) !== end - all.from) return null;
+  // [first, end) as exact record bytes, starting at a line boundary; its last line may be cut. Before first, only the cut first line.
+  const first = all.from,
+    bytes = Buffer.from(all.text, "utf8"),
+    head = since === 0 ? "" : body.suffix.slice(0, body.suffix.indexOf("\n") + 1);
+  // What Core would serve from s, up to the end of the line that crosses e (bytes past e only matter to recover a line cut at e).
+  const serve = (s, e) => {
+    const at = e - first,
+      cut = bytes[at - 1] === 0x0a ? at : bytes.indexOf(0x0a, at) + 1 || bytes.length;
+    // Keep the known newline before a line that starts exactly at s. Without it recordLines drops that first line as a cut prefix; a
+    // message longer than every selected window could then be passed over without its notice ever being shown.
+    if (s <= first) return [head + bytes.subarray(0, cut).toString("utf8"), since];
+    const from = bytes[s - first - 1] === 0x0a ? s - 1 : s;
+    return [bytes.subarray(from - first, cut).toString("utf8"), from];
+  };
+  let e = end,
+    limit = EARLIER_STEPS[0];
+  for (;;) {
+    const s = Math.max(since, e - limit),
+      [suffix, start] = serve(s, e),
+      w = parse(suffix, start, e, body);
+    if (!(
+      s === since ||
+      limit >= EARLIER_WINDOW ||
+      (inputsOf(w.messages) > 0 && w.messages.length >= windowMessages)
+    )) {
+      limit = EARLIER_STEPS.find((x) => x > limit) ?? EARLIER_WINDOW;
+      continue;
+    }
+    const olderFrom = olderFromOf({ ...w, kept: w.messages.length, start, floor, before: e });
+    if (w.messages.length || olderFrom === undefined || (olderFrom <= first && since > floor))
+      return { body, start, ...w, olderFrom, first };
+    e = olderFrom;
+    limit = EARLIER_STEPS[0];
+  }
+}
+/** A page back from ONE Core read of up to MAX_SUFFIX: asked from end - MAX_SUFFIX (with untilBytes end), Core answers [since, end),
+ *  all of it usable, where a read from just below end would ship up to MAX_SUFFIX past it only to be cut. An answer that doesn't hold it
+ *  whole is read the old way instead (steppedPageBack). Arguments and answer as readPageBack's. */
+async function wholePageBack(o) {
+  const { end, floor, read, bounds } = o,
+    since = Math.max(floor, end - MAX_SUFFIX),
+    got = await read(since, end > since ? end : undefined);
+  if (got.refused) return got;
+  if (end > since) bounds.until = untilKept(got.body, since, end) === true;
+  return pageFromAnswer({ ...o, since, body: got.body }) ?? steppedPageBack(o);
+}
+/** A page back near the record's end while its Core isn't known to keep untilBytes. Core ships min(MAX_SUFFIX, total - since) bytes
+ *  for a read from since, so what one costs depends on how far since is from the record's end, not from `end`. When a read from
+ *  end - EARLIER_WINDOW ships less than MAX_SUFFIX it is asked first: it holds every window the steps can choose, and it asks untilBytes
+ *  end like every read whose window is chosen here, so a Core that keeps to the bound serves only that 1 MiB and its answer decides
+ *  `bounds.until` as any successful answer does (an untilBytes that isn't the end asked is not relied on). Its page is used only when it
+ *  holds a message; otherwise (a tool-only stretch, a line that starts before the read, an answer that isn't exact) the one read from
+ *  end - MAX_SUFFIX follows (wholePageBack). Deeper in the record every read ships MAX_SUFFIX, so the near read isn't made; nor without
+ *  `total` (a caller that doesn't know the record's size). -> { refused } | readPageBack's page | null (go on to wholePageBack) */
+async function nearPageBack(o) {
+  const { end, floor, total, read, bounds } = o,
+    since = end - EARLIER_WINDOW;
+  if (!Number.isSafeInteger(total) || since <= floor || total - since >= MAX_SUFFIX) return null;
+  const got = await read(since, end);
+  if (got.refused) return got;
+  const kept = untilKept(got.body, since, end);
+  bounds.until = kept === true;
+  if (kept === null) return null;
+  const page = pageFromAnswer({ ...o, since, body: got.body });
+  return page?.messages.length ? page : null;
+}
+/** A page back: the newest whole lines ending at `end` (an olderFrom an earlier answer gave), never below `floor`. A read whose window
+ *  is chosen here asks untilBytes, and `bounds.until` keeps whether the Core that serves this record kept to it in its last answer (only
+ *  a successful answer's untilBytes decides; a refusal never does). Not known to keep it: near the record's end, the 1 MiB that ends at
+ *  end when that costs less (nearPageBack); otherwise, or when that gives no message, one read of up to MAX_SUFFIX ending at end
+ *  (wholePageBack), the window chosen here (pageFromAnswer). Known to: only the bytes the page needs, first [end - EARLIER_WINDOW, end),
+ *  which holds every window the steps can choose; only when that holds no message at all, one more bounded read of what lies below it
+ *  within MAX_SUFFIX of end, passed over the same way. An answer without the field (an older Core now) is used as served, and an
+ *  untilBytes that isn't the end asked is not relied on (wholePageBack).
+ *  read(since, until) -> { body } | { refused }: one Core read, checked by the caller (body.suffix, body.totalBytes, body.truncated),
+ *  with untilBytes when `until` is given. parse(suffix, start, end, body) -> messagesFromWindow's { lines, rows, messages } for a suffix
+ *  served from start, cut at end; throws when the record can't be read. total: the record's size from the identity read, so a read's
+ *  cost is known before it is made. bounds: { until } kept per Core by the caller.
+ *  -> { refused } | { body, start, lines, rows, messages, olderFrom } */
+export async function readPageBack({
+  end,
+  floor,
+  total,
+  windowMessages,
+  read,
+  parse,
+  bounds = {},
+}) {
+  const o = { end, floor, total, windowMessages, read, parse, bounds },
+    since = Math.max(floor, end - EARLIER_WINDOW);
+  if (bounds.until !== true || since >= end) return (await nearPageBack(o)) ?? wholePageBack(o);
+  const got = await read(since, end);
+  if (got.refused) return got;
+  const kept = untilKept(got.body, since, end);
+  bounds.until = kept === true;
+  if (kept === null) return wholePageBack(o);
+  const page = pageFromAnswer({ ...o, since, body: got.body });
+  if (!page) return steppedPageBack(o);
+  if (!kept || page.messages.length || page.olderFrom === undefined) return page;
+  // Bounded and no message in reach: what lies below, within MAX_SUFFIX of end, in one more bounded read that ends at a line start (where
+  // the examined lines began; or end, when the whole answer is one line's tail), so the line that crosses the first answer's start is
+  // read whole.
+  const below = Math.max(floor, end - MAX_SUFFIX),
+    to = page.olderFrom >= page.first ? page.olderFrom : page.first < end ? page.first : end;
+  if (below >= to) return page;
+  const more = await read(below, to);
+  if (more.refused) return more;
+  const next =
+    untilKept(more.body, below, to) === true &&
+    pageFromAnswer({ ...o, since: below, body: more.body, end: to });
+  if (!next) return to < end ? { ...page, olderFrom: to } : page;
+  // Nothing there either: the next page goes on from that answer's first whole line, a line start, so it can be bounded too.
+  return !next.messages.length && next.olderFrom !== undefined && next.olderFrom < next.first
+    ? { ...next, olderFrom: next.first }
+    : next;
+}
 // Core can't confirm a seat's native conversation yet (e.g. a live Codex process whose logs gave no thread id). Not slowness, not a change.
 const identityPending = (x) =>
   x?.status === 409 &&
@@ -61,7 +333,14 @@ const identityPendingAnswer = () => [
       "OpenRig can't confirm this agent's conversation right now, so it isn't shown. You can still send it a message, and its Terminal shows what it's doing.",
   },
 ];
-const recordError = (status) => [
+// error: Core's own code when it gave one (a short word only), or box-chat's for a page back, so Studio can tell a change from a passing failure.
+const recordError = (
+  status,
+  g = null,
+  error = typeof g?.body?.error === "string" && /^[a-z_]{1,40}$/.test(g.body.error)
+    ? g.body.error
+    : null,
+) => [
   status === 400 || status === 409 ? status : 503,
   {
     result: "unavailable",
@@ -69,6 +348,7 @@ const recordError = (status) => [
       status === 409
         ? "The original conversation changed or couldn't be confirmed. Existing work is kept."
         : "This machine can't confirm the original conversation with its current OpenRig. Existing work is kept.",
+    ...(error ? { error } : {}),
   },
 ];
 function claudeTurns(records, sessionId) {
@@ -214,9 +494,21 @@ function pastedRequest(content) {
     ? pasted[2]
     : null;
 }
-function nativeMessages(suffix, runtime, fromStart, sessionId, focusRequest, legacy) {
+// rows, when given, receives each message's line (its index in the window's lines after a cut first line), in the order they're made.
+// base, when given, is the record offset of the first line read: a message with no native id is then named by its line's place in the
+// record, so the same message keeps its id whichever window reads it (a window's index would change as the window moves).
+function nativeMessages(suffix, runtime, fromStart, sessionId, focusRequest, legacy, rows, base) {
   const lines = suffix.split("\n");
   if (!fromStart) lines.shift(); // a byte window may start inside a UTF-8/JSON record
+  const offsets = Number.isSafeInteger(base) ? [] : null;
+  if (offsets) {
+    let o = base;
+    for (const l of lines) {
+      offsets.push(o);
+      o += Buffer.byteLength(l) + 1;
+    }
+  }
+  const unnamed = (i, role, text) => (offsets ? [runtime, sessionId, offsets[i]] : [i, role, text]);
   const messages = [],
     startedTurns = new Set(),
     records = [];
@@ -286,7 +578,7 @@ function nativeMessages(suffix, runtime, fromStart, sessionId, focusRequest, leg
       // A long send delivered mid-turn is a paste too: the same conservative envelope rule as a typed turn's, only on a proven turn.
       const unwrapped = turn.turnProof ? pastedRequest(a.prompt) : null;
       const message = {
-        id: "m-" + hash(uuid ? [runtime, uuid] : [i, "user", a.prompt]).slice(0, 24),
+        id: "m-" + hash(uuid ? [runtime, uuid] : unnamed(i, "user", a.prompt)).slice(0, 24),
         from: "user",
         text: stripVTControlCharacters(unwrapped ?? a.prompt),
         ...(at ? { at } : {}),
@@ -298,7 +590,14 @@ function nativeMessages(suffix, runtime, fromStart, sessionId, focusRequest, leg
           ...(unwrapped !== null ? { inputWrapper: "claude-pasted-content" } : {}),
         },
       };
+      if (Buffer.byteLength(message.text) > EARLIER_WINDOW)
+        Object.assign(message, {
+          skipped: "too_long",
+          bytes: Buffer.byteLength(message.text),
+          text: "",
+        });
       messages.push(message);
+      rows?.push(i);
       continue;
     }
     const m =
@@ -364,7 +663,10 @@ function nativeMessages(suffix, runtime, fromStart, sessionId, focusRequest, leg
       const message = {
         id:
           "m-" +
-          hash(native?.messageId ? [runtime, native.messageId] : [i, role, content]).slice(0, 24),
+          hash(native?.messageId ? [runtime, native.messageId] : unnamed(i, role, content)).slice(
+            0,
+            24,
+          ),
         from: role === "user" ? "user" : "agent",
         text: stripVTControlCharacters(content),
         ...(typeof row.timestamp === "string" && Number.isFinite(Date.parse(row.timestamp))
@@ -372,7 +674,14 @@ function nativeMessages(suffix, runtime, fromStart, sessionId, focusRequest, leg
           : {}),
         ...(native ? { native } : {}),
       };
+      if (Buffer.byteLength(message.text) > EARLIER_WINDOW)
+        Object.assign(message, {
+          skipped: "too_long",
+          bytes: Buffer.byteLength(message.text),
+          text: "",
+        });
       messages.push(message);
+      rows?.push(i);
     }
   }
   // Absorbed queued inputs and ordinary user turns are separate transcript paths. source_uuid and delivery_id identify queue
@@ -383,6 +692,78 @@ function nativeMessages(suffix, runtime, fromStart, sessionId, focusRequest, leg
     for (const message of linked.filter((m) => m.request?.id === focusRequest).slice(-200))
       recent.add(message);
   return linked.filter((m) => recent.has(m));
+}
+/** Read a bounded record window. A long JSON line can straddle several windows without ever being whole in one of them. Once its
+ * beginning enters a page, use Core's already bounded suffix (at most 8 MiB) to identify it; an oversized visible message becomes one
+ * small marker at that position. Tool results and metadata still make no chat row. Nothing from the large body is retained in the marker. */
+export function messagesFromWindow(
+  suffix,
+  start,
+  { end, total, truncated = false, runtime, sessionId, focus = null, legacy = false } = {},
+) {
+  const lines = recordLines(suffix, start, { end, total, truncated }),
+    rows = [];
+  let messages = nativeMessages(
+    start === 0 ? lines.text : "\n" + (lines?.text ?? ""),
+    runtime,
+    start === 0,
+    sessionId,
+    focus,
+    legacy,
+    rows,
+    lines?.from,
+  );
+  if (!lines?.text || lines.text.endsWith("\n")) return { lines, rows, messages };
+  const at = lines.text.lastIndexOf("\n") + 1,
+    raw = start === 0 ? suffix : suffix.slice(suffix.indexOf("\n") + 1),
+    lineAt = lines.from + Buffer.byteLength(lines.text.slice(0, at));
+  const tail = raw.slice(at),
+    nl = tail.indexOf("\n"),
+    line = nl < 0 ? tail : tail.slice(0, nl);
+  // Only recover a line cut by this page's end, not a whole final line nativeMessages already read.
+  if (line.length <= lines.text.length - at || Buffer.byteLength(line) <= EARLIER_WINDOW)
+    return { lines, rows, messages };
+  let recovered = [];
+  if (nl >= 0 || !truncated) {
+    try {
+      recovered = nativeMessages(
+        line + "\n",
+        runtime,
+        true,
+        sessionId,
+        null,
+        legacy,
+        undefined,
+        lineAt,
+      );
+    } catch {
+      /* a still incomplete write */
+    }
+  }
+  // A single visible text field can itself exceed Core's 8 MiB response. Its ordinary native header still identifies it cheaply.
+  // Do not mistake a tool_result, tool_use, thinking or progress body for a chat message.
+  if (!recovered.length && nl < 0 && truncated) {
+    const head = line.slice(0, 4096),
+      role = /"role"\s*:\s*"(user|assistant)"/.exec(head)?.[1];
+    const content = /"content"\s*:\s*([\s\S]*)/.exec(head)?.[1] ?? "";
+    const visible = /^(?:"|\[\s*\{\s*"type"\s*:\s*"(?:text|input_text|output_text)")/.test(content);
+    if (role && visible)
+      recovered = [
+        {
+          id: "m-" + hash([runtime, sessionId, lineAt]).slice(0, 24),
+          from: role === "user" ? "user" : "agent",
+          text: "",
+          skipped: "too_long",
+          bytesAtLeast: Math.max(EARLIER_WINDOW + 1, Buffer.byteLength(line) - 3),
+        },
+      ];
+  }
+  if (recovered.length) {
+    messages = [...messages, ...recovered].slice(-200);
+    const index = lines.text.slice(0, at).split("\n").length - 1;
+    rows.push(...recovered.map(() => index));
+  }
+  return { lines, rows, messages };
 }
 /** Who sent what from Studio, so a read can label a person's own message. Core's send adds no author to the typed text, so a Studio send
  * lands as a plain user turn. Each entry is { by, conv, sha, at }: the verified sender, the conversation it went to, a sha256 of the trimmed
@@ -488,7 +869,7 @@ export function createBoxChat({
 }) {
   // A send that was accepted: the host's own hook when it passes one; nothing more here.
   const accepted = onAccepted || (() => {});
-  async function call(path, init = {}, timeoutMs = 15000) {
+  async function call(path, init = {}, timeoutMs = CALL_TIMEOUT_MS) {
     try {
       const r = await fetchImpl(daemon + path, {
         ...init,
@@ -809,6 +1190,12 @@ export function createBoxChat({
   let singleRead = null;
   const windowFrom = new Map(); // seat + generation -> { start: the offset whose window sufficed, input: whether it held a person's input } (newest 200)
   const earlierFrom = new Map(); // machine + node + session + generation -> the offset whose earlier-session window sufficed (newest 200)
+  // machine -> { until }: whether that machine's Core kept to untilBytes in its last page-back answer (readPageBack's bounds)
+  const recordBounds = new Map();
+  const boundsOf = (machine) => {
+    if (!recordBounds.has(machine)) recordBounds.set(machine, {});
+    return recordBounds.get(machine);
+  };
   const remoteNodes = new Map(); // machine + seat -> { at, node }: where a paired machine's seat was found (remoteNodeKeepMs)
   function singleRigRead() {
     if (singleRead && (singleRead.pending || Date.now() - singleRead.at < readReuseMs))
@@ -853,7 +1240,7 @@ export function createBoxChat({
   const unsupported = (g) => routeMissing(g) || notForwarded(g);
   /** One agent's native sessions ("sessions") or one earlier session's messages ("earlier", by an id from that list), for a node this
    *  machine's Core serves or, with node.host, one a paired machine serves (home's read-through). An older Core: not supported. */
-  async function historyRead(node, what, id, identity, who) {
+  async function historyRead(node, what, id, identity, who, page = {}) {
     const hostQ = node.host ? `host=${encodeURIComponent(node.host)}` : "";
     const unreadable = (reason, extra = {}) => [
       503,
@@ -885,19 +1272,49 @@ export function createBoxChat({
     // One earlier session's messages, by an id from that list; Core refuses an id that isn't this node's.
     if (!SESSION_ID.test(id || ""))
       return [404, { result: "unavailable", reason: "That earlier session isn't this agent's." }];
+    // Core's own code passes on every refusal (a short word only), so Studio can tell a refusal a retry can't change from one worth a Try again.
+    const coreCode = (g) =>
+      typeof g?.body?.error === "string" && /^[a-z_]{1,40}$/.test(g.body.error)
+        ? { error: g.body.error }
+        : {};
+    const cantRead = (g, extra = {}) =>
+      unreadable("This agent's earlier session couldn't be read. Existing work is kept.", {
+        session: id,
+        ...extra,
+        ...coreCode(g),
+      });
+    // after (only with before): a line start the page already has, so the page stops there (it fills a gap that opened under the newest window).
+    const before = page.before,
+      after = page.after;
+    const refused = pageRefusal(page);
+    if (refused) return refused;
     const base = `/api/sessions/${encodeURIComponent(node.seat)}/generation-record-session?`,
       q = new URLSearchParams({
         nodeId: node.nodeId,
         session: id,
         ...(node.host ? { host: node.host } : {}),
       });
-    const meta = await call(base + q);
+    const meta = await call(base + q, {}, RECORD_READ_TIMEOUT_MS);
     if (meta.status === 404 && meta.body?.error === "record_gone")
       return [200, { ...identity, session: id, gone: true, messages: [] }];
     if (unsupported(meta))
       return [200, { ...identity, session: id, supported: false, messages: [] }];
-    if (meta.status === 409)
-      return [404, { result: "unavailable", reason: "That earlier session isn't this agent's." }];
+    if (meta.status === 409) {
+      const code = coreCode(meta);
+      return [
+        404,
+        {
+          result: "unavailable",
+          reason:
+            code.error === "session_not_for_node"
+              ? "That earlier session isn't this agent's."
+              : code.error === "unsupported_runtime"
+                ? "No record of that earlier session was kept."
+                : "This agent's earlier session couldn't be read. Existing work is kept.",
+          ...code,
+        },
+      ];
+    }
     const ok = (b) =>
       b &&
       typeof b.generationId === "string" &&
@@ -907,69 +1324,98 @@ export function createBoxChat({
       boundRuntimes.has(b.runtime) &&
       typeof b.sessionId === "string" &&
       b.sessionId;
-    if (meta.status !== 200 || !ok(meta.body))
-      return unreadable("This agent's earlier session couldn't be read. Existing work is kept.", {
-        session: id,
-      });
+    if (meta.status !== 200 || !ok(meta.body)) return cantRead(meta);
+    // The record's generation, as a short token: a page that pages back names the one it started on, and a record replaced since is said.
     const total = meta.body.totalBytes,
+      generation = hash(meta.body.generationId).slice(0, 16);
+    if (page.generation !== undefined && page.generation !== generation)
+      return cantRead(null, { error: "record_changed" });
+    if (before !== undefined && before > total)
+      return cantRead(null, { error: "record_truncated" });
+    const end = before ?? total,
       winKey = `${node.host ?? ""}\n${node.nodeId}\n${id}\n${meta.body.generationId}`,
-      kept = earlierFrom.get(winKey);
-    let limit =
-        kept !== undefined && total - kept <= EARLIER_WINDOW
-          ? Math.max(EARLIER_STEPS[0], total - kept)
-          : EARLIER_STEPS[0],
-      start,
-      got,
-      messages;
-    for (;;) {
-      start = Math.max(0, total - limit);
-      q.set("sinceBytes", String(start));
-      got = await call(base + q);
-      if (
-        got.status !== 200 ||
+      kept = before === undefined ? earlierFrom.get(winKey) : undefined;
+    // A window stopped by after starts one byte before it, so its first newline is that line's own boundary (a line start: nothing dropped).
+    const floor = after > 0 ? after - 1 : 0;
+    const read = async (since, until) => {
+      q.set("sinceBytes", String(since));
+      if (until === undefined) q.delete("untilBytes");
+      else q.set("untilBytes", String(until));
+      if (meta.body.runtime === "claude-code") q.set("omit", OMIT_CLAUDE);
+      const got = await call(base + q, {}, RECORD_READ_TIMEOUT_MS);
+      // Padded here, before any check of the served length against a record offset (readPageBack's).
+      return got.status !== 200 ||
         !ok(got.body) ||
         got.body.generationId !== meta.body.generationId ||
         got.body.sessionId !== meta.body.sessionId ||
         typeof got.body.suffix !== "string"
-      )
-        return unreadable("This agent's earlier session couldn't be read. Existing work is kept.", {
-          session: id,
-        });
+        ? { refused: cantRead(got.status !== 200 ? got : null) }
+        : { body: { ...got.body, suffix: padOmitted(got.body.suffix) } };
+    };
+    // Only bytes [start, end) for a page back: Core serves up to MAX_SUFFIX from start, and a page back stops where the newer one began.
+    const parse = (suffix, start, end, body) =>
+      messagesFromWindow(suffix, start, {
+        end,
+        total: body.totalBytes,
+        truncated: body.truncated === true,
+        runtime: meta.body.runtime,
+        sessionId: meta.body.sessionId,
+      });
+    let start, body, messages, lines, rows, olderFrom;
+    if (before !== undefined) {
+      let got;
       try {
-        messages = nativeMessages(
-          got.body.suffix,
-          meta.body.runtime,
-          start === 0,
-          meta.body.sessionId,
-          null,
-          false,
-        );
-      } catch {
-        return unreadable("This agent's earlier session couldn't be read. Existing work is kept.", {
-          session: id,
+        got = await readPageBack({
+          end,
+          floor,
+          total,
+          windowMessages,
+          read,
+          parse,
+          bounds: boundsOf(node.host ?? ""),
         });
+      } catch {
+        return cantRead(null);
       }
-      const inputs = messages.filter(
-        (m) => m.from === "user" && m.native?.kind !== "context",
-      ).length;
-      if (
-        start === 0 ||
-        limit >= EARLIER_WINDOW ||
-        (inputs > 0 && messages.length >= windowMessages)
-      )
-        break;
-      limit = EARLIER_STEPS.find((x) => x > limit) ?? EARLIER_WINDOW;
+      if (got.refused) return got.refused;
+      ({ body, messages, olderFrom } = got);
+    } else {
+      let limit =
+        kept !== undefined && total - kept <= EARLIER_WINDOW
+          ? Math.max(EARLIER_STEPS[0], total - kept)
+          : EARLIER_STEPS[0];
+      for (;;) {
+        start = Math.max(floor, end - limit);
+        const got = await read(start);
+        if (got.refused) return got.refused;
+        body = got.body;
+        try {
+          ({ lines, rows, messages } = parse(body.suffix, start, undefined, body));
+        } catch {
+          return cantRead(null);
+        }
+        if (
+          start === floor ||
+          limit >= EARLIER_WINDOW ||
+          (inputsOf(messages) > 0 && messages.length >= windowMessages)
+        )
+          break;
+        limit = EARLIER_STEPS.find((x) => x > limit) ?? EARLIER_WINDOW;
+      }
+      earlierFrom.delete(winKey);
+      earlierFrom.set(winKey, start);
+      if (earlierFrom.size > 200) earlierFrom.delete(earlierFrom.keys().next().value);
+      olderFrom = olderFromOf({ lines, rows, kept: messages.length, start, floor });
     }
-    earlierFrom.delete(winKey);
-    earlierFrom.set(winKey, start);
-    if (earlierFrom.size > 200) earlierFrom.delete(earlierFrom.keys().next().value);
     return [
       200,
       {
         ...identity,
         viewer: who,
         session: id,
-        windowed: start > 0 || got.body.truncated === true,
+        generation,
+        windowed: olderFrom !== undefined || (before === undefined && body.truncated === true),
+        ...(olderFrom !== undefined ? { olderFrom } : {}),
         messages,
       },
     ];
@@ -1052,6 +1498,13 @@ export function createBoxChat({
       ];
     let r;
     const [key, action, sub] = verb.split("/");
+    // A page back through an earlier record (or a paired agent's current one): options.before, a record offset an earlier answer's olderFrom
+    // gave; options.after, a line start where that page stops; options.generation, the token that answer carried.
+    const page = {
+      before: options.before,
+      after: options.after,
+      generation: typeof options.generation === "string" ? options.generation : undefined,
+    };
     // Another machine's agent (one home's Core is paired with): its native sessions and earlier records through home's read-through
     // (Core forwards both reads with ?host=), parsed exactly as this machine's. Read-only, and never a local roster read.
     if (key === "remote") {
@@ -1085,6 +1538,7 @@ export function createBoxChat({
           id,
           { host, nodeId: node.nodeId, session: seat },
           { is_owner: true, owner_label: "you" },
+          page,
         );
       };
       const found = await remoteNodeKept(host, seat),
@@ -1243,6 +1697,7 @@ export function createBoxChat({
         sub,
         { nodeId: agent.nodeId, session: agent.seat, conversation: agent.conversation },
         who,
+        page,
       );
     }
     // An available agent with no conversation yet (a seat before its first turn: no native resume token) takes only a first send, which
@@ -1284,7 +1739,7 @@ export function createBoxChat({
         expectedNativeId: expectedIdentity.nativeId,
       });
       let endpoint = `/api/sessions/${encodeURIComponent(agent.seat)}/generation-record-expected?`;
-      let meta = await call(endpoint + query),
+      let meta = await call(endpoint + query, {}, RECORD_READ_TIMEOUT_MS),
         legacy = false;
       // Core 0.7.2 exposes the original record contract. Only a missing newer route
       // selects it; identity refusals and unreadable records never trigger a fallback.
@@ -1292,14 +1747,14 @@ export function createBoxChat({
         legacy = true;
         endpoint = `/api/sessions/${encodeURIComponent(agent.seat)}/generation-record?`;
         for (const key of [...query.keys()]) query.delete(key);
-        meta = await call(endpoint);
+        meta = await call(endpoint, {}, RECORD_READ_TIMEOUT_MS);
       }
       // Core answers 409 record_identity_unverified for a seat whose native conversation it can't confirm
       // yet (e.g. a Codex process whose logs gave no thread id). Say that plainly; it isn't slowness, and the Terminal still works.
       // On this route Core's code is expected_identity_unavailable; the plain record route says
       // record_identity_unverified. Either reads the same, on the first or the second record read.
       if (identityPending(meta)) return identityPendingAnswer();
-      if (meta.status !== 200) return recordError(meta.status);
+      if (meta.status !== 200) return recordError(meta.status, meta);
       const bound = (data) =>
         data?.sessionId === expectedIdentity.nativeId &&
         data.runtime === expectedIdentity.runtime &&
@@ -1321,22 +1776,34 @@ export function createBoxChat({
       // has widened all the way and found none, the next polls stay on the plain tail until a new input shows up in it. Only while all that
       // was added since fits in that tail: a record that grew past it (a message, then large rows that aren't messages, such as file
       // snapshots, while nobody was reading) may hold an input the tail no longer reaches, so the read widens again.
+      // Paging back (options.before, options.after, options.generation): the window ending at before, by the earlier-session steps (256 KiB
+      // to 1 MiB) chosen here from Core's answer (readPageBack), stopped at after; the generation token names the record the first page came
+      // from. The newest read answers olderFrom and generation too, so a page can go back from it (historyRead's contract, for this
+      // machine's agent's current conversation).
+      const refused = pageRefusal(page);
+      if (refused) return refused;
       const total = meta.body.totalBytes,
-        winKey = `${agent.seat}\n${meta.body.generationId}`,
+        generation = hash(meta.body.generationId).slice(0, 16),
+        before = focus ? undefined : page.before;
+      if (before !== undefined && page.generation !== undefined && page.generation !== generation)
+        return recordError(409, null, "record_changed");
+      if (before !== undefined && before > total) return recordError(409, null, "record_truncated");
+      const floor = before !== undefined && page.after > 0 ? page.after - 1 : 0,
+        end = before ?? total;
+      const winKey = `${agent.seat}\n${meta.body.generationId}`,
         kept = windowFrom.get(winKey),
-        quiet = kept?.input === false && total - (kept.total ?? 0) <= WINDOW_STEPS[0];
-      let limit = focus
-        ? MAX_WINDOW
-        : kept?.input && total - kept.start <= MAX_WINDOW
-          ? Math.max(WINDOW_STEPS[0], total - kept.start)
-          : WINDOW_STEPS[0];
-      let start, got, messages, inputs;
-      for (;;) {
-        start = Math.max(0, total - limit);
-        query.set("sinceBytes", String(start));
-        got = await call(endpoint + query);
-        if (identityPending(got)) return identityPendingAnswer();
-        if (got.status !== 200) return recordError(got.status);
+        quiet =
+          before === undefined &&
+          kept?.input === false &&
+          total - (kept.total ?? 0) <= WINDOW_STEPS[0];
+      const read = async (since, until) => {
+        query.set("sinceBytes", String(since));
+        if (until === undefined) query.delete("untilBytes");
+        else query.set("untilBytes", String(until));
+        if (expectedIdentity.runtime === "claude-code") query.set("omit", OMIT_CLAUDE);
+        const got = await call(endpoint + query, {}, RECORD_READ_TIMEOUT_MS);
+        if (identityPending(got)) return { refused: identityPendingAnswer() };
+        if (got.status !== 200) return { refused: recordError(got.status, got) };
         if (
           (!legacy && !checked(got.body, expectedIdentity)) ||
           !bound(got.body) ||
@@ -1344,34 +1811,76 @@ export function createBoxChat({
           got.body.totalBytes < meta.body.totalBytes ||
           typeof got.body.suffix !== "string"
         )
-          return recordError(503);
+          return { refused: recordError(503) };
+        // Padded here, before any check of the served length against a record offset (readPageBack's).
+        return { body: { ...got.body, suffix: padOmitted(got.body.suffix) } };
+      };
+      // Only bytes [start, end) for a page back: it stops where the newer one began (recordLines; the same cut historyRead makes).
+      const parse = (suffix, start, end, body) =>
+        messagesFromWindow(suffix, start, {
+          end,
+          total: body.totalBytes,
+          truncated: body.truncated === true,
+          runtime: expectedIdentity.runtime,
+          sessionId: expectedIdentity.nativeId,
+          focus,
+          legacy,
+        });
+      let start, body, messages, lines, rows, olderFrom;
+      if (before !== undefined) {
+        let got;
         try {
-          messages = nativeMessages(
-            got.body.suffix,
-            expectedIdentity.runtime,
-            start === 0,
-            expectedIdentity.nativeId,
-            focus,
-            legacy,
-          );
+          got = await readPageBack({
+            end,
+            floor,
+            total,
+            windowMessages,
+            read,
+            parse,
+            bounds: boundsOf(""),
+          });
         } catch {
           return recordError(503);
         }
-        inputs = messages.filter((m) => m.from === "user" && m.native?.kind !== "context").length;
-        if (
-          focus ||
-          start === 0 ||
-          limit >= MAX_WINDOW ||
-          (inputs > 0 && messages.length >= windowMessages) ||
-          (quiet && inputs === 0)
-        )
-          break;
-        limit = WINDOW_STEPS.find((x) => x > limit) ?? MAX_WINDOW;
-      }
-      if (!focus) {
-        windowFrom.delete(winKey);
-        windowFrom.set(winKey, { start, input: inputs > 0, total });
-        if (windowFrom.size > 200) windowFrom.delete(windowFrom.keys().next().value);
+        if (got.refused) return got.refused;
+        ({ start, body, messages, olderFrom } = got);
+      } else {
+        let limit = focus
+            ? MAX_WINDOW
+            : kept?.input && total - kept.start <= MAX_WINDOW
+              ? Math.max(WINDOW_STEPS[0], total - kept.start)
+              : WINDOW_STEPS[0],
+          inputs;
+        for (;;) {
+          start = Math.max(floor, end - limit);
+          const got = await read(start);
+          if (got.refused) return got.refused;
+          body = got.body;
+          try {
+            ({ lines, rows, messages } = parse(body.suffix, start, undefined, body));
+          } catch {
+            return recordError(503);
+          }
+          inputs = inputsOf(messages);
+          if (
+            focus ||
+            start === floor ||
+            limit >= MAX_WINDOW ||
+            (inputs > 0 && messages.length >= windowMessages) ||
+            (quiet && inputs === 0)
+          )
+            break;
+          limit = WINDOW_STEPS.find((x) => x > limit) ?? MAX_WINDOW;
+        }
+        if (!focus) {
+          windowFrom.delete(winKey);
+          windowFrom.set(winKey, { start, input: inputs > 0, total });
+          if (windowFrom.size > 200) windowFrom.delete(windowFrom.keys().next().value);
+        }
+        // A selected request's read keeps messages beyond the newest 200, so it says no olderFrom (only the page pages back).
+        olderFrom = focus
+          ? undefined
+          : olderFromOf({ lines, rows, kept: messages.length, start, floor });
       }
       if (legacy) {
         let after;
@@ -1399,9 +1908,11 @@ export function createBoxChat({
           viewer: who,
           history: {
             kind: "native-record-window",
-            windowed: start > 0 || got.body.truncated === true,
-            bytes: Buffer.byteLength(got.body.suffix),
+            windowed: start > 0 || body.truncated === true,
+            bytes: Buffer.byteLength(body.suffix),
           },
+          generation,
+          ...(olderFrom !== undefined ? { olderFrom } : {}),
           messages,
           next: null,
         },
