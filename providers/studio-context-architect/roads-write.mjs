@@ -396,14 +396,12 @@ export class Proposals {
     this.all = new Map();
   }
 
-  /** Keep a proposal. Open proposals and written ones (kept for their Undo) are counted apart, KEEP each: past it the oldest of that kind
-   *  goes, so a list of up to MANY_MAX roads never pushes out its own proposals however many were written before. */
+  /** Keep a proposal. Only open proposals count toward KEEP, and past it the oldest open one goes: a written one always stays, so its Undo
+   *  always works, and a list of up to MANY_MAX roads never pushes out its own proposals however many were written before. */
   keep(p) {
     this.all.set(p.id, p);
-    for (const applied of [false, true]) {
-      const kind = [...this.all].filter(([, q]) => !!q.applied === applied);
-      for (const [id] of kind.slice(0, Math.max(0, kind.length - KEEP))) this.all.delete(id);
-    }
+    const open = [...this.all].filter(([, q]) => !q.applied);
+    for (const [id] of open.slice(0, Math.max(0, open.length - KEEP))) this.all.delete(id);
   }
 
   /**

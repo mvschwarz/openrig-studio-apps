@@ -501,6 +501,32 @@ test("a fix's old folder is the nearest existing folder, never a file of that na
   assert.ok(many.roads.every((r) => P.all.has(r.id)));
 });
 
+test("a written road keeps its Undo however many are written after it and however many are proposed", async () => {
+  const s = await setup();
+  const v = await s.read();
+  const before = fs.readFileSync(s.first, "utf8");
+  const P = new Proposals();
+  const one = P.propose(v, {
+    file: s.first,
+    afterLine: null,
+    text: "Guides: `../../guides/README.md`.",
+  });
+  assert.ok(one.ok);
+  assert.ok(P.apply(one.id).ok);
+  for (let i = 0; i < 210; i++)
+    P.all.set(`done-${i}`, { id: `done-${i}`, applied: { before: "", sha: "", at: "", line: 1 } });
+  assert.ok(
+    P.propose(v, {
+      file: s.first,
+      afterLine: null,
+      text: "Playbooks: `../../playbooks/README.md`.",
+    }).ok,
+  );
+  // Red before: past KEEP written records the oldest went, this one with it, and its Undo said it wasn't written.
+  assert.ok(P.undo(one.id).ok);
+  assert.equal(fs.readFileSync(s.first, "utf8"), before);
+});
+
 test("gain counts one change per line, as Add does: two replacements of one line weigh as the first", async () => {
   const s = await setup();
   const v = await s.read();
