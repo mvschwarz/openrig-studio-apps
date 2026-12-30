@@ -184,6 +184,34 @@ test("the provider: with Core's specs found, Start writes its rig under .archite
   fs.rmSync(core, { recursive: true, force: true });
 });
 
+test("overlapping Look now presses send only one walk while delivery is pending", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ca-look-race-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const { run } = fakeRig({ rigs: () => [{ name: ARCHITECT_RIG, status: "running" }] });
+  let release;
+  const pending = new Promise((resolve) => (release = resolve));
+  let sends = 0;
+  const a = createArchitect({
+    env: { HOME: home },
+    now: () => NOW,
+    team: async () => ({ ok: true, seats: [{ session: ARCHITECT_SEAT, state: { kind: "idle" } }] }),
+    rig: async (args, opts) => {
+      if (args[0] !== "send") return run(args, opts);
+      sends++;
+      await pending;
+      return { ok: true, value: { ok: true } };
+    },
+  });
+  const presses = Promise.all([a.look(), a.look()]);
+  // Let both requests reach their first pending delivery before releasing it.
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const results = await presses;
+  assert.equal(sends, 1);
+  assert.equal(results.filter((r) => r.already).length, 1);
+  assert.equal((await a.look()).already, true, "the five-minute hold remains after delivery");
+});
+
 test("the architect's report and list: kept as sent, checked for shape, and shown on its card until the person is done with it", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ca-arch3-"));
   const { run } = fakeRig();

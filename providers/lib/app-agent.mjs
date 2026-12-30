@@ -392,6 +392,7 @@ export function appAgentRuntime({
     return { ok: true, status: 202, started: true, seat: agent.seat };
   }
   let lookedAt = 0;
+  let looking = false;
   return {
     state,
     // Started only by the person's click; `host` is the loopback Host the Studio forwarded the click with.
@@ -406,20 +407,26 @@ export function appAgentRuntime({
     },
     // Look now: a message into its conversation, as its regular wake sends; one at a time.
     look: async () => {
-      const st = await state();
-      if (!st.ok) return st;
-      if (st.state !== "running")
-        return { ok: false, status: 409, why: `${name}'s agent isn't running. Start it first.` };
-      if (now() - lookedAt < LOOK_HELD_MS)
-        return { ok: true, status: 200, already: true, needs: st.needs };
-      const r = await rig(
-        ["send", agent.seat, lookMessage(studioOf(null, env.STUDIO_ALLOWED_ORIGINS)), "--json"],
-        { timeout: 30_000 },
-      );
-      if (r.ok) lookedAt = now();
-      return r.ok
-        ? { ok: true, status: 200, needs: st.needs }
-        : { ok: false, status: 503, why: `${name}'s agent couldn't be reached just now.` };
+      if (looking) return { ok: true, status: 200, already: true };
+      looking = true;
+      try {
+        const st = await state();
+        if (!st.ok) return st;
+        if (st.state !== "running")
+          return { ok: false, status: 409, why: `${name}'s agent isn't running. Start it first.` };
+        if (now() - lookedAt < LOOK_HELD_MS)
+          return { ok: true, status: 200, already: true, needs: st.needs };
+        const r = await rig(
+          ["send", agent.seat, lookMessage(studioOf(null, env.STUDIO_ALLOWED_ORIGINS)), "--json"],
+          { timeout: 30_000 },
+        );
+        if (r.ok) lookedAt = now();
+        return r.ok
+          ? { ok: true, status: 200, needs: st.needs }
+          : { ok: false, status: 503, why: `${name}'s agent couldn't be reached just now.` };
+      } finally {
+        looking = false;
+      }
     },
     // Its report of a look: kept, and shown on the page.
     report: (body) => {
