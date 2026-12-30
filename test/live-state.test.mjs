@@ -363,26 +363,35 @@ test("the rig command helper: not installed, failed, timed out and non-JSON are 
     (bin, args, opts, cb) => {
       assert.equal(bin, "rig");
       assert.ok(opts.timeout > 0 && opts.maxBuffer > 0);
+      assert.equal(opts.windowsHide, true); // on Windows, no console window opens for a rig call
       cb(err, stdout);
     };
+  // No rig where the helper looks on Windows (PATH, OpenRig's home), so there too it runs `rig` by name.
+  const NO_RIG = { PATH: "", OPENRIG_HOME: path.join(os.tmpdir(), "no-openrig-home") };
   assert.deepEqual(
-    await rigJson(["ps"], { run: fake(Object.assign(new Error("x"), { code: "ENOENT" })) }),
+    await rigJson(["ps"], {
+      env: NO_RIG,
+      run: fake(Object.assign(new Error("x"), { code: "ENOENT" })),
+    }),
     { ok: false, reason: "no-rig-cli", detail: "the rig command isn't installed on this machine" },
   );
   assert.deepEqual(
-    await rigJson(["ps"], { run: fake(Object.assign(new Error("x"), { code: 2 })) }),
+    await rigJson(["ps"], { env: NO_RIG, run: fake(Object.assign(new Error("x"), { code: 2 })) }),
     { ok: false, reason: "rig-error", detail: "rig ps failed with 2" },
   );
   assert.deepEqual(
-    await rigJson(["ps"], { run: fake(Object.assign(new Error("x"), { killed: true })) }),
+    await rigJson(["ps"], {
+      env: NO_RIG,
+      run: fake(Object.assign(new Error("x"), { killed: true })),
+    }),
     { ok: false, reason: "rig-error", detail: "rig ps timed out" },
   );
-  assert.deepEqual(await rigJson(["ps"], { run: fake(null, "not json") }), {
+  assert.deepEqual(await rigJson(["ps"], { env: NO_RIG, run: fake(null, "not json") }), {
     ok: false,
     reason: "rig-error",
     detail: "rig ps returned invalid JSON",
   });
-  assert.deepEqual(await rigJson(["ps"], { run: fake(null, '[{"a":1}]') }), {
+  assert.deepEqual(await rigJson(["ps"], { env: NO_RIG, run: fake(null, '[{"a":1}]') }), {
     ok: true,
     value: [{ a: 1 }],
   });
