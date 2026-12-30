@@ -249,6 +249,13 @@ test("team: each seat's state in Agents' terms, from Core's own arbitrated activ
     "2026-12-24T12:05:00.000Z",
   );
   assert.equal(seatState({ intentionallyStopped: true }).kind, "offline");
+  // A session Core no longer finds (detached), that exited, or that failed is Offline, even one still held at its start: Studio folds
+  // "failed" into "exited" (places/machines.mjs nodeState), and Agents' offline set is exited, stopped and detached.
+  for (const sessionStatus of ["detached", "exited", "failed"])
+    assert.equal(
+      seatState({ sessionStatus, startupStatus: "attention_required", activityState: null }).kind,
+      "offline",
+    );
   // Agents words every needs-input seat "Waiting at a prompt" (a Codex model-switch or selection prompt included), never "Needs you".
   for (const reason of ["question", "selection_prompt", null])
     assert.equal(
@@ -261,6 +268,35 @@ test("team: each seat's state in Agents' terms, from Core's own arbitrated activ
   assert.equal(
     seatState({ lifecycleState: "running", activityState: { display: "idle" } }).cls,
     "idle",
+  );
+  // Held at its start for a sign-in (a Codex seat with no login sits on its sign-in menu, which Core's screen read calls idle), or
+  // stopped by its provider's sign-in error: waiting at a prompt, as Agents says.
+  assert.equal(
+    seatState({
+      lifecycleState: "running",
+      startupStatus: "attention_required",
+      activityState: { display: "idle" },
+    }).kind,
+    "prompt",
+  );
+  // Core can leave attention_required on a seat that later finished starting: that one reads by its activity, never "at a prompt".
+  assert.equal(
+    seatState({
+      lifecycleState: "running",
+      startupStatus: "attention_required",
+      startupCompletedAt: "2027-01-07T09:00:00Z",
+      activityState: { display: "working" },
+    }).kind,
+    "working",
+  );
+  assert.equal(
+    seatState({
+      lifecycleState: "running",
+      needsAttention: true,
+      agentActivity: { reason: "provider_auth_error" },
+      activityState: { display: "idle" },
+    }).kind,
+    "prompt",
   );
   // A plain terminal isn't an agent: an open one reads "Running", never Core's working/idle guess from its screen.
   for (const display of ["working", "idle", "needs-input"])

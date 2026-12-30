@@ -12,6 +12,15 @@
 //                                          folder: the project every seat works in (none: the team's own new folder). Saves it as a rig spec and starts it (`rig up --yes`) as its own process; answers at once.
 //                                          {team, again: true}: a stopped team started from here comes back (`rig up --existing`)
 //   GET  /api/rig-architect/start?name=    each seat's state while it starts (waiting, starting, ready, failed) and how the start ended
+//   GET  /api/rig-architect/running[?team=]  the teams running here, or one as the canvas draws it (its pods, seats and their states)
+//   GET  /api/rig-architect/signals?team=&days=  how a running team's work moves (waits, blocks, holds, handoffs per seat), with each request
+//   GET  /api/rig-architect/proposal?team=  the team's open proposal (null when none) and its versions
+//   POST /api/rig-architect/proposal {team, proposal: {team, reason: {line, evidence}, id?}}  a proposal (the newest replaces the open one)
+//   POST /api/rig-architect/decline {team, id}   "Not now": the proposal closes, nothing changes
+//   POST /api/rig-architect/accept {team, id, hash, accepted}  the person's go on what was shown (hash): their click (accepted: {via:
+//                                          "click"}) or their own words in the chat beside the app ({via: "chat", by, words}); made with
+//                                          Core's own verbs, recorded as a version. Refused when the rig changed since the proposal.
+//   POST /api/rig-architect/undo {team}          the last version put back the same way
 // A start runs as its own process because Core answers `rig up` only once every seat is up, and starting a machine's first rig can
 // restart the Studio and this provider with it: the start goes on, and the page asks again.
 import http from "node:http";
@@ -22,6 +31,18 @@ import { spawn } from "node:child_process";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
 import { rigJson } from "../lib/local-daemon.mjs";
+import { queueSignals, teams as runningTeams, team as liveTeam } from "../lib/run-signals.mjs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  PROPOSAL_ID,
+  applySteps,
+  rigKey,
+  canvasOfRunning,
+  inverseSteps,
+  planSteps,
+  teamFiles,
+} from "./running.mjs";
+
 import {
   NAME,
   designKey,
@@ -33,7 +54,15 @@ import {
   seatWhy,
 } from "./team.mjs";
 
+export { canvasOfRunning } from "./running.mjs";
+
 const MAX_BODY = 64 * 1024;
+const RUNNING_FRESH_MS = 30_000;
+/** A step's own name across runs (an Undo's steps are rebuilt each time): its verb and the seat or seats it touches. */
+const stepId = (step) => `${step.verb}:${step.key ?? (step.keys ?? []).join(",")}`;
+/** What a proposal shows a person: its next rig and its reason. Accept carries this hash, so it makes exactly what was shown. */
+const proposalHash = (team, reason) =>
+  createHash("sha256").update(JSON.stringify({ team, reason })).digest("hex").slice(0, 16);
 const LIBRARY_MS = 60_000;
 /** Where started teams' specs and start logs live: <home>/.openrig/rig-architect/<name>/. */
 export const teamsRoot = (env = process.env) =>
@@ -75,7 +104,25 @@ export function createRigArchitect({
   const canvasFile = path.join(teamsRoot(env), "canvas.json");
   let library = null,
     libraryAt = 0,
-    team = null;
+    team = null,
+    runningRead = null;
+  /** The teams running here, each drawn: its seats from the same read, its label from its spec. */
+  async function readRunning() {
+    const r = await runningTeams({ run: rig });
+    if (!r.ok) return r;
+    return {
+      ...r,
+      teams: r.teams.map(({ members, ...t }) => ({
+        ...t,
+        // An open proposal waits on this rig: the first screen says so on its card.
+        proposal: !!teamFiles(teamsRoot(env), t.name).open(),
+        team: {
+          ...canvasOfRunning(t.name, members),
+          ...(t.displayName ? { label: t.displayName } : {}),
+        },
+      })),
+    };
+  }
   try {
     team = JSON.parse(fs.readFileSync(canvasFile, "utf8")).team ?? null;
   } catch {
@@ -174,7 +221,7 @@ export function createRigArchitect({
       );
       const plan = await rig(["up", file, "--plan", "--json"], { timeout: 30_000 });
       if (!plan.ok)
-        return { ok: true, ready: false, problems: ["OpenRig couldn't check this team just now."] };
+        return { ok: true, ready: false, problems: ["OpenRig couldn't check this rig just now."] };
       const errors = [
         ...(plan.value?.errors ?? []),
         ...(plan.value?.error ? [plan.value.error] : []),
@@ -195,7 +242,7 @@ export function createRigArchitect({
         status: 400,
         body: {
           ok: false,
-          why: "The team's name must be lowercase letters, digits and dashes, starting with a letter (40 at most).",
+          why: "The rig's name must be lowercase letters, digits and dashes, starting with a letter (40 at most).",
         },
       };
     if (starting.has(t.name))
@@ -223,7 +270,7 @@ export function createRigArchitect({
       if (!startedHere(t.name) || onMachine?.get(t.name) !== "stopped")
         return {
           status: 409,
-          body: { ok: false, why: `${t.name} isn't a stopped team started from here.` },
+          body: { ok: false, why: `${t.name} isn't a stopped rig started from here.` },
         };
       const dir = path.join(teamsRoot(env), t.name);
       const saved = JSON.parse(fs.readFileSync(path.join(dir, "team.json"), "utf8"));
@@ -263,7 +310,7 @@ export function createRigArchitect({
     if (!checkedTeam.ready)
       return {
         status: 409,
-        body: { ok: false, why: "This team can't start yet.", problems: checkedTeam.problems },
+        body: { ok: false, why: "This rig can't start yet.", problems: checkedTeam.problems },
       };
     const lib = await readLibrary();
     const dir = path.join(teamsRoot(env), t.name);
@@ -299,7 +346,7 @@ export function createRigArchitect({
     } catch {
       return {
         status: 404,
-        body: { ok: false, why: "No team by that name was started from here." },
+        body: { ok: false, why: "No rig by that name was started from here." },
       };
     }
     const [ps, onMachine] = await Promise.all([
@@ -345,11 +392,236 @@ export function createRigArchitect({
     };
   }
 
+  // One change at a time per team: a second click while one runs is told so, never run twice.
+  const changing = new Set();
+  /** Accept (id) or Undo (null): the steps from the live team, run with Core's own verbs, recorded as a version. */
+  /** Accept (id, with the hash of what was shown) or Undo (null): the steps from the live rig, run with Core's own verbs, recorded
+   *  as a version before they run and after each step, so a restart midway still knows what was done. */
+  async function change(name, id, accepted = null, hash = "") {
+    if (changing.has(name))
+      return { ok: false, status: 409, why: "A change to this rig is still being made." };
+    changing.add(name);
+    try {
+      const f = teamFiles(teamsRoot(env), name);
+      const live = await liveTeam(name, { run: rig });
+      if (!live.ok)
+        return { ok: false, status: 503, why: "OpenRig couldn't read the rig just now." };
+      const rigId = live.seats.find((x) => x.rigId)?.rigId ?? null;
+      let steps,
+        last = null;
+      if (id !== null) {
+        const proposal = f.get(id);
+        if (!proposal || proposal.state !== "open")
+          return { ok: false, status: 409, why: "That proposal isn't open." };
+        // Accept makes exactly what was shown: the proposal as it was drawn (its hash), against the rig as it was then.
+        if (!hash || hash !== proposal.hash)
+          return {
+            ok: false,
+            status: 409,
+            why: "That proposal changed since it was shown. Look at it again.",
+          };
+        if (proposal.base !== rigKey(live.seats))
+          return {
+            ok: false,
+            status: 409,
+            why: "This rig has changed since the proposal was made, so it would undo that change too. Ask for a fresh proposal.",
+          };
+        const lib = await readLibrary();
+        const dirs = lib.ok ? agentDirs(lib) : new Map();
+        const p = planSteps({
+          rig: name,
+          rigId,
+          now: canvasOfRunning(name, live.seats),
+          next: proposal.team,
+          seats: live.seats,
+          agents: dirs,
+          specs: dirs,
+        });
+        if (!p.ok) return { ok: false, status: 409, why: p.why };
+        steps = p.steps;
+      } else {
+        // The last change made from a proposal that made something and isn't wholly undone (an undo is never itself undone: that
+        // would redo it). A partial Undo before left some of its steps done: only the rest run now.
+        last = f
+          .versions()
+          .findLast((v) => v.proposal && !v.undone && (v.steps ?? []).some((x) => x.ok));
+        if (!last) return { ok: false, status: 409, why: "There's no change to undo." };
+        const inv = inverseSteps(
+          last.steps.filter((x) => x.ok).map((x) => x.step),
+          { rigId },
+        );
+        if (!inv.ok) return { ok: false, status: 409, why: inv.why };
+        const done = new Set(last.undoneSteps ?? []);
+        steps = inv.steps.filter((x) => !done.has(stepId(x)));
+        if (!steps.length) return { ok: false, status: 409, why: "There's no change to undo." };
+      }
+      if (!rigId && steps.some((x) => x.verb === "remove"))
+        return { ok: false, status: 503, why: "OpenRig didn't say which rig this is." };
+      const n = f.record({
+        at: new Date(now()).toISOString(),
+        ...(id !== null ? { proposal: id, accepted } : { undoes: last.n }),
+        steps: [],
+        planned: steps.length,
+        running: true,
+      });
+      const r = await applySteps(steps, {
+        rig: name,
+        run: rig,
+        dir: f.dir,
+        onStep: (ran) => f.markVersion(n, { steps: ran }),
+      });
+      f.markVersion(n, { steps: r.ran, ok: r.ok, running: false });
+      if (id !== null) f.mark(id, r.ok ? "accepted" : "failed", { version: n, accepted });
+      else {
+        const doneNow = [
+          ...(last.undoneSteps ?? []),
+          ...r.ran.filter((x) => x.ok).map((x) => stepId(x.step)),
+        ];
+        f.markVersion(last.n, { undoneSteps: doneNow, ...(r.ok ? { undone: n } : {}) });
+      }
+      return {
+        ok: r.ok,
+        status: r.ok ? 200 : 502,
+        version: n,
+        ran: r.ran.map(({ step, ok, why }) => ({
+          verb: step.verb,
+          key: step.key ?? step.keys?.join(", "),
+          ok,
+          ...(why ? { why } : {}),
+        })),
+      };
+    } finally {
+      changing.delete(name);
+    }
+  }
+
   return {
     readLibrary,
     check,
     startTeam,
     progress,
+    // How a running team's work moves, from the queue's own records (run-signals.mjs, the reader Observatory shares): the architect reads
+    // it to propose a change, and every number names the requests it came from.
+    signals: (team, days) => queueSignals(team, { days }, { run: rig, now }),
+    // The teams running here, and one of them as the canvas draws it (the opening screen shows your teams as they run).
+    // Each team comes drawn (its seats from the same read), so the opening screen needs one read for all of them.
+    // Every team's seats is a long read on a big machine (tens of seconds on a large machine): callers share one read, and its answer
+    // stands for 30 s. A failed read isn't kept.
+    running: () => {
+      if (runningRead && now() - runningRead.at < RUNNING_FRESH_MS) return runningRead.answer;
+      const answer = readRunning();
+      runningRead = { at: now(), answer };
+      answer.then((r) => {
+        if (!r.ok && runningRead?.answer === answer) runningRead = null;
+      });
+      return answer;
+    },
+    runningTeam: async (name) => {
+      const t = await liveTeam(name, { run: rig });
+      return t.ok
+        ? { ok: true, team: canvasOfRunning(name, t.seats), observedAt: t.observedAt }
+        : t;
+    },
+    proposal: (name) => {
+      const f = teamFiles(teamsRoot(env), name);
+      return { ok: true, proposal: f.open(), versions: f.versions().slice(-5) };
+    },
+    propose: async (name, p) => {
+      const f = teamFiles(teamsRoot(env), name);
+      // A proposal's id names what the person saw: it's never reused (a re-post can't turn "add a seat" into "remove two").
+      if (p?.id !== undefined && (typeof p.id !== "string" || !PROPOSAL_ID.test(p.id)))
+        return {
+          ok: false,
+          status: 400,
+          why: "A proposal id is lowercase letters, digits and dashes.",
+        };
+      if (typeof p?.id === "string" && f.get(p.id))
+        return {
+          ok: false,
+          status: 409,
+          why: "That proposal id is taken. Propose with a new id, or none.",
+        };
+      let id = p?.id;
+      while (!id || f.get(id)) id = `p${now().toString(36)}${randomBytes(2).toString("hex")}`;
+      const line = typeof p?.reason?.line === "string" ? p.reason.line.trim().slice(0, 300) : "";
+      if (!p?.team || !Array.isArray(p.team.pods))
+        return {
+          ok: false,
+          status: 400,
+          why: "A proposal carries the whole next rig: pods, each with its members.",
+        };
+      if (!line)
+        return { ok: false, status: 400, why: "A proposal says why, in one line (reason.line)." };
+      const evidence = Array.isArray(p.reason?.evidence)
+        ? p.reason.evidence.slice(0, 20).map(String)
+        : [];
+      // Checked now against the rig as it runs, so a proposal Accept couldn't make (an agent not in the library, a seat that couldn't
+      // come back on Undo, work with nowhere to go, a name Core won't take, nothing at all) is refused to its agent at once. The rig as it
+      // runs is kept with it: Accept is refused if the rig changes in between.
+      const live = await liveTeam(name, { run: rig });
+      if (!live.ok)
+        return {
+          ok: false,
+          status: 503,
+          why: "OpenRig couldn't read the rig just now, so the proposal can't be checked. Propose again in a moment.",
+        };
+      const lib = await readLibrary();
+      const dirs = lib.ok ? agentDirs(lib) : new Map();
+      const plan = planSteps({
+        rig: name,
+        rigId: live.seats.find((x) => x.rigId)?.rigId ?? null,
+        now: canvasOfRunning(name, live.seats),
+        next: p.team,
+        seats: live.seats,
+        agents: dirs,
+        specs: dirs,
+      });
+      if (!plan.ok) return { ok: false, status: 409, why: plan.why };
+      if (!plan.steps.length)
+        return {
+          ok: false,
+          status: 409,
+          why: "That proposal is the rig as it runs now: nothing would change.",
+        };
+      const team = { ...p.team, name },
+        reason = { line, evidence };
+      const saved = f.propose({
+        id,
+        team,
+        reason,
+        hash: proposalHash(team, reason),
+        base: rigKey(live.seats),
+        at: new Date(now()).toISOString(),
+        state: "open",
+      });
+      return { ok: true, proposal: saved };
+    },
+    decline: (name, id) => {
+      // Not while a change to this rig is being made: it may be this proposal's Accept.
+      if (changing.has(name))
+        return { ok: false, status: 409, why: "A change to this rig is still being made." };
+      const f = teamFiles(teamsRoot(env), name);
+      const p = f.get(id);
+      if (!p || p.state !== "open")
+        return { ok: false, status: 409, why: "That proposal isn't open." };
+      return { ok: true, proposal: f.mark(id, "declined", { why: "not now" }) };
+    },
+    // Accepted with the hash of what was shown. By the person's click on the page (via "click", which only the page sends), or by the
+    // person's own words in the chat beside the app ({ via: "chat", by, words }). Any other caller is recorded as "api".
+    accept: (name, id, by = {}, hash = "") => {
+      if (by?.via === "click") return change(name, id, { via: "click" }, hash);
+      if (by?.via !== "chat") return change(name, id, { via: "api" }, hash);
+      const person = typeof by.by === "string" ? by.by.trim().slice(0, 80) : "";
+      const words = typeof by.words === "string" ? by.words.trim().slice(0, 300) : "";
+      if (!person || !words)
+        return {
+          ok: false,
+          status: 400,
+          why: "Accepting from the chat names the person (by) and quotes their own words (words).",
+        };
+      return change(name, id, { via: "chat", by: person, words }, hash);
+    },
+    undo: (name) => change(name, null),
     getTeam: () => team,
     setTeam: (t) => {
       team = t;
@@ -504,10 +776,59 @@ export function createServer(architect = createRigArchitect()) {
       }
       if (route === "GET /api/rig-architect/team")
         return send(res, 200, { ok: true, team: architect.getTeam() });
+      if (route === "GET /api/rig-architect/running") {
+        const name = url.searchParams.get("team");
+        const r = name === null ? await architect.running() : await architect.runningTeam(name);
+        return send(res, r.ok ? 200 : r.reason === "bad-request" ? 400 : 503, r);
+      }
+      if (route === "GET /api/rig-architect/signals") {
+        const s = await architect.signals(
+          url.searchParams.get("team") ?? "",
+          Number(url.searchParams.get("days") ?? 7),
+        );
+        return send(res, s.ok ? 200 : s.reason === "bad-request" ? 400 : 503, s);
+      }
+      if (route === "GET /api/rig-architect/proposal") {
+        const name = url.searchParams.get("team") ?? "";
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name))
+          return send(res, 400, { ok: false, why: "Name the rig." });
+        return send(res, 200, architect.proposal(name));
+      }
+      if (
+        [
+          "POST /api/rig-architect/proposal",
+          "POST /api/rig-architect/decline",
+          "POST /api/rig-architect/accept",
+          "POST /api/rig-architect/undo",
+        ].includes(route)
+      ) {
+        const body = await readJson(req);
+        if (body.tooBig) return send(res, 413, { ok: false, why: "That's too large to send." });
+        const v = body.value ?? {};
+        const name = typeof v.team === "string" ? v.team : "";
+        if (body.bad || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name))
+          return send(res, 400, { ok: false, why: "Name the rig." });
+        const verb = url.pathname.split("/").pop();
+        const r =
+          verb === "proposal"
+            ? await architect.propose(name, v.proposal)
+            : verb === "decline"
+              ? architect.decline(name, String(v.id ?? ""))
+              : verb === "accept"
+                ? await architect.accept(
+                    name,
+                    String(v.id ?? ""),
+                    v.accepted,
+                    typeof v.hash === "string" ? v.hash : "",
+                  )
+                : await architect.undo(name);
+        const { status = r.ok ? 200 : 400, ...out } = r;
+        return send(res, status, out);
+      }
       if (route === "GET /api/rig-architect/start") {
         const name = url.searchParams.get("name") ?? "";
         if (!/^[a-z][a-z0-9-]{0,39}$/.test(name))
-          return send(res, 400, { ok: false, why: "Name the team." });
+          return send(res, 400, { ok: false, why: "Name the rig." });
         const p = await architect.progress(name);
         return send(res, p.status, p.body);
       }
@@ -520,7 +841,7 @@ export function createServer(architect = createRigArchitect()) {
       ) {
         const body = await readJson(req);
         if (body.tooBig)
-          return send(res, 413, { ok: false, why: "That team is too large to send." });
+          return send(res, 413, { ok: false, why: "That rig is too large to send." });
         if (body.bad || !body.value || typeof body.value.team !== "object")
           return send(res, 400, { ok: false, why: "Send { team }." });
         const t = body.value.team;
