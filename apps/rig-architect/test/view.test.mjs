@@ -24,6 +24,12 @@ import {
   restartsWhich,
   withRuntime,
   watchable,
+  runLine,
+  stateWord,
+  teamDiff,
+  withRemoved,
+  withCopies,
+  markOf,
 } from "../vendor/rig-architect/view.js";
 import { designKey as providerDesignKey } from "../../../providers/studio-rig-architect/team.mjs";
 
@@ -224,7 +230,7 @@ test("the page and the provider read a design the same way: one designKey, so a 
   assert.equal(designKey(null), providerDesignKey(null));
 });
 
-test("the kernel is listed but isn't a team to start from: use-rig refuses it and says why", () => {
+test("the kernel is listed but isn't a rig to start from: use-rig refuses it and says why", () => {
   const library = {
     rigs: [
       { name: "kernel", team: team() },
@@ -245,11 +251,11 @@ test("a start-again names the saved rig beside the canvas's title when they diff
   const start = { name: "build-and-check" };
   assert.equal(
     restartsWhich({ name: "build-and-check", label: "Build and check" }, start),
-    " It restarts build-and-check, the team saved on this machine.",
+    " It restarts build-and-check, the rig saved on this machine.",
   );
   assert.equal(
     restartsWhich({ name: "build-and-check", label: "Renamed by an agent" }, start),
-    " It restarts build-and-check, the team saved on this machine.",
+    " It restarts build-and-check, the rig saved on this machine.",
   );
   assert.equal(
     restartsWhich({ name: "build-and-check" }, start),
@@ -265,5 +271,164 @@ test("a start-again names the saved rig beside the canvas's title when they diff
     restartsWhich({ name: "x", label: "Y" }, null),
     "",
     "no saved start: nothing to name",
+  );
+});
+
+test("a running team: each seat in Agents' words, one line for the team, and the lines to its working pods lit", () => {
+  const team = {
+    name: "crew",
+    pods: [
+      { id: "orch", members: [{ id: "lead", agent: "Lead" }] },
+      { id: "dev", members: [{ id: "impl" }, { id: "qa" }, { id: "docs" }] },
+      { id: "ops", members: [{ id: "sre" }] },
+    ],
+    states: {
+      "orch.lead": "working",
+      "dev.impl": "working",
+      "dev.qa": "prompt",
+      "dev.docs": "idle",
+      "ops.sre": "offline",
+    },
+  };
+  assert.equal(runLine(team), "5 agents: 2 working, 1 waiting at a prompt, 1 idle, 1 stopped");
+  assert.equal(runLine({ pods: [{ id: "a", members: [{ id: "x" }] }] }), "1 agent");
+  assert.equal(
+    runLine({ ...team, states: { ...team.states, "ops.sre": "unknown" } }),
+    "5 agents: 2 working, 1 waiting at a prompt, 1 idle",
+    "no activity reported: in the total, not named",
+  );
+  assert.equal(stateWord("prompt"), "Waiting at a prompt");
+  assert.equal(stateWord("ready"), "Running", "a start's words still");
+  assert.equal(stateWord("unknown"), "Running", "no activity reported: Agents says Running");
+  assert.deepEqual([...litPods(team, team.states)], ["dev"], "an offline pod's line stays dark");
+  const html = canvasHtml(team, { states: team.states });
+  assert.match(html, /class="gc-node st-prompt"[^>]*data-seat="dev\.qa"/);
+  assert.match(html, />Waiting at a prompt</);
+});
+
+test("a proposal against the team now: seats added, removed and moved, drawn dashed, struck and moved in place", () => {
+  const now = {
+    name: "crew",
+    pods: [
+      { id: "orch", members: [{ id: "lead", agent: "lead" }] },
+      {
+        id: "dev",
+        members: [
+          { id: "impl", agent: "builder" },
+          { id: "qa", agent: "tester" },
+          { id: "docs", agent: "writer" },
+        ],
+      },
+    ],
+  };
+  const next = {
+    name: "crew",
+    pods: [
+      { id: "orch", members: [{ id: "lead", agent: "lead" }] },
+      {
+        id: "dev",
+        members: [
+          { id: "impl", agent: "builder" },
+          { id: "qa", agent: "tester" },
+          { id: "qa2", agent: "tester" },
+        ],
+      },
+      { id: "help", members: [{ id: "docs", agent: "writer" }] },
+    ],
+  };
+  const d = teamDiff(now, next);
+  assert.deepEqual([...d.added], ["dev.qa2"]);
+  assert.deepEqual([...d.removed], [], "docs moved, it isn't gone");
+  assert.deepEqual([...d.moved], [["help.docs", "dev.docs"]]);
+  const drop = teamDiff(now, {
+    ...now,
+    pods: [now.pods[0], { ...now.pods[1], members: now.pods[1].members.slice(0, 1) }],
+  });
+  assert.deepEqual([...drop.removed], ["dev.qa", "dev.docs"]);
+  // The removed seats stay where they were, to be struck through.
+  const drawn = withRemoved(
+    now,
+    { ...now, pods: [now.pods[0], { ...now.pods[1], members: now.pods[1].members.slice(0, 1) }] },
+    drop,
+  );
+  assert.deepEqual(
+    drawn.pods[1].members.map((m) => m.id),
+    ["impl", "qa", "docs"],
+  );
+  const gonePod = withRemoved(now, { ...now, pods: [now.pods[0]] });
+  assert.deepEqual(
+    gonePod.pods.map((p) => [p.id, p.members.length]),
+    [
+      ["orch", 1],
+      ["dev", 3],
+    ],
+    "a dropped pod comes back after the rest",
+  );
+  assert.equal(markOf("dev.qa2", d), "add");
+  assert.equal(markOf("help.docs", d), "moved");
+  assert.equal(markOf("dev.qa", drop), "gone");
+  assert.equal(markOf("dev.impl", d), "");
+  const html = canvasHtml(next, { diff: d, states: { "dev.qa": "working" } });
+  assert.match(html, /class="gc-node ra-add" [^>]*data-seat="dev\.qa2" data-mark="add"/);
+  assert.match(html, /data-seat="help\.docs" data-mark="moved"[^]*?Moves here/);
+  assert.match(
+    canvasHtml(drawn, { diff: drop, states: { "dev.qa": "working" } }),
+    /class="gc-node st-working ra-gone"[^>]*data-seat="dev\.qa" data-mark="gone"[^]*?>Stops</,
+    "a seat that stops says so over its state now",
+  );
+});
+
+test("the propose op: a running team's whole next shape with one line why; refused without them", () => {
+  const team = {
+    name: "crew",
+    pods: [{ id: "dev", members: [{ id: "qa" }, { id: "qa2", copyOf: "dev.qa" }] }],
+  };
+  assert.deepEqual(
+    applyOp({
+      op: "propose",
+      rig: "crew",
+      team,
+      reason: { line: " Work waits on the tester. ", evidence: ["qitem-a"] },
+      id: "p1",
+    }),
+    {
+      propose: {
+        rig: "crew",
+        proposal: {
+          team,
+          reason: { line: "Work waits on the tester.", evidence: ["qitem-a"] },
+          id: "p1",
+        },
+      },
+    },
+  );
+  assert.match(applyOp({ op: "propose", rig: "crew", team }).refused, /one line saying why/);
+  assert.match(
+    applyOp({ op: "propose", team, reason: { line: "x" } }).refused,
+    /names the running rig/,
+  );
+  assert.match(
+    applyOp({ op: "propose", rig: "crew", team: { pods: "no" }, reason: { line: "x" } }).refused,
+    /whole next team/,
+  );
+});
+
+test("a copied seat runs on what the seat it copies runs on, unless it says otherwise", () => {
+  const now = { pods: [{ id: "dev", members: [{ id: "qa", runtime: "codex" }] }] };
+  const next = {
+    pods: [
+      {
+        id: "dev",
+        members: [
+          { id: "qa", runtime: "codex" },
+          { id: "qa2", copyOf: "dev.qa" },
+          { id: "qa3", copyOf: "dev.qa", runtime: "claude-code" },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(
+    withCopies(next, now).pods[0].members.map((m) => m.runtime),
+    ["codex", "codex", "claude-code"],
   );
 });

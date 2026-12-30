@@ -19,6 +19,12 @@
     "/api/rig-architect/team": { "required": true },
     "/api/rig-architect/check": { "required": true },
     "/api/rig-architect/start": { "required": true },
+    "/api/rig-architect/running": { "required": false },
+    "/api/rig-architect/proposal": { "required": false },
+    "/api/rig-architect/decline": { "required": false },
+    "/api/rig-architect/accept": { "required": false },
+    "/api/rig-architect/undo": { "required": false },
+    "/api/rig-architect/signals": { "required": false },
     "/api/drive": { "required": false }
   },
   "provider": { "package": "@openrig/studio-rig-architect", "required": true },

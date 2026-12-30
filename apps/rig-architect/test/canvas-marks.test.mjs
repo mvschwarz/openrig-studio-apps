@@ -77,3 +77,15 @@ test("at a narrow canvas the change note keeps the canvas's width and sits above
     /@container \(max-width: 760px\) \{ \.said \{ max-width:calc\(100% - 40px\); bottom:64px; \} \}/,
   );
 });
+
+test("Open this rig in Agents opens Agents on that rig, not every agent", () => {
+  const opens = [
+    ...html.matchAll(/href="([^"]*)" target="_top">Open (?:this|your) rig in Agents</g),
+  ].map((m) => m[1]);
+  assert.equal(opens.length, 2, "the running rig's panel and a finished start's");
+  for (const href of opens) assert.equal(href, "${esc(rigAgentsHref(t.name))}");
+  assert.match(
+    html,
+    /const rigAgentsHref = \(name\) => `\/agents\?in=\$\{encodeURIComponent\(`rig:here\|\$\{name\}`\)\}`;/,
+  );
+});

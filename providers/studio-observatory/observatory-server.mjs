@@ -11,7 +11,7 @@
 import http from "node:http";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
-import { teams, team, overhead, outcomes, work, history } from "./observatory-read.mjs";
+import { teams, team, overhead, outcomes, work, history } from "../lib/run-signals.mjs";
 
 const i = process.argv.indexOf("--port");
 const port = Number(i > -1 ? process.argv[i + 1] : 0);
