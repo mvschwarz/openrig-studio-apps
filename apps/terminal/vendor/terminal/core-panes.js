@@ -240,22 +240,26 @@ const followHash = () => {
 // whose agent stopped goes back to Watch and says so (the Studio's socket refuses its keys anyway); a pane left without a terminal
 // whose agent runs again is drawn again, so it reconnects without a reload.
 async function follow() {
-  if (!document.hidden) {
-    const r = await api("/api/studio/agents");
-    if (Array.isArray(r.body?.agents)) {
-      state.agents = r.body.agents; state.rigs = rigsOf(state.agents); drawRigs();
-      for (const [seat, p] of [...live]) {
-        if (p.pane.remote || !agentOf(seat)) continue;
-        // Running by the Studio's own gate (capabilities.terminal is the `available` its typing socket checks), never one state word.
-        const next = paneNext({ typing: state.typing === seat, live: !p.dead, running: !!agentOf(seat).capabilities?.terminal });
-        if (next === "quit") { state.typing = ""; stopped(p); }
-        else if (next === "restart") drop(seat);
+  // One failed read or draw never ends the following: the next look is set whatever happened in this one.
+  try {
+    if (!document.hidden) {
+      const r = await api("/api/studio/agents");
+      if (Array.isArray(r.body?.agents)) {
+        state.agents = r.body.agents; state.rigs = rigsOf(state.agents); drawRigs();
+        for (const [seat, p] of [...live]) {
+          if (p.pane.remote || !agentOf(seat)) continue;
+          // Running by the Studio's own gate (capabilities.terminal is the `available` its typing socket checks), never one state word.
+          const next = paneNext({ typing: state.typing === seat, live: !p.dead, running: !!agentOf(seat).capabilities?.terminal });
+          if (next === "quit") { state.typing = ""; stopped(p); }
+          else if (next === "restart") drop(seat);
+        }
+        if (!state.rig && state.rigs.length) { state.rig = state.rigs[0].rig; }
       }
-      if (!state.rig && state.rigs.length) { state.rig = state.rigs[0].rig; }
+      if (state.rig) await loadLayout();
     }
-    if (state.rig) await loadLayout();
+  } finally {
+    if (running) timers.follow = setTimeout(follow, 5_000);
   }
-  if (running) timers.follow = setTimeout(follow, 5_000);
 }
 
 // ---- the agent beside the app: the Studio's drive channel for this surface (the newest op wins; ops from before the page loaded are skipped)
@@ -303,7 +307,8 @@ function loadXterm() {
   });
   return xtermReady;
 }
-const CSS = `
+// The view's own styles. Never named CSS: that would hide the browser's CSS, whose CSS.escape draw() uses for a blank cell.
+const PANES_CSS = `
   .cp { --c-base:var(--or-base, #121212); --c-bg:var(--or-bg, #151513); --c-text:var(--or-text, #ece9e2); --c-muted:var(--or-muted, #a19d94);
     --c-line:var(--or-line, #2c2b28); --c-panel:var(--or-panel, #1c1b19); --c-signal:var(--or-signal, #f39a4a); --c-ok:var(--or-ok, #a6d189);
     --c-warn:var(--or-wait, #e5c07b); --c-bad:var(--or-danger, #e5907b); --c-sans:var(--or-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
@@ -369,7 +374,7 @@ export async function mountCorePanes(container) {
   if (!document.querySelector("style[data-core-panes]")) {
     const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/vendor/terminal/xterm.css?v=ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6" });
     link.dataset.corePanes = "";
-    const style = Object.assign(document.createElement("style"), { textContent: CSS });
+    const style = Object.assign(document.createElement("style"), { textContent: PANES_CSS });
     style.dataset.corePanes = "";
     document.head.append(link, style);
   }

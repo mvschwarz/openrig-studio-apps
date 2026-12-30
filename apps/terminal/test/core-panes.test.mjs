@@ -342,3 +342,18 @@ test("the view keeps the page's own mode in the address, and unmount stops what 
   ])
     assert.ok(un.includes(x), x);
 });
+// On a Core Studio, three agents leave a blank cell, and draw()'s CSS.escape threw while the view's own styles were a const named CSS,
+// hiding the browser's. The throw ended follow() for good: a started agent kept "isn't running", and the counts froze.
+test("a blank cell is drawn with the browser's CSS.escape (nothing in the view is named CSS), and one failed draw never ends the following", () => {
+  assert.doesNotMatch(
+    html,
+    /\b(?:const|let|var|function|class)\s+CSS\b/,
+    "a CSS of the view's own hides the browser's CSS.escape",
+  );
+  assert.match(html, /grid\.querySelector\(`\[data-blank="\$\{CSS\.escape\(key\)\}"\]`\)/);
+  const follow = html.match(/async function follow\(\) \{[^]*?\n\}/)[0];
+  assert.match(
+    follow,
+    /\} finally \{\n\s*if \(running\) timers\.follow = setTimeout\(follow, 5_000\);\n\s*\}/,
+  );
+});
