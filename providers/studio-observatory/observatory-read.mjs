@@ -199,6 +199,37 @@ export async function overhead(rig, { since, until, buckets } = {}, { run = rigJ
 export const FINISHED_CLOSES = new Set(["no-follow-on"]);
 
 /**
+ * Work handed on (built, then checked, then its findings handed back) finishes on its chain's last row, so it's named by the row
+ * it started as: the person's task, not the last step's words. Each row names the one it came from (handedOffFrom), or is the
+ * successor its predecessor's handoff names (closureTarget on a handed_off_to close). Followed within the rows given, never past
+ * them. Other closes can name a target too (an escalation, a replacement); that row is other work, not this task's next step.
+ * Returns origin(row): the row its chain started as (the row itself when it wasn't handed on).
+ */
+export function originOf(rows) {
+  const byId = new Map(rows.filter((x) => x?.qitemId).map((x) => [String(x.qitemId), x]));
+  const cameFrom = new Map();
+  for (const x of rows)
+    if (
+      x?.closureReason === "handed_off_to" &&
+      x.closureTarget &&
+      byId.has(String(x.closureTarget))
+    )
+      cameFrom.set(String(x.closureTarget), x);
+  // At most 50 steps back, counted, and never round a loop: odd data (two rows naming each other) ends the walk, never hangs the read.
+  return (x) => {
+    const seen = new Set([x]);
+    let cur = x;
+    for (let step = 0; step < 50; step++) {
+      const prev = byId.get(String(cur.handedOffFrom ?? "")) ?? cameFrom.get(String(cur.qitemId));
+      if (!prev || seen.has(prev)) break;
+      seen.add(prev);
+      cur = prev;
+    }
+    return cur;
+  };
+}
+
+/**
  * What the team finished since it started: queue rows closed done with a terminal close, owned by one of its agent seats, and
  * not raised by OpenRig itself. Handoffs (a close that passes the work on) are steps, counted on their own.
  */
@@ -244,31 +275,7 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
   const mine = rows.filter(
     (x) => x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? "")),
   );
-  // Work handed on (built, then checked, then its findings handed back) finishes on its chain's last row, so it's named by the row
-  // it started as: the person's task, not the last step's words. Each row names the one it came from (handedOffFrom), or is the
-  // successor its predecessor's handoff names (closureTarget on a handed_off_to close). Followed within this same read, never past it.
-  // Other closes can name a target too (an escalation, a replacement); that row is other work, not this task's next step.
-  const byId = new Map(rows.filter((x) => x?.qitemId).map((x) => [String(x.qitemId), x]));
-  const cameFrom = new Map();
-  for (const x of rows)
-    if (
-      x?.closureReason === "handed_off_to" &&
-      x.closureTarget &&
-      byId.has(String(x.closureTarget))
-    )
-      cameFrom.set(String(x.closureTarget), x);
-  // At most 50 steps back, counted, and never round a loop: odd data (two rows naming each other) ends the walk, never hangs the read.
-  const origin = (x) => {
-    const seen = new Set([x]);
-    let cur = x;
-    for (let step = 0; step < 50; step++) {
-      const prev = byId.get(String(cur.handedOffFrom ?? "")) ?? cameFrom.get(String(cur.qitemId));
-      if (!prev || seen.has(prev)) break;
-      seen.add(prev);
-      cur = prev;
-    }
-    return cur;
-  };
+  const origin = originOf(rows);
   const text = (v) => (typeof v === "string" ? v.slice(0, 200) : "");
   const named = new Set();
   const finished = mine
@@ -295,5 +302,151 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
     handoffs,
     complete: rows.length < LIMIT,
     observedAt: new Date().toISOString(),
+  };
+}
+
+/** A row that passes its work on: Core closes a handoff in its own state (handed-off), or names it in the closure. */
+const isHandoff = (x) => x.state === "handed-off" || x.closureReason === "handed_off_to";
+const isFinished = (x) => x.state === "done" && FINISHED_CLOSES.has(String(x.closureReason ?? ""));
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b),
+    m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/**
+ * The team's work over time, in equal buckets from `since` to `until` (default now): in each, the pieces of work it finished
+ * (one per task, as Finished counts them), the handoffs, the median hours from a task's first row to its finish, and how much
+ * work was open at the bucket's end. Read from Core's queue rows: their created and updated times and closes. A bucket still
+ * filling (it ends after now) says partial, so a chart never draws it as a drop.
+ */
+export async function history(
+  rig,
+  { since, until, buckets } = {},
+  { run = rigJson, now = Date.now() } = {},
+) {
+  if (!RIG_NAME.test(String(rig ?? "")))
+    return { ok: false, reason: "bad-request", detail: "name a team" };
+  if (!validIso(since))
+    return { ok: false, reason: "bad-request", detail: "since must be an ISO UTC time" };
+  if (until !== undefined && until !== null && !validIso(until))
+    return { ok: false, reason: "bad-request", detail: "until must be an ISO UTC time" };
+  const n = buckets === undefined || buckets === null ? 24 : Number(buckets);
+  if (!Number.isInteger(n) || n < 2 || n > 96)
+    return { ok: false, reason: "bad-request", detail: "buckets is a whole number from 2 to 96" };
+  const from = Date.parse(since),
+    to = until ? Date.parse(until) : now;
+  if (!(to > from))
+    return { ok: false, reason: "bad-request", detail: "until must be after since" };
+  const CLOSED_LIMIT = 1000,
+    OPEN_LIMIT = 500;
+  const [nodes, closed, open] = await Promise.all([
+    run(["ps", "--nodes", "--rig", rig, "--json"], { timeout: SLOW_READ_MS }),
+    run(
+      [
+        "queue",
+        "list",
+        "--all-rigs",
+        "--state",
+        // Every closed state, so a canceled or denied row still counts as open until it closed; only done and handed-off
+        // rows count as finished or handoffs.
+        "done,handed-off,canceled,denied",
+        "--updated-since",
+        since,
+        "--limit",
+        String(CLOSED_LIMIT),
+        "--json",
+      ],
+      { timeout: SLOW_READ_MS },
+    ),
+    run(
+      [
+        "queue",
+        "list",
+        "--all-rigs",
+        "--state",
+        "pending,in-progress,blocked",
+        "--limit",
+        String(OPEN_LIMIT),
+        "--json",
+      ],
+      { timeout: SLOW_READ_MS },
+    ),
+  ]);
+  if (!nodes.ok) return failed(nodes);
+  if (!closed.ok) return failed(closed);
+  if (!open.ok) return failed(open);
+  const agents = new Set(
+    (Array.isArray(nodes.value) ? nodes.value : [])
+      .filter((x) => x && x.runtime !== "terminal" && typeof x.canonicalSessionName === "string")
+      .map((x) => x.canonicalSessionName),
+  );
+  const list = (r) =>
+    Array.isArray(r.value) ? r.value : Array.isArray(r.value?.items) ? r.value.items : [];
+  const closedRows = list(closed),
+    openRows = list(open);
+  const ours = (x) =>
+    x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? ""));
+  const at = (v) => Date.parse(v ?? "");
+  const origin = originOf([...closedRows, ...openRows]);
+  const width = (to - from) / n;
+  const out = Array.from({ length: n }, (_, i) => ({
+    from: new Date(from + i * width).toISOString(),
+    until: new Date(from + (i + 1) * width).toISOString(),
+    finished: 0,
+    handoffs: 0,
+    hours: [],
+    open: 0,
+    // Still filling: it began before now and ends after it, or it's the last one of a window that runs up to (about) now.
+    partial:
+      from + i * width < now && (from + (i + 1) * width > now || (i === n - 1 && to >= now - 5 * 60_000)),
+    // Not yet: it begins at or after now (a young team's first hour runs ahead of the clock). Nothing is measured there.
+    future: from + i * width >= now,
+  }));
+  const slot = (t) => (t >= from && t < to ? Math.min(n - 1, Math.floor((t - from) / width)) : -1);
+  // Finished: one per task, at its latest finish (as the Finished list counts it).
+  const seen = new Set();
+  const finished = closedRows
+    .filter((x) => ours(x) && isFinished(x))
+    .sort((a, b) => at(b.tsUpdated) - at(a.tsUpdated));
+  for (const x of finished) {
+    const first = origin(x);
+    if (seen.has(first)) continue;
+    seen.add(first);
+    const i = slot(at(x.tsUpdated));
+    if (i < 0) continue;
+    out[i].finished++;
+    const took = (at(x.tsUpdated) - at(first.tsCreated)) / 3_600_000;
+    if (Number.isFinite(took) && took >= 0) out[i].hours.push(took);
+  }
+  for (const x of closedRows) {
+    if (!ours(x) || !(x.state === "done" || x.state === "handed-off") || !isHandoff(x)) continue;
+    const i = slot(at(x.tsUpdated));
+    if (i >= 0) out[i].handoffs++;
+  }
+  // Open at a bucket's end, as each row's creation and its latest close show it: created by then, and not closed by then (a closed
+  // row closed after it, or a row still open now). The list holds each row's present state only, so a row that was closed and later
+  // reopened reads as open across the time it was closed; the chart says so rather than claiming exact past open work.
+  const ourClosed = closedRows.filter(ours),
+    ourOpen = openRows.filter(ours);
+  for (const b of out) {
+    if (b.future) {
+      Object.assign(b, { finished: null, handoffs: null, open: null });
+      continue;
+    }
+    const end = Math.min(Date.parse(b.until), now);
+    b.open =
+      ourOpen.filter((x) => at(x.tsCreated) <= end).length +
+      ourClosed.filter((x) => at(x.tsCreated) <= end && at(x.tsUpdated) > end).length;
+  }
+  return {
+    ok: true,
+    rig,
+    since: new Date(from).toISOString(),
+    until: new Date(to).toISOString(),
+    buckets: out.map(({ hours, ...b }) => ({ ...b, timeToDoneHours: median(hours) })),
+    complete: closedRows.length < CLOSED_LIMIT && openRows.length < OPEN_LIMIT,
+    observedAt: new Date(now).toISOString(),
   };
 }

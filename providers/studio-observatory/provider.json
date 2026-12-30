@@ -9,6 +9,7 @@
     "/api/observatory/team",
     "/api/observatory/work",
     "/api/observatory/overhead",
-    "/api/observatory/outcomes"
+    "/api/observatory/outcomes",
+    "/api/observatory/history"
   ]
 }

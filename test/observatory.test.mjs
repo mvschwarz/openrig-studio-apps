@@ -1309,11 +1309,10 @@ test("every route the page calls is one its provider declares, so the Studio rou
     fs.readFileSync(path.join(ROOT, "providers/studio-observatory/provider.json"), "utf8"),
   );
   assert.deepEqual(Object.keys(app.calls).sort(), [...provider.verbs].sort());
-  // And the page itself calls nothing else of its own.
-  const page = fs.readFileSync(
-    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
-    "utf8",
-  );
+  // And the page itself (the live view and the Time view) calls nothing else of its own.
+  const page = ["observatory.mjs", "time.mjs"]
+    .map((f) => fs.readFileSync(path.join(ROOT, "apps/observatory/vendor/observatory", f), "utf8"))
+    .join("\n");
   const used = new Set(page.match(/\/api\/observatory\/[a-z]+/g));
   assert.deepEqual([...used].sort(), [...provider.verbs].sort());
 });
