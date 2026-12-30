@@ -400,3 +400,33 @@ test("the parent's route is read before the frame's hash is reset, and the Core 
     /api\("\/api\/studio\/terminal\/herdr", \{ signal: AbortSignal\.timeout\(3000\) \}\)/,
   );
 });
+// The frame's own hashchange listener calls followHash with no argument: the browser passes its event, which as a route moved nothing.
+test("the frame's own address change still follows: its listener passes no event in as the route", async () => {
+  assert.match(html, /on\(window, "hashchange", \(\) => followHash\(\)\);/);
+  const L = await import("../vendor/terminal/panes-layout.js");
+  const body = html.match(
+    /const followHash = \(\/\*\* @type \{any\} \*\/ route = wanted\(\)\) => \{[\s\S]*?\n\};/,
+  )[0];
+  let shown = null;
+  const state = { rig: "a", seat: "", page: 0, layout: null };
+  const follow = new Function(
+    "hashMove",
+    "wanted",
+    "showRig",
+    "state",
+    "draw",
+    "pageIntent",
+    `${body}; return followHash;`,
+  )(
+    L.hashMove,
+    () => L.routeOf("#rig=b"),
+    (rig) => {
+      shown = rig;
+    },
+    state,
+    () => {},
+    null,
+  );
+  follow();
+  assert.equal(shown, "b", "the address names rig b, so the view moves to it");
+});

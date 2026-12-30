@@ -413,7 +413,7 @@ export async function mountCorePanes(container) {
   // Double-click a pane's header: that pane large (again: back to the grid). Escape too.
   on($("grid"), "dblclick", (e) => { const el = e.target.closest(".head")?.closest(".pane"); if (!el) return; state.focus = state.focus === el.dataset.seat ? "" : el.dataset.seat; draw(); });
   on(window, "keydown", (e) => { if (e.key === "Escape" && state.focus && !state.typing) { state.focus = ""; draw(); } });
-  on(window, "hashchange", followHash);
+  on(window, "hashchange", () => followHash());   // never the event as its route: the frame's own address is read
   try { if (window.parent !== window) on(window.parent, "hashchange", () => { const route = routeOf(outer()); history.replaceState(null, "", "#agents"); followHash(route); }); } catch { /* another origin: only the frame's own address */ }
   on(matchMedia("(max-width: 760px)"), "change", () => draw());
   try { await loadXterm(); } catch { if (current()) say(esc(W.unread)); return; }
