@@ -6,15 +6,16 @@ import {
   ROAD_WORDS as W,
   mainPlaces,
   marked,
+  oldName,
   placeNames,
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=ac37ca13e9a440f6560acefbfe1c6a63465fa5a4c9c8878181a5f932145c307c";
+} from "/vendor/context-architect/roads-model.mjs?v=e0daefca705b9677984ea306488d4db3f45dd33d5ce94c6f93e8709598886fcb";
 import {
   areaSvg,
   routeSvg,
-} from "/vendor/context-architect/route-svg.mjs?v=782237ed5ce5bc69b7024931873e3f0316e8017fac07506689e3a372182db85d";
+} from "/vendor/context-architect/route-svg.mjs?v=4b7bbc1e774a9afd875d17e93fe6fd1eed93267b77680659bab20365b0332a14";
 
 const API = "/api/context-architect";
 const $ = (id) => document.getElementById(id);
@@ -63,7 +64,23 @@ const width = (id) => {
 };
 
 /** order: the places as the agent's first read laid them out, kept while it's the same agent. */
-const st = { agent: null, summary: null, question: "", order: null, redraw: null };
+const st = {
+  agent: null,
+  summary: null,
+  question: "",
+  order: null,
+  redraw: null,
+  walkNext: false,
+  walkFrom: null,
+};
+/** The agent on a road walks it once, or stands at its end for a person who asked for less motion. */
+const walkMode = () => {
+  try {
+    return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "still" : "go";
+  } catch {
+    return "go";
+  }
+};
 
 /** Tell the Studio (and the agent beside the app) what's on screen. */
 function focus() {
@@ -275,17 +292,35 @@ async function ask(words) {
     why = r.fix
       ? W.movedWhy(nameOf(r.sign), r.sign.line, nameOf({ file: r.fix.to }))
       : W.signWhy(nameOf(r.sign), r.sign.line);
-    target = { file: ans.file, label: ans.label, title: ans.title };
+    // A moved file: its new name, with the name the sign still writes under it ("it was messaging.md", or "it was old/messaging.md" when
+    // only its folder changed).
+    const was = r.fix?.written ? oldName(r.fix.written, ans.file) : "";
+    target = { file: ans.file, label: ans.label, title: ans.title, ...(was ? { was } : {}) };
   } else {
     verdict = W.none;
     why = ans ? W.unreachedWhy(ans.title ?? nameOf(ans)) : `${W.noneWhy} ${W.tryOther}`;
   }
   $("road-verdict").textContent = verdict;
   $("road-why").textContent = why;
+  // The agent walks the road once: to where a broken sign stops it, or, just after a fix or a new road, all the way to the answer. A redraw
+  // (a new width) shows it standing at its end, never walking again.
+  let walk =
+    r.verdict === "sign-broken" || (st.walkNext && r.verdict === "reached") ? walkMode() : null;
+  // Just after a fix it starts where the road stopped (it waits at the x, the road joins up, and it walks on); after a new road where
+  // nothing stopped, from the start. A broken road remembers where it stops for that.
+  const walkFrom = st.walkNext && r.verdict === "reached" ? st.walkFrom : null;
+  st.walkFrom = r.verdict === "sign-broken" ? (stops.at(-1)?.file ?? null) : null;
+  st.walkNext = false;
   st.redraw = () => {
     if (r.verdict === "long-way") $("road-ride").innerHTML = twoRoads(r, ans);
-    else if (stops.length)
-      $("road-ride").innerHTML = routeSvg(roadLayout({ stops, target }, { w: width("road-ride") }));
+    else if (stops.length) {
+      const m = roadLayout({ stops, target }, { w: width("road-ride"), walk, walkFrom });
+      // Where the x stands, so after a fix the agent starts exactly there (the fixed picture has no stop and lays out a little apart).
+      const x = r.verdict === "sign-broken" ? m.edges.at(-1)?.stopAt : null;
+      if (x && st.walkFrom) st.walkFrom = { file: stops.at(-1)?.file, x: x.x, y: x.y };
+      $("road-ride").innerHTML = routeSvg(m);
+    }
+    if (walk) walk = "still";
   };
   st.redraw();
   // The line itself: the answer's, or for a broken sign the sign's.
@@ -314,6 +349,8 @@ async function ask(words) {
 async function afterWrite(id, doneWords) {
   const words = st.question;
   const again = async () => {
+    // The road the write made: the agent walks it to the answer.
+    st.walkNext = true;
     await pick(st.agent);
     /** @type {HTMLInputElement} */ ($("road-q")).value = words;
     await ask(words);
