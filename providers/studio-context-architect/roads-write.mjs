@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fixFor, signFix } from "./roads-read.mjs";
+import { ARCHITECT_SEAT, ASK_ROAD } from "./architect.mjs";
 import {
   broken,
   fill,
@@ -178,7 +179,7 @@ export function homeFor(v, t) {
  * -> { ok, roads: [{ kind, file, afterLine, replaceLine, text, was?, to, title, gained, why, tick? }], counts } (tick false: offered unticked)
  * @param {any} v a Roads read @param {{ max?: number }} [o]
  */
-export function gaps(v, { max = GAPS_MAX } = {}) {
+export function gaps(v, { max = GAPS_MAX, ask = false } = {}) {
   if (!v?.ok) return v ?? { ok: false, reason: "bad-request", detail: "read the roads first" };
   const out = outOf(v);
   const reached = v.reach.reached;
@@ -306,6 +307,27 @@ export function gaps(v, { max = GAPS_MAX } = {}) {
     for (const f of g) have.add(f);
     picked.push(c);
   }
+  // While the architect runs: how to reach it, at the end of the agent's first file inside the project, once (a file that already names
+  // it gets none). It brings no file onto the map; it's how any agent asks where something is, or says a road looks broken.
+  if (ask && picked.length < max) {
+    const home = v.start.find((f) => inside(f, v.roots ?? []));
+    let text = null;
+    try {
+      if (home) text = fs.readFileSync(home, "utf8");
+    } catch {
+      // Unreadable now: no road offered into it.
+    }
+    if (home && text !== null && !text.includes(ARCHITECT_SEAT))
+      picked.push({
+        kind: "ask",
+        file: home,
+        afterLine: null,
+        text: ASK_ROAD(ARCHITECT_SEAT),
+        to: null,
+        gained: 0,
+        why: "How this agent reaches the architect, when it's lost or finds a road that looks broken.",
+      });
+  }
   return {
     ok: true,
     roads: picked.map((c) => ({
@@ -315,8 +337,8 @@ export function gaps(v, { max = GAPS_MAX } = {}) {
       replaceLine: c.replaceLine ?? null,
       text: c.text,
       ...(c.was ? { was: c.was } : {}),
-      to: shown(c.to),
-      title: title(c.to),
+      to: c.to ? shown(c.to) : null,
+      title: c.to ? title(c.to) : "the architect",
       gained: c.gained,
       why: c.why,
       ...(c.tick === false ? { tick: false } : {}),
@@ -491,8 +513,11 @@ export class Proposals {
     const text = replace !== null ? (/^[ \t]*/.exec(lines[replace - 1])?.[0] ?? "") + typed : typed;
     // Roads resolve from the file as the map knows it (the real path is only where it's written, and what "inside" is decided on).
     const from = v.map.dots.has(asked) ? asked : file;
-    const reaches = reachesOf(v, from, typed);
-    if (!reaches.length)
+    // The one line that leads to no file and is still a road: how to reach the app's own architect (gaps' `ask` road), exactly as
+    // written. It brings nothing onto the map, so it isn't weighed with the others.
+    const ask = typed === ASK_ROAD(ARCHITECT_SEAT);
+    const reaches = ask ? [] : reachesOf(v, from, typed);
+    if (!reaches.length && !ask)
       return {
         ok: false,
         reason: "no-road",
@@ -500,21 +525,25 @@ export class Proposals {
           "That line doesn't lead to any file on the map. Name the file, or `rig context get` its entry.",
       };
     // What it would bring onto the map: the same walk with this road added from its file (counted only if its file is reached itself).
-    const extra = {
-      from,
-      line: replace ?? (after ?? lines.length) + 1,
-      written: typed,
-      kind: "path",
-      when: typed,
-      to: reaches[0],
-      toKind: "file",
-      reaches,
-    };
+    const extra = ask
+      ? null
+      : {
+          from,
+          line: replace ?? (after ?? lines.length) + 1,
+          written: typed,
+          kind: "path",
+          when: typed,
+          to: reaches[0],
+          toKind: "file",
+          reaches,
+        };
     const before = v.reach.reached.size;
     const kept = v.map.roads.filter(
       (r) => !(replace !== null && r.from === from && r.line === replace),
     );
-    const after2 = reach({ ...v.map, roads: [...kept, extra] }, v.start).reached.size;
+    const after2 = ask
+      ? before
+      : reach({ ...v.map, roads: [...kept, extra] }, v.start).reached.size;
     const id = crypto.randomUUID();
     this.keep({
       id,
@@ -534,6 +563,7 @@ export class Proposals {
       afterLine: after,
       replaceLine: replace,
       text,
+      ...(ask ? { ask: true } : {}),
       // The line it takes the place of, so the person sees both.
       ...(replace !== null ? { was: lines[replace - 1].replace(/\r$/, "").trim() } : {}),
       // A fix that rewrites a path is offered ticked only when it's surely the moved file (sureMove), decided here so a list from

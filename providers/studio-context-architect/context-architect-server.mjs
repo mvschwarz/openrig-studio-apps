@@ -20,6 +20,14 @@ import { createArchitect } from "./architect.mjs";
 const proposals = new Proposals();
 // The app's own agent, the architect (architect.mjs): started only by the person's click; its list waits for their one Add.
 const architect = createArchitect();
+// Whether the architect runs, read at most every 30 s: while it does, the gaps include the road that says how to reach it.
+let askRead = { at: 0, on: false };
+async function askOn() {
+  if (Date.now() - askRead.at < 30_000) return askRead.on;
+  const s = await architect.state().catch(() => null);
+  askRead = { at: Date.now(), on: !!s?.ok && s.state === "running" };
+  return askRead.on;
+}
 
 // The roads: one reader keeps the parse cache, so a second read rereads only what changed; a page's ride or find uses the last read.
 const roads = new Roads();
@@ -211,7 +219,7 @@ const server = http.createServer(async (req, res) => {
         // A person's Build reads the files as they are now, never a read up to a minute old (a file put back just
         // before was missed).
         if (rq.ok) forgetRoads(JSON.stringify(rq.query));
-        body = rq.ok ? gaps(await readRoads(rq.query)) : rq;
+        body = rq.ok ? gaps(await readRoads(rq.query), { ask: await askOn() }) : rq;
         break;
       }
       case "/api/context-architect/road/propose-many":

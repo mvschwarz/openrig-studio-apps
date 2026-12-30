@@ -11,7 +11,7 @@ import {
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=6a3ab77939ff8c8abf1e7e0849bb26cf4d833392034476ff9ea3ca30aba90eb0";
+} from "/vendor/context-architect/roads-model.mjs?v=2043c6a19c0ffb58a52f24cf0e298b1b864541bc55ad17cdc79e35e20cc5ae64";
 import {
   areaSvg,
   routeSvg,
@@ -625,11 +625,13 @@ async function proposeRoads(roads, by, ticks = []) {
       ? W.manyAt(shortName(r.file), r.replaceLine)
       : W.manyEnd(shortName(r.file), r.afterLine);
     const what = r.ok
-      ? r.gained
-        ? W.manyBrings(r.gained)
-        : r.replaceLine
-          ? W.manyFixes
-          : W.manyBrings(0)
+      ? r.ask
+        ? W.manyAsk
+        : r.gained
+          ? W.manyBrings(r.gained)
+          : r.replaceLine
+            ? W.manyFixes
+            : W.manyBrings(0)
       : say(r);
     return `<li class="ca-many-item${r.ok ? "" : " refused"}"><label><input type="checkbox" data-many="${i}" aria-label="${esc(W.manyBox(where, r.text))}"${r.ok ? (ticks[i] === false || r.tick === false ? "" : " checked") : " disabled"}> ${esc(where)}</label>
       <div class="ca-diff">${r.was ? `<div class="del">- ${esc(r.was)}</div>` : ""}<div class="add">+ ${esc(r.text)}</div></div>

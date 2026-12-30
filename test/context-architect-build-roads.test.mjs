@@ -14,6 +14,7 @@ import {
   MANY_MAX,
   sureMove,
 } from "../providers/studio-context-architect/roads-write.mjs";
+import { ARCHITECT_SEAT, ASK_ROAD } from "../providers/studio-context-architect/architect.mjs";
 
 /** A team whose builder misses four things: a moved file, a guide named without a way in, and two folders nothing leads to. */
 async function setup() {
@@ -258,7 +259,7 @@ test("a Build reads the files as they are now, not a read from a minute ago", ()
   assert.ok(at > 0);
   assert.match(
     server.slice(at, at + 700),
-    /forgetRoads\(JSON\.stringify\(rq\.query\)\)[^]*gaps\(await readRoads\(rq\.query\)\)/,
+    /forgetRoads\(JSON\.stringify\(rq\.query\)\)[^]*gaps\(await readRoads\(rq\.query\), \{ ask: await askOn\(\) \}\)/,
   );
   // Fresh means both caches: the minute-long read and the shared promise a second reader would get.
   const forget = server.slice(
@@ -555,4 +556,58 @@ test("gain counts one change per line, as Add does: two replacements of one line
   });
   assert.ok(none.ok);
   assert.deepEqual(P.gainOf(v, [none.id, two.id]), P.gainOf(v, [none.id]));
+});
+
+test("while the architect runs, the gaps say how to reach it, once, at the end of the agent's first file; only that exact line needs no file", async () => {
+  const s = await setup();
+  const P = new Proposals();
+  const line = ASK_ROAD(ARCHITECT_SEAT);
+  // Not while it isn't running (the server asks only then).
+  assert.equal(
+    gaps(await s.read()).roads.some((r) => r.kind === "ask"),
+    false,
+  );
+  const g = gaps(await s.read(), { ask: true });
+  const ask = g.roads.find((r) => r.kind === "ask");
+  assert.ok(ask, "the road to the architect is offered");
+  assert.equal(home(ask.file), s.first);
+  assert.equal(ask.text, line);
+  assert.equal(ask.afterLine, null);
+  assert.equal(ask.gained, 0);
+  assert.equal(ask.title, "the architect");
+  // propose takes that exact line, though it leads to no file, and says so; it brings nothing.
+  const p = P.propose(await s.read(), asked(ask));
+  assert.equal(p.ok, true);
+  assert.equal(p.ask, true);
+  assert.equal(p.gained, 0);
+  // Any other line that leads to no file is still refused.
+  const other = P.propose(await s.read(), {
+    file: s.first,
+    afterLine: null,
+    text: `- Ask someone: \`rig send ${ARCHITECT_SEAT} "hi"\`.`,
+  });
+  assert.equal(other.reason, "no-road");
+  // Weighed with others it adds nothing, and writes once.
+  const many = P.proposeMany(await s.read(), [
+    asked(ask),
+    ...g.roads
+      .filter((r) => r.kind !== "ask")
+      .slice(0, 1)
+      .map(asked),
+  ]);
+  assert.ok(many.roads[0].ok);
+  const a = P.applyMany(many.roads.filter((r) => r.ok).map((r) => r.id));
+  assert.ok(a.written.length >= 1);
+  assert.equal(
+    fs
+      .readFileSync(s.first, "utf8")
+      .split("\n")
+      .filter((l) => l.trim() === line).length,
+    1,
+  );
+  // Its file now names the architect: it isn't offered again.
+  assert.equal(
+    gaps(await s.read(), { ask: true }).roads.some((r) => r.kind === "ask"),
+    false,
+  );
 });

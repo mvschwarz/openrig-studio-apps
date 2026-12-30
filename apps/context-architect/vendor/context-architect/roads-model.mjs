@@ -108,6 +108,7 @@ export const ROAD_WORDS = Object.freeze({
         : `${file}, after line ${line}`,
   manyBrings: (n) => (n === 1 ? "brings 1 file" : `brings ${n} files`),
   manyFixes: "fixes a sign that points nowhere",
+  manyAsk: "tells this agent how to reach the architect",
   manyAdd: (n) => (n === 1 ? "Add 1 road" : `Add ${n} roads`),
   manyAdded: (n, gained) =>
     `Added ${n === 1 ? "1 road" : `${n} roads`}. ${gained === 1 ? "1 more file is" : `${gained} more files are`} on this agent's map.`,
