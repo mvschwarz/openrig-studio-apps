@@ -68,8 +68,18 @@ export function timeTicks(
   const shift = (t) => -(typeof tzOffsetMin === "function" ? tzOffsetMin(t) : tzOffsetMin) * MIN; // local = utc + shift
   // Week steps count from a Monday (the epoch was a Thursday, four days after one), so a week tick falls on Monday's midnight.
   const base = step % (7 * DAY) === 0 ? 4 * DAY : 0;
-  const align = (t, up) =>
-    (up ? Math.ceil : Math.round)((t + shift(t) - base) / step) * step + base - shift(t);
+  const snap = (t, how, at = t) => how((t + shift(at) - base) / step) * step + base - shift(at);
+  // Rounded on the clock at `t`, a tick past a clock change would keep the old offset and land an hour off, so a step over an
+  // hour is snapped again on the clock at the tick itself until it holds still. An hour or less keeps the clock at `t`.
+  const align = (t, up) => {
+    let c = snap(t, up ? Math.ceil : Math.round);
+    for (let i = 0; step > HOUR && i < 3; i++) {
+      const again = snap(c, Math.round, c);
+      if (again === c) break;
+      c = again;
+    }
+    return c;
+  };
   const out = [];
   for (let t = align(from, true); t <= until;) {
     if (t >= from && t !== out.at(-1)) out.push(t);

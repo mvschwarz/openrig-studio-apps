@@ -781,3 +781,47 @@ test("an item reopened between the two reads keeps its later, open copy", async 
   const h = await history("pantry", { since: at(0), until: at(4), buckets: 4 }, { run: rec.run, now: T0 + 3.5 * H });
   assert.deepEqual(h.buckets.map((b) => b.open), [2, 2, 3, 2], "open now, so open at every end after it was made");
 });
+
+// A zone's offset at an instant, from the platform's own zone rules, so these tests hold in any TZ the suite runs in.
+const zoneOffset = (zone) => {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return (t) => {
+    const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Math.round((Math.floor(t / 1000) * 1000 - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second)) / 60_000);
+  };
+};
+const localOf = (t, off) => t - off(t) * 60_000;
+
+test("a week axis that starts before the clocks go back still ticks on Monday's midnight", () => {
+  const off = zoneOffset("America/Los_Angeles");
+  const from = Date.parse("2026-10-31T07:00:00Z"); // Sat 31 Oct 00:00 local; the clocks go back on Sun 1 Nov
+  const tt = timeTicks(from, from + 60 * 24 * H, 6, off);
+  assert.ok(tt.step >= 7 * 24 * H);
+  for (const t of tt.ticks) {
+    assert.equal(localOf(t, off) % (24 * H), 0, `${new Date(localOf(t, off)).toISOString()} is local midnight`);
+    assert.equal(new Date(localOf(t, off)).getUTCDay(), 1, "on a Monday");
+  }
+});
+
+test("a day axis across the clocks going back has every midnight, the Monday after included", () => {
+  const off = zoneOffset("America/Los_Angeles");
+  for (let h = 0; h < 24; h++) {
+    const from = Date.parse("2026-10-31T12:00:00Z") + h * H,
+      tt = timeTicks(from, from + 5 * 24 * H, 6, off);
+    for (const t of tt.ticks) assert.equal(localOf(t, off) % (24 * H), 0, `from +${h} h: ${new Date(localOf(t, off)).toISOString()}`);
+    const monday = Date.parse("2026-11-02T08:00:00Z"); // Mon 2 Nov 00:00 local, after the change
+    if (monday >= from && monday <= from + 5 * 24 * H) assert.ok(tt.ticks.includes(monday), `from +${h} h: Monday's midnight`);
+  }
+});
+
+test("a short axis across a half-hour clock change keeps its ticks in order on the half hour", () => {
+  const off = zoneOffset("Australia/Lord_Howe");
+  for (const start of ["2026-04-04T14:00:00Z", "2026-10-03T14:30:00Z"]) {
+    const from = Date.parse(start),
+      tt = timeTicks(from, from + 2 * H, 6, off);
+    for (let i = 0; i < tt.ticks.length; i++) {
+      assert.equal(localOf(tt.ticks[i], off) % (30 * 60_000), 0, `${start}: tick ${i} on the half hour`);
+      if (i) assert.ok(tt.ticks[i] > tt.ticks[i - 1], `${start}: ticks in order`);
+    }
+  }
+});
