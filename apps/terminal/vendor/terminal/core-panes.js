@@ -429,6 +429,10 @@ export async function mountCorePanes(container) {
   await coreStudio();
   if (!current()) return;
   started = true;
+  // The Studio page's address may have moved on while the frame was still starting, before this view (and its listener) existed: a page
+  // address that differs from the one the frame started on is followed, as the listener would have.
+  const page = routeOf(outer());
+  if (!pendingRoute && hashMove(page, state) && hashOf(page) !== hashOf(routeOf(location.hash))) { history.replaceState(null, "", "#agents"); pendingRoute = page; }
   if (pendingRoute) { const route = pendingRoute; pendingRoute = null; followHash(route); }
   timers.follow = setTimeout(follow, 5_000);
   poll();

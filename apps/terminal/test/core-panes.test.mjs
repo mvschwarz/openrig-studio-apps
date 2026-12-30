@@ -381,7 +381,7 @@ test("only the newest mount starts the following and the drive poll: an older on
   assert.match(mount, /await loadXterm\(\); \} catch \{ if \(current\(\)\) say/);
   assert.match(
     mount,
-    /if \(!current\(\)\) return;\n\s*await coreStudio\(\);\n\s*if \(!current\(\)\) return;\n\s*started = true;\n[^\n]*\n\s*timers\.follow = setTimeout\(follow, 5_000\);/,
+    /if \(!current\(\)\) return;\n\s*await coreStudio\(\);\n\s*if \(!current\(\)\) return;\n\s*started = true;\n(?:[^\n]*\n)+?\s*timers\.follow = setTimeout\(follow, 5_000\);/,
   );
   assert.doesNotMatch(
     mount,
@@ -477,7 +477,7 @@ test("an address change before the view has started waits, and the newest one is
   // The mount applies the waiting ask right after its first layout, and a new mount or unmount forgets it.
   assert.match(
     html,
-    /await coreStudio\(\);\n {2}if \(!current\(\)\) return;\n {2}started = true;\n {2}if \(pendingRoute\) \{ const route = pendingRoute; pendingRoute = null; followHash\(route\); \}/,
+    /await coreStudio\(\);\n {2}if \(!current\(\)\) return;\n {2}started = true;\n(?:[^\n]*\n)*? {2}if \(pendingRoute\) \{ const route = pendingRoute; pendingRoute = null; followHash\(route\); \}/,
   );
   assert.match(
     html,
@@ -517,4 +517,63 @@ test("only the newest start of the Terminal page sets whether a Core Studio is h
     /const here = await coreStudioHere\(\); if \(g !== gen\) return; core = here; avail\.agents = here;/,
   );
   assert.doesNotMatch(page, /core = await coreStudioHere\(\)/);
+});
+
+test("a Studio address change made while the frame was still starting (before this view and its listener existed) is followed once it starts", async () => {
+  const L = await import("../vendor/terminal/panes-layout.js");
+  const mount = html.match(/export async function mountCorePanes\(container\) \{[\s\S]*?\n\}/)[0];
+  const at = mount.indexOf("started = true;");
+  const step = mount.slice(at, mount.indexOf("timers.follow", at));
+  const run = (frameHash, pageHash, state, pendingRoute = null) => {
+    const followed = [],
+      replaced = [];
+    new Function(
+      "routeOf",
+      "hashOf",
+      "hashMove",
+      "outer",
+      "location",
+      "history",
+      "state",
+      "followHash",
+      "pendingRoute",
+      "let started;" + step,
+    )(
+      L.routeOf,
+      L.hashOf,
+      L.hashMove,
+      () => pageHash,
+      { hash: frameHash },
+      { replaceState: (_s, _t, u) => replaced.push(u) },
+      state,
+      (r) => followed.push(r.rig),
+      pendingRoute,
+    );
+    return { followed, replaced };
+  };
+  // The frame started on starter2; the page moved to starter meanwhile: followed, and the frame's own address is reset as the listener does.
+  assert.deepEqual(
+    run("#agents&rig=starter2", "#agents&rig=starter", { rig: "starter2", seat: "", page: 0 }),
+    { followed: ["starter"], replaced: ["#agents"] },
+  );
+  // The page still names what's shown: nothing moves, and the frame keeps its address.
+  assert.deepEqual(
+    run("#agents&rig=starter", "#agents&rig=starter", { rig: "starter", seat: "", page: 0 }),
+    { followed: [], replaced: [] },
+  );
+  // A page with no rig in its address asks for nothing.
+  assert.deepEqual(run("#agents&rig=starter", "#agents", { rig: "starter", seat: "", page: 0 }), {
+    followed: [],
+    replaced: [],
+  });
+  // An ask made inside the view while it started wins over the page's address.
+  assert.deepEqual(
+    run(
+      "#agents&rig=starter2",
+      "#agents&rig=starter",
+      { rig: "starter2", seat: "", page: 0 },
+      L.routeOf("#rig=other"),
+    ),
+    { followed: ["other"], replaced: [] },
+  );
 });
