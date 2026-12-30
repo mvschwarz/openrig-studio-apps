@@ -34,8 +34,11 @@ test("an enlarged pane whose seat isn't on the page being drawn is let go", () =
 });
 
 test("an address change applies its page: another rig opens on it, a page-only change opens it, and a named seat still decides its page", () => {
-  const follow = html.match(/const followHash = \(\) => \{[^]*?\n\};/)?.[0] ?? "";
-  assert.match(follow, /const m = hashMove\(wanted\(\), state\); if \(!m\) return;/);
+  const follow =
+    html.match(
+      /const followHash = \(\/\*\* @type \{any\} \*\/ route = wanted\(\)\) => \{[^]*?\n\};/,
+    )?.[0] ?? "";
+  assert.match(follow, /const m = hashMove\(route, state\); if \(!m\) return;/);
   assert.match(
     follow,
     /if \(m\.rig\) \{ showRig\(m\.rig, \{ seat: m\.seat, page: m\.page \}\); return; \}/,
@@ -267,7 +270,9 @@ test("the latest page asked for while a layout loads wins over an earlier reques
     html.match(/\nlet pageIntent = [^\n]*/)?.[0] ?? "",
     html.match(/async function showRig\([^]*?\n\}/)[0],
     html.match(/async function loadLayout\(\{ page \} = \{\}\) \{[^]*?\n\}/)[0],
-    html.match(/const followHash = \(\) => \{[^]*?\n\};/)[0],
+    html.match(
+      /const followHash = \(\/\*\* @type \{any\} \*\/ route = wanted\(\)\) => \{[^]*?\n\};/,
+    )[0],
     "this.followHash = followHash; this.state = state;",
   ].join("\n");
   vm.runInContext(src, c);
@@ -364,7 +369,7 @@ test("at the Terminal page's phone width the shown pane has room: the view's mai
   assert.match(page, /@media \(max-width: 600px\) \{\n\s*html:has\(#agents:not\(\[hidden\]\)\)/);
   assert.match(
     html,
-    /@media \(max-width: 600px\) \{\n\s*\.cp \.cp-main \{ flex:none; height:72vh; height:72dvh; min-height:320px; \}/,
+    /@media \(max-width: 600px\) \{\n\s*\.cp \{ position:relative; inset:auto; \}\n\s*\.cp \.cp-main \{ flex:none; height:72vh; height:72dvh; min-height:320px; \}/,
   );
 });
 // Mount, unmount, then mount again while the first mount still awaited loadXterm() or coreStudio() let both continue
@@ -381,5 +386,17 @@ test("only the newest mount starts the following and the drive poll: an older on
     mount,
     /if \(!running\) return;/,
     "no await is followed by a check of running alone",
+  );
+});
+// A Studio page's address change (#agents&rig=new&seat=…) reaches the view: its route is read before the frame's own hash is reset to the
+// mode, so wanted() never takes the bare "#agents" in its place. And the Core probe is bounded, so a probe that never answers opens the shell.
+test("the parent's route is read before the frame's hash is reset, and the Core probe gives up after a bound", () => {
+  assert.match(
+    html,
+    /on\(window\.parent, "hashchange", \(\) => \{ const route = routeOf\(outer\(\)\); history\.replaceState\(null, "", "#agents"\); followHash\(route\); \}\);/,
+  );
+  assert.match(
+    html,
+    /api\("\/api\/studio\/terminal\/herdr", \{ signal: AbortSignal\.timeout\(3000\) \}\)/,
   );
 });

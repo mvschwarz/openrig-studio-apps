@@ -229,8 +229,8 @@ function drop(seat) {
 
 // An address change: another rig or seat opens there, on the address's page unless a seat is named (a seat decides its own page); the
 // same rig with only a page opens that page.
-const followHash = () => {
-  const m = hashMove(wanted(), state); if (!m) return;
+const followHash = (/** @type {any} */ route = wanted()) => {
+  const m = hashMove(route, state); if (!m) return;
   if (m.rig) { showRig(m.rig, { seat: m.seat, page: m.page }); return; }
   state.seat = ""; state.page = state.layout ? Math.min(m.page, Math.max(0, state.layout.pages.length - 1)) : m.page;
   if (state.layout) draw(); else pageIntent = m.page;
@@ -361,9 +361,10 @@ const PANES_CSS = `
     .cp .head { font-size:14px; padding:6px 8px; } .cp .head .btn { font-size:13px; padding:4px 10px; } .cp .head a { font-size:13px; }
     .cp .pane.shown .term { overflow:auto; justify-content:flex-start; -webkit-overflow-scrolling:touch; }
   }
-  /* At the Terminal page's phone width (600px) the page scrolls as one and gives this view no height of its own, so the shown pane would
-     fill nothing: it takes most of the screen instead. */
+  /* At the Terminal page's phone width (600px) the page scrolls as one and gives this view no height of its own: the view joins the page's
+     flow there (never placed over it against the window), and the shown pane takes most of the screen. */
   @media (max-width: 600px) {
+    .cp { position:relative; inset:auto; }
     .cp .cp-main { flex:none; height:72vh; height:72dvh; min-height:320px; }
   }
 `;
@@ -371,7 +372,8 @@ const PANES_CSS = `
 /** Is this a Core Studio, which serves its agents' terminals this way? Its terminal status route answers (Core's route name; the same probe
  *  its agent pages use). */
 export async function coreStudioHere() {
-  const r = await api("/api/studio/terminal/herdr");
+  // Bounded: a probe that never answers is no Core Studio, so the shell still opens (an unanswered fetch otherwise held the page at checking).
+  const r = await api("/api/studio/terminal/herdr", { signal: AbortSignal.timeout(3000) });
   return r.status === 200 && !!r.body && typeof r.body === "object" && "herdr" in r.body;
 }
 
@@ -412,7 +414,7 @@ export async function mountCorePanes(container) {
   on($("grid"), "dblclick", (e) => { const el = e.target.closest(".head")?.closest(".pane"); if (!el) return; state.focus = state.focus === el.dataset.seat ? "" : el.dataset.seat; draw(); });
   on(window, "keydown", (e) => { if (e.key === "Escape" && state.focus && !state.typing) { state.focus = ""; draw(); } });
   on(window, "hashchange", followHash);
-  try { if (window.parent !== window) on(window.parent, "hashchange", () => { history.replaceState(null, "", "#agents"); followHash(); }); } catch { /* another origin: only the frame's own address */ }
+  try { if (window.parent !== window) on(window.parent, "hashchange", () => { const route = routeOf(outer()); history.replaceState(null, "", "#agents"); followHash(route); }); } catch { /* another origin: only the frame's own address */ }
   on(matchMedia("(max-width: 760px)"), "change", () => draw());
   try { await loadXterm(); } catch { if (current()) say(esc(W.unread)); return; }
   if (!current()) return;
