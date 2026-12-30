@@ -270,6 +270,14 @@ const nameOf = (f) =>
     ? path.basename(path.dirname(f))
     : path.basename(f).replace(/\.(md|markdown)$/i, "");
 
+/** File names many folders share: a line naming one could mean any of them. */
+const COMMON_NAMES = new Set(
+  (
+    "readme index spec notes todo changelog changes claude agents learned recap progress proof plan overview license contributing " +
+    "security summary guide design status context map start"
+  ).split(" "),
+);
+
 /**
  * A one-line fix for a road to a moved file: the file it names isn't where the line says (or can't be found from there), but exactly one
  * file of that name is on the map.
@@ -297,8 +305,9 @@ export function fixFor(v, b) {
   const stem = base.replace(/\.(md|markdown)$/i, "");
   const sameFolder =
     to && path.basename(path.dirname(to)) === path.basename(path.dirname(String(b.written)));
-  if (!to || !((stem.includes("-") && stem.length >= 8) || stem.length >= 12 || sameFolder))
-    return null;
+  // A common name (README.md, SPEC.md) is many files' name, so it's a fix only in a folder of the same name; any other name, the one
+  // file of that name on the map (permissions.md, which a length rule left out).
+  if (!to || !(!COMMON_NAMES.has(stem.toLowerCase()) || sameFolder)) return null;
   const was = v.lineAt(b.from, b.line);
   if (!was || !was.includes(b.written)) return null;
   const block = blockOf(b.from, b.line);

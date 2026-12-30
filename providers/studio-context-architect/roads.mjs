@@ -176,7 +176,22 @@ export function memoFs() {
     }
     return dirs.get(p);
   };
-  return { stat, exists: (p) => stat(p) !== null, readdir };
+  // A folder's entry names (lower case, NFC), so a path whose first folder isn't there is ruled out without a stat. null when the folder
+  // can't be listed (it may still let a known path be read): unknown, never empty, so nothing is ruled out on it.
+  const names = new Map();
+  const namesIn = (p) => {
+    if (!names.has(p)) {
+      let list;
+      try {
+        list = new Set(fs.readdirSync(p).map((e) => e.normalize("NFC").toLowerCase()));
+      } catch {
+        list = null;
+      }
+      names.set(p, list);
+    }
+    return names.get(p);
+  };
+  return { stat, exists: (p) => stat(p) !== null, readdir, namesIn };
 }
 const plainFs = {
   stat: (p) => {
@@ -241,10 +256,25 @@ export function resolve(ref, fromFile, env) {
   if (w.startsWith("~/") || w === "~") abs = path.join(os.homedir(), w.slice(1));
   else if (path.isAbsolute(w)) abs = w;
   else {
-    // Relative: to the file first, then to each root (instructions often name paths from the project's top).
+    // Relative: to the file first, then to each root (instructions often name paths from the project's top). A root that has no
+    // entry named like the path's first folder can't hold it, so it isn't tried (with many library folders, trying each one cost
+    // most of a big project's read); a path with a placeholder, or with a . or .. anywhere in it, is tried everywhere as before.
+    const first = w.split("/")[0].normalize("NFC").toLowerCase();
+    // Any . or .. in it ("gone/../docs/x.md") can leave its first folder behind, so it's tried everywhere.
+    const plain =
+      fx.namesIn &&
+      first &&
+      !w.split("/").some((x) => x === "." || x === "..") &&
+      !hasPlaceholder(w);
     const cands = [
       path.resolve(path.dirname(fromFile), w),
-      ...(env.bases ?? roots).map((r) => path.resolve(r, w)),
+      ...(env.bases ?? roots)
+        .filter((r) => {
+          if (!plain) return true;
+          const here = fx.namesIn(r);
+          return !here || here.has(first);
+        })
+        .map((r) => path.resolve(r, w)),
     ];
     abs =
       cands.find((c) => !hasPlaceholder(c) && fx.exists(c)) ??

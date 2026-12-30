@@ -107,7 +107,15 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
   const page = fs.readFileSync(path.join(V, "roads-view.mjs"), "utf8");
   assert.deepEqual(
     [...new Set([...page.matchAll(/postJson\(`\$\{API\}\/([a-z/-]+)`/g)].map((m) => m[1]))].sort(),
-    ["road/apply", "road/propose", "road/undo"],
+    [
+      "road/apply",
+      "road/apply-many",
+      "road/gain",
+      "road/propose",
+      "road/propose-many",
+      "road/undo",
+      "road/undo-many",
+    ],
   );
   assert.match(page, /fetch\("\/api\/focus"/);
   assert.doesNotMatch(page, /repair/);
@@ -133,6 +141,22 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
   assert.match(
     page,
     /addEventListener\("click", async \(\) => \{\s*\/\/[^\n]*\n\s*if \(!checked \|\| checked\.for !== input\.value\.trim\(\)\) return;\s*const done = await postJson\(`\$\{API\}\/road\/apply`/,
+  );
+  // Many roads: written only by writeRoads, and writeRoads only from the Add button; the agent's ops (applyRoads) only list them.
+  assert.equal([...page.matchAll(/road\/apply-many/g)].length, 1);
+  assert.ok(/async function writeRoads[^]*?road\/apply-many/.test(page));
+  assert.deepEqual(
+    [...page.matchAll(/writeRoads\(/g)].map(
+      (m) =>
+        page.slice(m.index - 40, m.index).includes("function") ||
+        page.slice(m.index - 60, m.index).includes('add.addEventListener("click"'),
+    ),
+    [true, true],
+  );
+  const ops = page.slice(page.indexOf("export async function applyRoads"));
+  assert.doesNotMatch(
+    ops.slice(0, ops.indexOf("\nexport function start")),
+    /writeRoads|apply-many|undo-many/,
   );
 });
 
@@ -390,4 +414,142 @@ test("the agent walks the road once: to where it stops, or to the answer; it sta
     /walker/,
     "one dot: nowhere to walk",
   );
+});
+
+test("Build me the roads: each box is named by where it goes and its line; an Undo that left a changed file says so", () => {
+  const page = fs.readFileSync(path.join(V, "roads-view.mjs"), "utf8");
+  assert.match(page, /aria-label="\$\{esc\(W\.manyBox\(where, r\.text\)\)\}"/);
+  assert.equal(
+    ROAD_WORDS.manyBox("proj/README.md, at the end", "- Runbooks: read `runbooks/README.md`."),
+    "proj/README.md, at the end: - Runbooks: read `runbooks/README.md`.",
+  );
+  assert.match(
+    page,
+    /!u\.refused\.length \? W\.manyUndone : changedOnly \? W\.manyUndonePart\(u\.restored\.length, u\.refused\.length, keptRoads\(u\.refused\)\) : W\.manyUndoneNot\(u\.restored\.length, u\.refused\.length\)/,
+  );
+  assert.equal(
+    ROAD_WORDS.manyUndonePart(2, 1),
+    "2 files are back as they were. 1 file changed since, so its road stays: take it out there by hand.",
+  );
+  assert.equal(
+    ROAD_WORDS.manyUndonePart(1, 2),
+    "1 file is back as it was. 2 files changed since, so the roads in them stay: take them out there by hand.",
+  );
+  // One changed file that held two roads: both stay, said as roads.
+  assert.equal(
+    ROAD_WORDS.manyUndonePart(1, 1, 2),
+    "1 file is back as it was. 1 file changed since, so the roads in it stay: take them out there by hand.",
+  );
+  // The first headline counts only the ticked roads, and weighs them when some start unticked.
+  assert.match(
+    page,
+    /const startTicked = m\.roads\.filter\(\s*\(r, i\) => r\.ok && ticks\[i\] !== false && r\.tick !== false,?\s*\)\.length;/,
+  );
+  assert.match(
+    page,
+    /const allTicked = startTicked === m\.roads\.filter\(\(r\) => r\.ok\)\.length;[\s\S]*if \(!allTicked\) weigh\(\);/,
+  );
+  // A fix found by a file's name alone starts unticked: the person judges it.
+  assert.match(
+    page,
+    /r\.ok \? \(ticks\[i\] === false \|\| r\.tick === false \? "" : " checked"\) : " disabled"/,
+  );
+  // An agent's list never replaces one the person is reviewing: it's kept, said on the open list and to the agent, and shown once
+  // the person closes theirs (Not now) or from a button after Add or Undo.
+  assert.match(
+    page,
+    /if \(\$\("road-many"\)\?\.querySelector\("\.ca-many"\) \|\| held\) \{\s*held = op;[^}]*W\.manyHeld;\s*focus\(\);\s*return;/,
+  );
+  // Every report to the agent says its list is kept while it is, and showing it clears that.
+  assert.match(page, /\.\.\.\(held \? \{ roadsHeld: W\.manyHeldAgent \} : \{\}\)/);
+  // Moving to another agent drops a list kept for the one left (its Show button goes with the panel).
+  assert.match(
+    page,
+    /if \(session !== st\.agent\) \{[^}]*\$\("road-many"\)\.innerHTML = "";[^}]*held = null;\s*reviewGen\+\+;\s*\}/,
+  );
+  assert.match(page, /\$\("many-next"\)\?\.remove\(\);\s*focus\(\);/);
+  assert.match(
+    page,
+    /\$\("many-not"\)\.addEventListener\("click", \(\) => \{\s*setReview\(""\);\s*showHeld\(\);/,
+  );
+  assert.equal([...page.matchAll(/\$\{heldButton\(\)\}/g)].length, 2, "after Add and after Undo");
+  assert.equal(
+    [...page.matchAll(/\$\("many-next"\)\?\.addEventListener\("click", showHeld\)/g)].length,
+    2,
+  );
+  assert.match(
+    page,
+    /function showHeld\(\) \{\s*const op = held;\s*held = null;\s*if \(!op\) return;\s*\$\("many-next"\)\?\.remove\(\);/,
+  );
+  // What the person just added stays above the agent's list, and its Undo changes only that part, never the list under review.
+  assert.match(page, /\$\("road-many"\)\.prepend\(\.\.\.done\);/);
+  // Each Add's result keeps its own Undo: an earlier one stays above a new one, and each button is found inside its own block.
+  assert.match(
+    page,
+    /const earlier = \[\.\.\.el\.querySelectorAll\("\.many-done"\)\];[^]*el\.prepend\(\.\.\.earlier\);/,
+  );
+  assert.match(page, /done\.querySelector\("\.many-undo"\)\?\.addEventListener/);
+  assert.doesNotMatch(page, /id="many-undo"|id="many-done"/);
+  // The Studio keeps only surface, selection, view and note: everything for the agent rides inside view.
+  const fb = page.slice(
+    page.indexOf("function focus("),
+    page.indexOf("}).catch", page.indexOf("function focus(")),
+  );
+  assert.match(
+    fb,
+    /surface: "context-architect",\s*selection: [^\n]*\n\s*view: \{\s*open: "roads",\s*agent: st\.agent,\s*question:/,
+  );
+  assert.match(fb, /\.\.\.extra,\s*\},\s*by: "context-architect",\s*\}\)/);
+  assert.match(page, /done\.innerHTML = `<p>\$\{esc\(!u\.refused\.length/);
+  assert.doesNotMatch(
+    page.slice(page.indexOf("async function writeRoads")),
+    /\bel\.innerHTML = `<p>\$\{esc\(u\./,
+  );
+  assert.match(ROAD_WORDS.manyHeld, /Not now/);
+  assert.match(ROAD_WORDS.manyHeldAgent, /no need to send it again/);
+  assert.match(
+    page,
+    /proposeRoads\(\s*g\.roads\.map\(asProposed\),\s*"app",\s*g\.roads\.map\(\(r\) => r\.tick !== false\),?\s*\)/,
+  );
+});
+
+test("the review list: earlier results stay, late answers are dropped, a failed Add can be pressed again, words fit", () => {
+  const page = fs.readFileSync(path.join(V, "roads-view.mjs"), "utf8");
+  // Replacing a list keeps earlier Adds' results and their Undo: every redraw of the review goes through setReview, which puts them back.
+  assert.match(
+    page,
+    /function setReview\(html\) \{[^}]*const done = \[\.\.\.el\.querySelectorAll\("\.many-done"\)\];\s*el\.innerHTML = html;\s*el\.prepend\(\.\.\.done\);/,
+  );
+  const build = page.slice(
+    page.indexOf("async function buildRoads"),
+    page.indexOf("async function proposeRoads"),
+  );
+  const propose = page.slice(
+    page.indexOf("async function proposeRoads"),
+    page.indexOf("async function writeRoads"),
+  );
+  for (const f of [build, propose]) {
+    assert.doesNotMatch(f, /el\.innerHTML =|el\.textContent =/, "no redraw clears the results");
+    // A late answer for an earlier review, or another agent, is dropped before anything is drawn.
+    assert.match(f, /const gen = \+\+reviewGen,\s*agent = st\.agent;/);
+    assert.match(f, /if \(gen !== reviewGen \|\| st\.agent !== agent\) return STALE;/);
+  }
+  assert.match(page, /held = null;\s*reviewGen\+\+;/, "a new agent drops answers for the last one");
+  // The gain line claims a gain only for the ticked roads, once known, for this review.
+  assert.match(
+    propose,
+    /allTicked \? W\.manyLine\(startTicked, m\.gained\) : W\.manyLineCount\(startTicked\)/,
+  );
+  assert.match(propose, /if \(mine === asked && gen === reviewGen && line\.isConnected && g\.ok\)/);
+  // A failed Add leaves the list as it was, and Add can be pressed again.
+  assert.match(
+    page,
+    /if \(!a\.ok\) \{\s*const again = [^;]*\$\("many-add"\)\);\s*if \(again\) again\.disabled = false;/,
+  );
+  // Where a road goes: null is the end, 0 the top.
+  assert.equal(ROAD_WORDS.manyEnd("SPEC.md", null), "SPEC.md, at the end");
+  assert.equal(ROAD_WORDS.manyEnd("SPEC.md", 0), "SPEC.md, at the top");
+  assert.equal(ROAD_WORDS.manyEnd("SPEC.md", 4), "SPEC.md, after line 4");
+  assert.match(ROAD_WORDS.manyUndoneNot(1, 1), /couldn't be put back/);
+  assert.doesNotMatch(ROAD_WORDS.manyUndoneNot(1, 1), /changed/);
 });

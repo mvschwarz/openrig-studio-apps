@@ -15,6 +15,7 @@ import {
   listFiles,
   managedBlockAfter,
   managedBlockAt,
+  memoFs,
   reach,
   refsIn,
   resolve,
@@ -380,4 +381,71 @@ test("a web address on a page (/classic/, /team/) is no road and no broken sign;
     refsIn("The notes: `/Users/x/notes.md`.").map((r) => r.written),
     ["/Users/x/notes.md"],
   );
+});
+
+test("a relative path is tried only in the tops that hold its first folder, with the same answer as trying them all", () => {
+  const top = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "ca-bases-"));
+  const w = (p, t) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, t);
+  };
+  const [a, b, c] = ["a", "b", "c"].map((x) => path.join(top, x));
+  w(path.join(a, "notes", "x.md"), "# x\n");
+  w(path.join(b, "other", "y.md"), "# y\n");
+  w(path.join(c, "Guides", "deploy.md"), "# deploy\n");
+  fs.mkdirSync(path.join(top, "work"), { recursive: true });
+  const from = path.join(top, "work", "CLAUDE.md");
+  w(from, "# start\n");
+  const roots = [top];
+  // Whether this disk ignores case: the folder written as "Guides" is there as "guides" too.
+  const caseless = fs.existsSync(path.join(c, "guides"));
+  for (const fsx of [memoFs(), undefined]) {
+    const env = { roots, bases: [b, a, c], ...(fsx ? { fsx } : {}) };
+    // In a, not b: found in a; the first folder's case doesn't matter (as on a Mac's disk).
+    assert.deepEqual(resolve({ kind: "path", written: "notes/x.md" }, from, env), {
+      kind: "file",
+      to: path.join(a, "notes", "x.md"),
+    });
+    // Only where the disk itself ignores case (a Mac's, by default): on a case-sensitive one, "guides" isn't "Guides" to any resolver.
+    if (caseless)
+      assert.equal(
+        resolve({ kind: "path", written: "guides/deploy.md" }, from, env).to.toLowerCase(),
+        path.join(c, "Guides", "deploy.md").toLowerCase(),
+      );
+    // A .. in the middle can leave its first folder behind: tried everywhere, so it's still found from the top that holds it.
+    assert.equal(
+      resolve({ kind: "path", written: "gone/../notes/x.md" }, from, env).to,
+      path.join(a, "notes", "x.md"),
+    );
+    // Nowhere: still "couldn't follow", read from the file's own folder.
+    assert.deepEqual(resolve({ kind: "path", written: "nope/z.md" }, from, env), {
+      kind: "file",
+      to: path.join(top, "work", "nope", "z.md"),
+      reason: "unclear",
+    });
+  }
+});
+
+test("a folder that can't be listed is unknown, not empty: a relative path is still tried there", (t) => {
+  if (process.getuid?.() === 0) return t.skip("root lists anything");
+  const top = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "ca-nolist-"));
+  const base = path.join(top, "lib");
+  fs.mkdirSync(path.join(base, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(base, "docs", "one.md"), "# one\n");
+  fs.mkdirSync(path.join(top, "work"), { recursive: true });
+  const from = path.join(top, "work", "CLAUDE.md");
+  fs.writeFileSync(from, "# start\n");
+  // Its paths can be read, but it can't be listed.
+  fs.chmodSync(base, 0o111);
+  try {
+    const r = resolve({ kind: "path", written: "docs/one.md" }, from, {
+      roots: [top],
+      bases: [base],
+      fsx: memoFs(),
+    });
+    // Red before: the failed listing read as empty, so the path wasn't tried there and came back unclear.
+    assert.deepEqual(r, { kind: "file", to: path.join(base, "docs", "one.md") });
+  } finally {
+    fs.chmodSync(base, 0o755);
+  }
 });

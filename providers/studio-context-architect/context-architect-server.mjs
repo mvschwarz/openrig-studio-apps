@@ -13,7 +13,7 @@ import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
 import { teams, team, seat, check, repair, people, propose } from "./context-read.mjs";
 import { Roads, roadQuery } from "./roads-read.mjs";
-import { Proposals, suggest } from "./roads-write.mjs";
+import { Proposals, gaps, suggest } from "./roads-write.mjs";
 
 // Roads a person may add (roads-write.mjs): proposed with what they'd bring onto the map, written only on their Accept.
 const proposals = new Proposals();
@@ -40,6 +40,18 @@ const send = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
+/** Forget a roads read in both caches (the minute-long lastRead and the shared promise), so the next read walks the files as they are
+ *  now: one query's (a person's Build), or every one (after a write or an Undo). A road query's key is its JSON object. */
+function forgetRoads(k) {
+  if (k !== undefined) {
+    lastRead.delete(k);
+    shared.delete(k);
+    return;
+  }
+  lastRead.clear();
+  for (const key of [...shared.keys()]) if (key.startsWith("{")) shared.delete(key);
+}
+
 // One read per key at a time, and its answer reused for SHARE_MS, so a page and the agent beside it cost one read.
 const SHARE_MS = 2000;
 const shared = new Map();
@@ -63,22 +75,26 @@ const statusOf = (body) =>
       ? 400
       : body.reason === "not-found"
         ? 404
-        : body.reason === "changed"
+        : body.reason === "changed" || body.reason === "batch"
           ? 409
           : body.reason === "no-rig-cli"
             ? 503
             : 502;
 
-/** A JSON body, at most 4 KB. */
-const bodyOf = (req) =>
+/** A JSON body, at most 4 KB (64 KB for a list of roads). */
+const bodyOf = (req, max = 4096) =>
   new Promise((resolve) => {
-    let raw = "";
+    // Chunks are joined as bytes, then read as UTF-8 once: a character split across two chunks stays whole.
+    const parts = [];
+    let n = 0;
     req.on("data", (c) => {
-      raw += c;
-      if (raw.length > 4096) req.destroy();
+      parts.push(c);
+      n += c.length;
+      if (n > max) req.destroy();
     });
     req.on("end", () => {
       try {
+        const raw = Buffer.concat(parts).toString("utf8");
         resolve(JSON.parse(raw || "{}"));
       } catch {
         resolve(null);
@@ -185,6 +201,47 @@ const server = http.createServer(async (req, res) => {
               };
         break;
       }
+      case "/api/context-architect/road/gaps": {
+        // "Build me the roads": the missing roads most worth building for one agent (nothing is kept or written).
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        const rq = roadQuery(url.searchParams);
+        // A person's Build reads the files as they are now, never a read up to a minute old (a file put back just
+        // before was missed).
+        if (rq.ok) forgetRoads(JSON.stringify(rq.query));
+        body = rq.ok ? gaps(await readRoads(rq.query)) : rq;
+        break;
+      }
+      case "/api/context-architect/road/propose-many":
+      case "/api/context-architect/road/gain":
+      case "/api/context-architect/road/apply-many":
+      case "/api/context-architect/road/undo-many": {
+        // Many roads at once: checked and weighed (propose-many, gain) from the seat's own read, like propose; written and taken back
+        // (apply-many, undo-many) on a person's one Accept and one Undo.
+        if (!post) return send(res, 405, { ok: false, error: "POST only" });
+        const b = await bodyOf(req, 65536);
+        if (!b) {
+          body = { ok: false, reason: "bad-request", detail: "send JSON" };
+          break;
+        }
+        if (url.pathname.endsWith("/propose-many") || url.pathname.endsWith("/gain")) {
+          const rq =
+            typeof b.read?.session === "string"
+              ? roadQuery(new URLSearchParams({ session: b.read.session }))
+              : { ok: false, reason: "bad-request", detail: "name the agent the roads are for" };
+          const v = rq.ok ? await readRoads(rq.query) : rq;
+          body = !v.ok
+            ? v
+            : url.pathname.endsWith("/gain")
+              ? { ok: true, ...proposals.gainOf(v, b.ids) }
+              : proposals.proposeMany(v, b.roads);
+        } else {
+          body = url.pathname.endsWith("/apply-many")
+            ? proposals.applyMany(b.ids)
+            : proposals.undoMany(b.batch);
+          if (body.ok) forgetRoads();
+        }
+        break;
+      }
       case "/api/context-architect/road/propose":
       case "/api/context-architect/road/apply":
       case "/api/context-architect/road/undo": {
@@ -204,7 +261,7 @@ const server = http.createServer(async (req, res) => {
           body = rq.ok ? proposals.propose(await readRoads(rq.query), b) : rq;
         } else {
           body = url.pathname.endsWith("/apply") ? proposals.apply(b.id) : proposals.undo(b.id);
-          if (body.ok) lastRead.clear(); // the next read walks the files as they are now
+          if (body.ok) forgetRoads(); // the next read walks the files as they are now
         }
         break;
       }
