@@ -73,6 +73,14 @@ export async function teams({ run = rigJson } = {}) {
   return { ok: true, teams: out, observedAt: new Date().toISOString() };
 }
 
+/** Core's own words for a sign-in, per runtime (Studio's CORE_SIGNIN in studio/server/places/machines.mjs). A copy, because an app
+ *  can't import Studio's server code; the day Core marks a startup sign-in hold with a field of its own, as it already marks a
+ *  provider's sign-in error (needsAttention with provider_auth_error), this reads that field instead and the copy goes. */
+const CORE_SIGNIN = {
+  codex: /Codex needs you to sign in|must sign in again/i,
+  "claude-code": /cannot continue until the user logs in/i,
+};
+
 /**
  * A seat's state in the words Studio's Agents pages use, from Core's own arbitrated activity (activityState.display):
  * kind working | prompt | asked | idle | offline | unknown, its dot class, and the time the words are about.
@@ -102,7 +110,16 @@ export function seatState(n) {
   const last = typeof lastRaw === "string" ? lastRaw : null;
   // Agents (everything.mjs rowOf) words every needs-input seat "Waiting at a prompt", whatever the prompt is (a permission, a
   // model switch, a selection); "Needs you" there means an open question to the person, which this read doesn't see.
-  if (held || d === "needs-input") return { kind: "prompt", cls: "waiting", at: last };
+  // A seat held for a sign-in in Core's own evidence is marked signIn, so an app speaking for one agent says what Agents says ("Needs a
+  // sign-in"). Studio's rule (studio/server/places/machines.mjs startupOf): the provider's sign-in error, or a startup hold whose reason
+  // is Core's own words for a sign-in. Any other hold (a resumed conversation, a trust prompt) is only "Waiting at a prompt" there.
+  const signIn =
+    (n?.needsAttention === true && n?.agentActivity?.reason === "provider_auth_error") ||
+    (n?.startupStatus === "attention_required" &&
+      !!CORE_SIGNIN[n?.runtime]?.test(String(n?.latestError ?? "")));
+  if (held && signIn) return { kind: "prompt", cls: "waiting", at: last, signIn: true };
+  if (held) return { kind: "prompt", cls: "waiting", at: last };
+  if (d === "needs-input") return { kind: "prompt", cls: "waiting", at: last };
   if (d === "working") return { kind: "working", cls: "working", at: last };
   if (d === "idle") return { kind: "idle", cls: "idle", at: last };
   return { kind: "unknown", cls: "unknown", at: null };

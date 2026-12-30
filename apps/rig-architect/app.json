@@ -25,8 +25,11 @@
     "/api/rig-architect/accept": { "required": false },
     "/api/rig-architect/undo": { "required": false },
     "/api/rig-architect/signals": { "required": false },
+    "/api/rig-architect/architect": { "required": false },
+    "/api/rig-architect/architect/start": { "required": false },
+    "/api/rig-architect/architect/look": { "required": false },
     "/api/drive": { "required": false }
   },
   "provider": { "package": "@openrig/studio-rig-architect", "required": true },
-  "_drive_note": "An agent beside the app draws and changes the team through the Studio's drive channel (POST /api/drive with surface rig-architect): show-team {team, note}, use-rig {rig}, select {seat}, check. The newest op wins, so each show-team carries the whole team. Starting is never a drive op: only the person's click starts a team. skills/rig-architect teaches an agent the parts, the team shape and these ops."
+  "_drive_note": "An agent beside the app draws and changes the team through the Studio's drive channel (POST /api/drive with surface rig-architect): show-team {team, note}, use-rig {rig}, select {seat}, check. The newest op wins, so each show-team carries the whole team. Starting is never a drive op: only the person's click starts a team. AGENTS.md teaches an agent the parts, the team shape and these ops; the app's own architect has its skill in its provider (architect-agent/skills/rig-architect)."
 }

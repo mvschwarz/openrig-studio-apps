@@ -14,6 +14,10 @@
     "/api/rig-architect/proposal",
     "/api/rig-architect/accept",
     "/api/rig-architect/decline",
-    "/api/rig-architect/undo"
+    "/api/rig-architect/undo",
+    "/api/rig-architect/architect",
+    "/api/rig-architect/architect/start",
+    "/api/rig-architect/architect/look",
+    "/api/rig-architect/architect/report"
   ]
 }

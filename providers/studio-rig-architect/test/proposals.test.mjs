@@ -394,6 +394,11 @@ test("the files: one open proposal per team, a newer one replaces it, and versio
   f.propose({ id: "p2", state: "open", at: "2027-01-07T11:00:00Z", team: now });
   assert.equal(f.open().id, "p2");
   assert.deepEqual([f.get("p1").state, f.get("p1").why], ["declined", "replaced"]);
+  assert.deepEqual(
+    f.declined(),
+    [],
+    "a proposal the architect replaced wasn't declined by the person",
+  );
   assert.equal(f.get("../x"), null, "an id can't reach outside the folder");
   f.mark("p2", "accepted", { version: 1 });
   assert.equal(f.open(), null);
@@ -410,6 +415,8 @@ test("the provider: a proposal saved and read back, Not now, Accept that runs ri
   const { createRigArchitect } = await import("../architect.mjs");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ra-home-"));
   const asked = [];
+  // What Core recorded as sent to the architect, by each registered person's send log (rig queue outbox-list <address>).
+  const sent = [];
   const rig = async (args) => {
     asked.push(args);
     if (args[0] === "ps")
@@ -423,6 +430,13 @@ test("the provider: a proposal saved and read back, Not now, Accept that runs ri
         })),
       };
     if (args[0] === "specs") return { ok: true, value: [] };
+    if (args[0] === "gateway" && args[2] === "list")
+      return {
+        ok: true,
+        value: { ok: true, humans: [{ address: "maya@external", displayName: "Maya" }] },
+      };
+    if (args[0] === "queue" && args[1] === "outbox-list")
+      return { ok: true, value: sent.filter((r) => r.senderSession === args[2]) };
     return { ok: true, value: {} };
   };
   const a = createRigArchitect({
@@ -447,6 +461,11 @@ test("the provider: a proposal saved and read back, Not now, Accept that runs ri
   assert.equal(a.proposal("crew").proposal.id, "p1");
   assert.equal(a.decline("crew", "p1").proposal.state, "declined");
   assert.equal(a.proposal("crew").proposal, null);
+  // The architect reads what the person said Not now to (on the page, where it never hears it), so it doesn't propose it again.
+  assert.deepEqual(
+    a.proposal("crew").declined.map((d) => [d.id, d.why, d.line]),
+    [["p1", "not now", "Work waits on the tester."]],
+  );
   const p2 = await a.propose("crew", {
     id: "p2",
     team: next,
@@ -493,21 +512,75 @@ test("the provider: a proposal saved and read back, Not now, Accept that runs ri
   });
   assert.match(
     (await a.accept("crew", "p3", { via: "chat", by: "Maya" }, p3.proposal.hash)).why,
-    /quotes their own words/,
+    /quotes the person's own words/,
   );
-  const chat = await a.accept(
+  // Words OpenRig has no record of the person sending: nothing changes, whatever name the architect gives.
+  const unsaid = await a.accept(
     "crew",
     "p3",
     { via: "chat", by: "Maya", words: "Go ahead" },
+    p3.proposal.hash,
+  );
+  assert.equal(unsaid.ok, false);
+  assert.match(unsaid.why, /aren't the person's latest message to Architect since this proposal/);
+  // The same words from an agent seat, or from the person before the proposal, don't count either.
+  const at = Date.parse("2027-01-07T12:00:00Z");
+  sent.push(
+    {
+      senderSession: "dev-lead@crew",
+      destinationSession: "architect-lead@rig-architect",
+      body: "Go ahead",
+      tsDispatched: new Date(at + 1000).toISOString(),
+    },
+    {
+      senderSession: "maya@external",
+      destinationSession: "architect-lead@rig-architect",
+      body: "go ahead",
+      tsDispatched: new Date(at - 60_000).toISOString(),
+    },
+  );
+  assert.equal(
+    (await a.accept("crew", "p3", { via: "chat", words: "Go ahead" }, p3.proposal.hash)).ok,
+    false,
+  );
+  // A message that only contains the words isn't a yes: "No, do NOT go ahead with that" or "yes, but not today".
+  const to = "architect-lead@rig-architect";
+  const say = (body, dt) =>
+    sent.push({
+      senderSession: "maya@external",
+      destinationSession: to,
+      body,
+      tsDispatched: new Date(at + dt).toISOString(),
+    });
+  say("No, do NOT go ahead with that", 2000);
+  assert.equal(
+    (await a.accept("crew", "p3", { via: "chat", words: "Go ahead" }, p3.proposal.hash)).ok,
+    false,
+  );
+  // A yes, then a change of mind: only the latest message counts.
+  say("Go ahead", 3000);
+  say("Actually, wait", 4000);
+  assert.equal(
+    (await a.accept("crew", "p3", { via: "chat", words: "Go ahead" }, p3.proposal.hash)).ok,
+    false,
+  );
+  // The person's latest message since the proposal is the go, as a whole (case, spacing and end punctuation aside): accepted, by the
+  // name Core's record gives, not the one the architect sent, with their message as they wrote it.
+  say("  Go   ahead! ", 5000);
+  const chat = await a.accept(
+    "crew",
+    "p3",
+    { via: "chat", by: "Someone else", words: "go ahead" },
     p3.proposal.hash,
   );
   assert.equal(chat.ok, true);
   assert.deepEqual(a.proposal("crew").versions.at(-1).accepted, {
     via: "chat",
     by: "Maya",
-    words: "Go ahead",
+    words: "Go   ahead!",
   });
-  assert.deepEqual(a.proposal("crew").versions[0].accepted, { via: "click" });
+  // A click on a Studio with no sign-in door verifies no one: it's recorded as this machine's page.
+  assert.deepEqual(a.proposal("crew").versions[0].accepted, { via: "click", where: "page" });
   // A proposal Accept couldn't make is refused when it's made, with the same reason; one that changes nothing too.
   const bad = withPods([
     now.pods[0],
@@ -670,6 +743,24 @@ test("Accept says who: a click only when the page says so, chat with the person'
   done();
 });
 
+test("a click by the architect's own seat is never a click, and a sign-in door's verified person is named", async () => {
+  for (const [from, want] of [
+    [{ session: "architect-lead@rig-architect" }, { via: "api" }],
+    [{ person: "Maya" }, { via: "click", by: "Maya" }],
+  ]) {
+    const st = stageRig();
+    const { a, done } = await architectOn(st);
+    const p = await a.propose("crew", {
+      id: "p1",
+      team: tester2(),
+      reason: { line: "Work waits on the tester." },
+    });
+    assert.equal((await a.accept("crew", "p1", { via: "click" }, p.proposal.hash, from)).ok, true);
+    assert.deepEqual(a.proposal("crew").versions.at(-1).accepted, want, JSON.stringify(from));
+    done();
+  }
+});
+
 test("an Undo that stops midway finishes on the next Undo; a change that made nothing doesn't hide the one before", async () => {
   // A removal of two seats, Accepted; its Undo re-adds both, and the second re-add fails once.
   const st = stageRig();
@@ -753,4 +844,32 @@ test("an Undo that stops midway finishes on the next Undo; a change that made no
   assert.deepEqual(again, ["dev.a1"], "only the step that hadn't run");
   assert.equal((await b.a.undo("crew")).why, "There's no change to undo.");
   b.done();
+});
+
+test("a library agent added without a runtime starts on its own spec's runtime, never Claude by default", () => {
+  // qa's spec says codex. Added as claude-code, it started a Claude seat on this machine's Claude sign-in.
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), "ra-lib-"));
+  fs.writeFileSync(
+    path.join(lib, "agent.yaml"),
+    'name: qa\nversion: "1.0"\n\ndefaults:\n  runtime: codex\n\nprofiles:\n  default:\n    uses: {}\n',
+  );
+  const add = (member) =>
+    planSteps({
+      rig: RIG,
+      rigId: RIG_ID,
+      now,
+      next: withPods([now.pods[0], { ...now.pods[1], members: [...now.pods[1].members, member] }]),
+      seats,
+      agents: new Map([["qa", lib]]),
+      specs,
+    });
+  assert.equal(add({ id: "qa2", agent: "qa" }).steps[0].member.runtime, "codex");
+  assert.equal(
+    add({ id: "qa2", agent: "qa", runtime: "claude-code" }).steps[0].member.runtime,
+    "claude-code",
+    "a named one wins",
+  );
+  // A copy keeps the copied seat's runtime (the tester runs on claude-code).
+  assert.equal(add({ id: "qa2", copyOf: "dev.qa" }).steps[0].member.runtime, "claude-code");
+  fs.rmSync(lib, { recursive: true, force: true });
 });

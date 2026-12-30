@@ -142,7 +142,9 @@ export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
         id: m.id,
         ...(m.label ? { label: m.label } : {}),
         agent_ref: ref,
-        runtime: m.runtime ?? like?.runtime ?? "claude-code",
+        // Its own runtime: the one named, the copied seat's, else the library agent's own default (qa says codex). Never
+        // claude-code by default: that starts a Claude seat on this machine's Claude sign-in for an agent that declares another.
+        runtime: m.runtime ?? like?.runtime ?? defaultRuntimeOf(ref) ?? "claude-code",
         profile: like?.profile ?? "default",
         cwd,
       },
@@ -382,6 +384,22 @@ const writeJson = (f, v) => {
   fs.renameSync(tmp, f);
 };
 
+/** A library agent's own default runtime, from its agent.yaml `defaults: runtime:` (for a `path:` ref), else null. */
+export function defaultRuntimeOf(ref, read = (f) => fs.readFileSync(f, "utf8")) {
+  const dir = /^path:(.+)$/.exec(String(ref ?? ""))?.[1];
+  if (!dir) return null;
+  let text;
+  try {
+    text = read(path.join(dir, "agent.yaml"));
+  } catch {
+    return null;
+  }
+  const r = /^defaults:\s*\n(?:[ \t]+.*\n)*?[ \t]+runtime:\s*["']?([a-z-]+)["']?\s*$/m.exec(
+    text,
+  )?.[1];
+  return RUNTIMES.has(r) ? r : null;
+}
+
 /** A team's proposals and versions under `root/<team>/`: proposals/<id>.json, versions/<n>.json. */
 export function teamFiles(root, team) {
   const dir = path.join(root, team);
@@ -407,6 +425,12 @@ export function teamFiles(root, team) {
   return {
     dir,
     open: () => proposals().findLast((p) => p.state === "open") ?? null,
+    /** The last few the person said Not now to (why "not now"), newest last, so the architect doesn't propose them again. */
+    declined: (n = 5) =>
+      proposals()
+        .filter((p) => p.state === "declined" && p.why !== "replaced")
+        .slice(-n)
+        .map(({ id, at, reason, why, team }) => ({ id, at, line: reason?.line ?? "", why, team })),
     get: (id) => (PROPOSAL_ID.test(id) ? readJson(path.join(pdir, `${id}.json`)) : null),
     /** Save a new open proposal; the one open before it is marked declined ("replaced"). */
     propose(p) {

@@ -486,3 +486,74 @@ export function applyOp(op, { library = null } = {}) {
     };
   return { refused: `Unknown op ${String(op.op ?? "")}.` };
 }
+
+/** A time in the viewer's clock, in the product's format: "9:20 AM". */
+const clockWords = (d) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+/** A moment relative to today, in the viewer's words: "today at 9:20 AM", "yesterday at …", "tomorrow at …", else "on 3 Jan". */
+export function dayWords(iso, now = Date.now()) {
+  const t = Date.parse(String(iso ?? ""));
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t),
+    today = new Date(now);
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(today)) / 86_400_000);
+  if (diff === 0) return `today at ${clockWords(d)}`;
+  if (diff === -1) return `yesterday at ${clockWords(d)}`;
+  if (diff === 1) return `tomorrow at ${clockWords(d)}`;
+  return `on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+}
+/** When the architect last looked ("today at 9:20 AM"). */
+export const lookedWhen = (iso, now = Date.now()) => dayWords(iso, now);
+
+/**
+ * The architect's card on the first screen: what it does and how to start it; once it runs, when it last looked and what it found,
+ * with Talk to it and Look now. `arch` is GET /api/rig-architect/architect ({state: absent|stopped|running, needs, last}); `starting` while the
+ * person's Start is under way; `said` is the last thing a click led to.
+ */
+/** Its first daily wake: a full day after it started ("Its first look is tomorrow at 9:20 AM"), or said plainly when that's unknown. */
+function firstLook(startedAt, now) {
+  const t = Date.parse(String(startedAt ?? ""));
+  const at = Number.isFinite(t) ? t + 86_400_000 : NaN;
+  return Number.isFinite(at) && at > now
+    ? `Its first look is ${dayWords(new Date(at).toISOString(), now)}`
+    : "Its first look is a day after it started";
+}
+
+export function architectCard(arch, { starting = false, said = "", now = Date.now() } = {}) {
+  if (!arch?.ok) return "";
+  // Its seat's own name, as Agents shows it.
+  const head = `<h2>Architect</h2>`;
+  const note = said ? `<p class="meta" role="status">${esc(said)}</p>` : "";
+  // Starting: this page's own click, or a start already under way (another tab, or before a reload).
+  if (starting || arch.state === "starting")
+    return `<section class="arch">${head}<p>Starting Architect…</p>${note}</section>`;
+  if (arch.state === "running") {
+    const last = arch.last;
+    const looked = last
+      ? `<p>It looked ${esc(lookedWhen(last.at, now))}: ${esc(last.line)}</p>`
+      : `<p>It looks at your rigs once a day. ${esc(firstLook(arch.startedAt, now))}; Look now asks it at once.</p>`;
+    // As Agents says it: held for this machine's Claude sign-in, or waiting at a prompt in its conversation. It can't look until then.
+    const held =
+      arch.needs === "sign-in"
+        ? `<p role="status">Architect needs this machine's Claude sign-in before it can look. <a href="/accounts" target="_top">Sign in from Sign-ins</a>, then Look now.</p>`
+        : arch.needs === "prompt"
+          ? `<p role="status">Architect is waiting at a prompt in its conversation. Talk to it to answer, then Look now.</p>`
+          : "";
+    return (
+      `<section class="arch">${head}${held}${looked}` +
+      // Its conversation in Agents, which every Studio has.
+      `<div class="row"><a class="btn" href="/agents/${encodeURIComponent(arch.seat ?? "")}" target="_top">Talk to it</a><button class="btn" type="button" data-arch="look">Look now</button></div>${note}</section>`
+    );
+  }
+  const what = `<p>Rig Architect's own agent. It looks at your rigs once a day, reads how each one's work moves, and suggests a change only when what happened gives a reason. Nothing changes until you accept it.</p>`;
+  const how = `<p class="meta">It runs as its own rig on this machine, with this machine's Claude sign-in.</p>`;
+  const go =
+    arch.state === "stopped" || arch.failed
+      ? `<button class="btn" type="button" data-arch="start">Start it again</button>`
+      : `<button class="btn" type="button" data-arch="start">Start it</button>`;
+  // Its last start ended without the rig up: why, in OpenRig's words, above Start it again.
+  const failed = arch.failed?.why
+    ? `<p role="status">Architect didn't start: ${esc(arch.failed.why)}</p>`
+    : "";
+  return `<section class="arch">${head}${failed}${what}${how}<div class="row">${go}</div>${note}</section>`;
+}
