@@ -1656,8 +1656,20 @@ class RevokeCodex(Case):
         so = b.signout(A['accountId'])['signedOut']
         self.assertEqual((so['revoke'], so['complete'], so['removedActive'], so['stillActive'], so['copies']), ('notConfirmed', False, False, True, 0))
         self.assertEqual((sorted(p.name for p in b._pool().iterdir()), (Path(self.homes['codex_home']) / 'auth.json').read_bytes()), (before, auth), 'nothing removed')
-        self.assertNotIn(A['accountId'], b._meta().get('_signedOut') or {}, 'no sign-out recorded: nothing was signed out')
+        # Recorded as not confirmed (0.2.191): the page says so on the account's row after any reload. Never "signed out".
+        rec = b._meta()['_signedOut'][A['accountId']]
+        self.assertEqual((rec['complete'], rec['revoke']), (False, 'notConfirmed'))
+        self.assertEqual({r['accountId']: r for r in b.accounts('codex')}[A['accountId']].get('signOutNotConfirmed'), rec['at'])
         self.assertEqual(b._get(v['attemptId'])['status'], 'waiting', 'nothing ended either'); self.assertEqual(self.scratch_left(b), [])
+
+    def test_after_a_sign_out_not_confirmed_the_agents_renewed_login_is_still_saved_to_its_profile(self):
+        b = self.box(); self.as_account('acct-A', 'a@example.invalid'); A = self.approve(b)
+        (self.fx / 'token-server-mode').write_text('down')
+        self.assertEqual(b.signout(A['accountId'])['signedOut']['revoke'], 'notConfirmed')
+        auth = Path(self.homes['codex_home']) / 'auth.json'; j = json.loads(auth.read_text())
+        j['tokens']['refresh_token'] = 'invented-rt-renewed'; auth.write_text(json.dumps(j))   # the agent renews, same account
+        self.assertEqual(b._keep_active(), A['accountId'])
+        self.assertEqual(json.loads((b._pool() / f"{A['accountId']}.json").read_text())['tokens']['refresh_token'], 'invented-rt-renewed')
 
     def test_a_logout_that_silently_fails_is_bounded_and_not_confirmed(self):
         b = self.box(FIXTURE_LOGOUT='noop'); self.as_account('acct-A', 'a@example.invalid'); A = self.approve(b)
@@ -1765,6 +1777,93 @@ class RevokeClaude(Case):
         self.assertTrue((self.cdir() / '.credentials.json').exists(), 'nothing removed; the agents are still signed in')
         so = b.signout(A['accountId'], anyway=True)['signedOut']
         self.assertEqual((so['revoke'], so['removedActive']), ('removedUnconfirmed', True))
+
+    # A running Claude renews its login while the sign-out is proving the old one ended. The renewed
+    # .credentials.json is the same account with tokens the proof never saw, so the sign-out stopped short ("couldn't confirm"), or
+    # finished but left the agents' sign-in in place, and the account came back on the page with "who added it isn't known".
+    # The renewed login is the same session as the one signed out, so it dies with it (the fixture CLI: "<refresh token>.renewed"). It is
+    # only ever ASKED whether it works, never ended from here: a login that isn't dead (a new one, made by the person) is kept.
+    def renew(self):
+        f = self.cdir() / '.credentials.json'; j = json.loads(f.read_text())
+        j['claudeAiOauth'].update(accessToken='invented-renewed-' + secrets.token_hex(3), refreshToken=j['claudeAiOauth']['refreshToken'] + '.renewed')
+        f.write_text(json.dumps(j)); return j['claudeAiOauth']['refreshToken']
+
+    def test_a_login_renewed_while_the_sign_out_proves_the_old_one_is_proven_dead_with_it_and_removed_too(self):
+        b = self.box(); self.as_account('uuid-A', 'a@example.invalid'); A = self.approve(b)
+        real, got = b._end_at_provider, {}
+        def end_then_renew(*a, **k):
+            r = real(*a, **k)
+            if 'rt' not in got: got['rt'] = self.renew()   # once: the CLI refreshes right after the first proof
+            return r
+        b._end_at_provider = end_then_renew
+        so = b.signout(A['accountId'])['signedOut']
+        self.assertEqual((so['revoke'], so['complete'], so['removedActive'], so['stillActive']), ('ended', True, True, False))
+        self.assertNotIn(got['rt'], self.revoked(), 'proven dead with the session it renewed, never ended from here')
+        self.assertFalse((self.cdir() / '.credentials.json').exists())
+        self.assertEqual(set(self.ids(b)), set(), 'and the account is not on the page any more')
+
+    def test_a_login_renewed_right_before_the_remove_is_proven_dead_with_it_and_removed_too(self):
+        b = self.box(); self.as_account('uuid-A', 'a@example.invalid'); A = self.approve(b)
+        cred, real, got = self.cdir() / '.credentials.json', b._remove_active_if, {}
+        def renew_then_remove(path, same, hold=None):
+            if path == cred and 'rt' not in got: got['rt'] = self.renew()
+            return real(path, same, hold)
+        b._remove_active_if = renew_then_remove
+        so = b.signout(A['accountId'])['signedOut']
+        self.assertEqual((so['revoke'], so['complete'], so['removedActive'], so['stillActive']), ('ended', True, True, False))
+        self.assertNotIn(got['rt'], self.revoked()); self.assertFalse(cred.exists())
+        self.assertEqual(set(self.ids(b)), set(), 'never back on the page as "who added it isn\'t known"')
+
+    def test_CONTROL_a_renewed_login_that_cant_be_proven_ended_is_never_removed_and_the_sign_out_says_so(self):
+        b = self.box(); self.as_account('uuid-A', 'a@example.invalid'); A = self.approve(b)
+        cred, real, got = self.cdir() / '.credentials.json', b._remove_active_if, {}
+        def renew_then_remove(path, same, hold=None):
+            if path == cred and 'rt' not in got: got['rt'] = self.renew(); b.cli_env['FIXTURE_CLAUDE_PROBE'] = 'unknown'   # and Anthropic stops answering
+            return real(path, same, hold)
+        b._remove_active_if = renew_then_remove
+        so = b.signout(A['accountId'])['signedOut']
+        self.assertEqual((so['complete'], so['removedActive'], so['stillActive']), (False, False, True))
+        self.assertIn(got['rt'], cred.read_text(), 'a login not proven ended is left as it is')
+        rec = b._meta()['_signedOut'][A['accountId']]
+        self.assertEqual((rec['complete'], rec['revoke']), (False, 'notConfirmed'), 'the renewed login was not confirmed ended')
+
+    def test_CONTROL_a_new_live_login_for_the_same_person_arriving_right_before_the_remove_is_never_ended_or_removed(self):
+        b = self.box(); self.as_account('uuid-A', 'a@example.invalid'); A = self.approve(b)
+        cred, real, got = self.cdir() / '.credentials.json', b._remove_active_if, {}
+        def login_then_remove(path, same, hold=None):
+            if path == cred and 'rt' not in got:   # the person signs in again (/login): a new session, live
+                j = json.loads(cred.read_text()); j['claudeAiOauth'].update(accessToken='invented-new', refreshToken='invented-rt-new-login'); cred.write_text(json.dumps(j)); got['rt'] = 'invented-rt-new-login'
+            return real(path, same, hold)
+        b._remove_active_if = login_then_remove
+        so = b.signout(A['accountId'])['signedOut']
+        self.assertEqual((so['revoke'], so['complete'], so['removedActive'], so['stillActive']), ('notConfirmed', False, False, True))
+        self.assertIn('invented-rt-new-login', cred.read_text()); self.assertNotIn('invented-rt-new-login', self.revoked(), 'never ended')
+        self.assertEqual(b._meta()['_signedOut'][A['accountId']]['revoke'], 'notConfirmed')
+
+    def test_a_sign_out_anthropic_didnt_confirm_is_recorded_and_its_row_says_so_until_one_is(self):
+        b = self.box(FIXTURE_CLAUDE_PROBE='unknown'); self.as_account('uuid-A', 'a@example.invalid'); A = self.approve(b)
+        so = b.signout(A['accountId'])['signedOut']
+        self.assertEqual((so['revoke'], so['complete']), ('notConfirmed', False))
+        rec = b._meta()['_signedOut'][A['accountId']]
+        self.assertEqual((rec['provider'], rec['complete'], rec['revoke']), ('claude', False, 'notConfirmed'))
+        row = {r['accountId']: r for r in b.accounts('claude')}[A['accountId']]
+        self.assertEqual((row['label'], row['active'], row['addedBy'] is not None or 'addedBy' in row), ('a@example.invalid', True, True), 'the record is kept')
+        self.assertEqual(row.get('signOutNotConfirmed'), rec['at'], 'the row says the last sign-out was not confirmed, after any reload')
+        self.assertNotIn('cameBack', row, 'it never came back: it never left')
+        b.cli_env.pop('FIXTURE_CLAUDE_PROBE')
+        so = b.signout(A['accountId'])['signedOut']
+        self.assertEqual((so['revoke'], so['complete']), ('ended', True))
+        self.assertEqual(b._meta()['_signedOut'][A['accountId']]['revoke'], 'ended'); self.assertEqual(set(self.ids(b)), set())
+
+    def test_after_a_sign_out_not_confirmed_the_agents_renewed_login_is_still_saved_to_its_profile(self):
+        # The account never left (its copies are kept), so the agents' newest tokens still reach its saved profile; otherwise a
+        # later Use would put back tokens Anthropic may have rotated away. A sign-out that WAS confirmed still never re-saves a comeback.
+        b = self.box(FIXTURE_CLAUDE_PROBE='unknown'); self.as_account('uuid-A', 'a@example.invalid'); A = self.approve(b)
+        self.assertEqual(b.signout(A['accountId'])['signedOut']['revoke'], 'notConfirmed')
+        rt = self.renew()
+        self.assertEqual(b._claude_keep_active(), A['accountId'])
+        saved = json.loads((b._cpool() / f"{A['accountId']}.json").read_text())
+        self.assertIn(rt, saved['credentials'], 'the renewed login is saved to its profile')
 
     def test_a_logout_that_silently_fails_is_bounded(self):
         b = self.box(FIXTURE_LOGOUT='noop'); self.as_account('uuid-A', 'a@example.invalid'); A = self.approve(b)

@@ -476,7 +476,7 @@ class Box:
         except (OSError, subprocess.SubprocessError): pass
         finally: shutil.rmtree(d, ignore_errors=True)
 
-    def _claude_probe(self, creds, oa):
+    def _claude_probe(self, creds, oa, end_live=True):
         """Is this Claude login still live at Anthropic? The vendor's own CLI from a private copy: one fixed word, no tools, no session kept,
         a short timeout. 'dead' only on the CLI's own words for an ended login; its answer means 'live' (that copy is revoked here at once,
         in the same private dir, before it is removed); anything else (429, overloaded, network) is 'unknown'. It spends a little usage."""
@@ -493,6 +493,7 @@ class Box:
             out = f'{r.stdout}\n{r.stderr}'
             if CLAUDE_DEAD in out: return 'dead'
             if r.returncode == 0 and CLAUDE_PROBE_WORD in r.stdout.lower():
+                if not end_live: return 'live'   # asked only whether it's live: a login this sign-out didn't end is never ended here
                 subprocess.run([self.bins['claude'], 'auth', 'logout'], capture_output=True, timeout=self._revoke_timeout(LOGOUT_TIMEOUT_S), cwd=d, env=env)
                 return 'live'
             return 'unknown'
@@ -646,10 +647,19 @@ class Box:
         return isinstance(flags, dict) and provider in flags and not self._agents_signin_present(provider)
 
     @staticmethod
+    def _left(meta, aid):
+        """Whether this account was signed out here: a record that isn't 'notConfirmed'. A sign-out the provider didn't confirm removed
+        nothing, so the account never left: its newest tokens are still saved, and the record says only that the sign-out wasn't confirmed."""
+        r = (meta.get('_signedOut') or {}).get(aid) if isinstance(meta.get('_signedOut'), dict) else None
+        return r is not None and not (isinstance(r, dict) and r.get('revoke') == 'notConfirmed')
+
+    @staticmethod
     def _came_back(meta, aid, active):
         """An account signed out here that is the agents' sign-in again WITHOUT a sign-in on this page (an agent that was still
         running renewed its login and wrote it back). Said on the page, with Sign out again."""
         rec = meta.get('_signedOut') if isinstance(meta.get('_signedOut'), dict) else {}
+        r = rec.get(aid) if isinstance(rec.get(aid), dict) else None
+        if r and r.get('revoke') == 'notConfirmed': return {'signOutNotConfirmed': r.get('at')}   # it never left: said on its row until a sign-out is
         return {'cameBack': True, 'signedOutAt': (rec.get(aid) or {}).get('at')} if active and aid in rec else {}
 
     def _codex_conflicts(self, account_id, raw):
@@ -737,7 +747,7 @@ class Box:
                 except OSError: g = None
                 if not (g and g[0] == 'chatgpt' and g[2]): continue
                 old, new = codex_id(g[1], None), codex_id(g[1], g[2])
-                if old in rec and new not in rec and not (rec[old] or {}).get('migrated', {}).get(new):
+                if self._left(m, old) and new not in rec and not (rec[old] or {}).get('migrated', {}).get(new):
                     rec[new] = {**rec[old], 'from': old}; rec[old] = {**rec[old], 'migrated': {**(rec[old].get('migrated') or {}), new: True}}; changed = True
         if provider == 'claude': self._sweep_claude_tmp()
         flags = m.get('_signedOutActive') if isinstance(m.get('_signedOutActive'), dict) else {}
@@ -874,7 +884,7 @@ class Box:
         except OSError: raw = None
         acct = account_of(raw) if raw is not None else None
         if acct is None: return OTHER
-        if acct[0] in (self._meta().get('_signedOut') or {}): return acct[0]   # signed out here and came back: never re-saved
+        if self._left(self._meta(), acct[0]): return acct[0]   # signed out here and came back: never re-saved
         if not codex_login(raw)[2] and self._codex_conflicts(acct[0], raw):
             # No person, and different from the saved profile: maybe a teammate's (Core's switch), maybe a refresh. Never written over
             # it; kept beside it under a name that isn't an account (Sign out scans it: unsure), so a Use that follows loses nothing.
@@ -1030,6 +1040,7 @@ class Box:
                 end = self._end_at_provider('codex', copies, copies[0] if copies else None)
                 if end['revoke'] == 'notConfirmed' or any(not proven(c) for c in self._signout_copies('codex', account_id, same)):
                     end['revoke'] = 'notConfirmed'   # the provider may have ended the older login; the current one isn't proven
+                    meta = self._meta(); self._signed_out_record(meta, account_id, 'codex', False, 0, end=end); self._put(json.dumps(meta).encode(), self.home / 'accounts.json')
                     return {'accounts': self.accounts(), 'signedOut': {'provider': 'codex', 'accountId': account_id, 'label': label, 'wasActive': was_active,
                             'removedActive': False, 'stillActive': was_active, 'copies': 0, 'kept': 0, 'unchecked': 0, 'unsure': 0, 'attemptsEnded': 0,
                             'complete': False, 'revoke': 'notConfirmed', 'probes': end['probes']}}
@@ -1140,7 +1151,7 @@ class Box:
         cur = self._claude_signin(self._cdir())
         if cur is None or cur is OTHER: return cur
         aid, label, creds, oa = cur
-        if aid in (self._meta().get('_signedOut') or {}): return aid   # signed out here and came back: never re-saved
+        if self._left(self._meta(), aid): return aid   # signed out here and came back: never re-saved
         pending = self._claude_verified_attempt(aid, self._read())
         if pending and pending.get('activation') in ('failed', 'unfinished'):
             # A newer login for this SAME account is saved but not installed. Do not sync the agents' old credentials back over
@@ -1325,9 +1336,14 @@ class Box:
             if anyway: end, proven = {'revoke': 'removedUnconfirmed', 'probes': 0}, (lambda _c: True)   # waives the proof, not identity
             else:
                 copies = self._signout_copies('claude', account_id, same)
-                proven = self._proof_matches('claude', copies)
+                proofs = [self._proof_matches('claude', copies)]
+                proven = lambda c: any(p(c) for p in proofs)   # every login proven ended so far, a renewed one included
                 end = self._end_at_provider('claude', copies, copies[0] if copies else None)
+                if end['revoke'] == 'ended': end = self._claude_end_renewed(account_id, same, proofs, end)
                 if end['revoke'] == 'notConfirmed' or any(not proven(c) for c in self._signout_copies('claude', account_id, same)):
+                    end['revoke'] = 'notConfirmed'
+                    # Recorded (the record and every copy kept), so the page says so on the account's row after any reload.
+                    meta = self._meta(); self._signed_out_record(meta, account_id, 'claude', False, 0, end=end); self._put(json.dumps(meta).encode(), self.home / 'accounts.json')
                     return {'accounts': self.accounts('claude'), 'signedOut': {'provider': 'claude', 'accountId': account_id, 'label': label, 'wasActive': was_active,
                             'removedActive': False, 'stillActive': was_active, 'copies': 0, 'kept': 0, 'unchecked': 0, 'unsure': 0, 'attemptsEnded': 0,
                             'complete': False, 'revoke': 'notConfirmed', 'probes': end['probes']}}
@@ -1351,6 +1367,15 @@ class Box:
                     # person between that read and this one is never deleted, with or without "remove anyway".
                     ids = self._claude_creds_same(known)
                     removed_active = self._remove_active_if(d / '.credentials.json', lambda raw: ids(raw) is True and proven((raw, None)), hold=active_held)
+                    if not removed_active and not anyway:
+                        # A running Claude renewed it between that read and the remove: still this account, with tokens no proof has seen.
+                        # That login is ended and proven too (the same budget), then removed; one it can't prove is left, and said.
+                        again = self._claude_signin(d)
+                        if isinstance(again, tuple) and again[0] == account_id and not proven((again[2], None)):
+                            end = self._claude_end_renewed(account_id, same, proofs, end)
+                            known.append(again[2]); ids = self._claude_creds_same(known)
+                            if end['revoke'] == 'ended':
+                                removed_active = self._remove_active_if(d / '.credentials.json', lambda raw: ids(raw) is True and proven((raw, None)), hold=active_held)
                     if removed_active: account_left = self._claude_clear_account(d, account_id) is False
             creds_same = self._claude_creds_same(known)
             def safe_creds(raw):
@@ -1368,7 +1393,8 @@ class Box:
             # told from here, so this Sign out can't say it's complete (their credentials and account may still be in place).
             config_unreadable = self._read_regular(self._agents_claude_config()) is OTHER
             complete = kept == 0 and not unchecked and not unsure and not still_active and not account_left and not config_unreadable
-            meta = self._meta(); meta.pop(account_id, None)
+            meta = self._meta()
+            if not still_active: meta.pop(account_id, None)   # still the agents' sign-in: its row keeps its name and who added it
             self._signed_out_record(meta, account_id, 'claude', complete, kept, unchecked, unsure, end)
             if removed_active: self._mark_signed_out_here(meta, 'claude')
             self._put(json.dumps(meta).encode(), self.home / 'accounts.json')
@@ -1380,6 +1406,26 @@ class Box:
                 'removedActive': removed_active, 'stillActive': still_active, 'copies': removed, 'kept': kept, 'unchecked': len(unchecked),
                 'unsure': len(unsure), 'attemptsEnded': ended, 'complete': complete, 'accountLeft': account_left,
                 'configUnreadable': config_unreadable, 'revoke': end['revoke'], 'probes': end['probes']}}
+
+    def _claude_end_renewed(self, account_id, same, proofs, end):
+        """A copy of this account with tokens no proof has seen, found after the sign-out ended the login it proved: a running Claude that
+        renewed its login meanwhile, or the person signing in again. Each is only ASKED whether it still works (the CLI's own
+        probe, nothing ended): one that's dead (its session ended with the sign-out) is proven and added to `proofs`, so it's removed with the
+        rest. One that's live or can't be told is never ended or removed here: the end says 'notConfirmed' and the page says so."""
+        logins = {}
+        for c in self._signout_copies('claude', account_id, same):
+            if any(p(c) for p in proofs): continue
+            try: k = (json.loads(c[0]).get('claudeAiOauth') or {}).get('refreshToken')
+            except (ValueError, AttributeError, TypeError): k = None
+            logins.setdefault(k, c)
+        if not logins: return end
+        probes = end.get('probes', 0)
+        for k, c in logins.items():
+            if not k or time.monotonic() >= self._provider_deadline: return {'revoke': 'notConfirmed', 'probes': probes}
+            res = self._claude_probe(*c, end_live=False); probes += 1
+            if res != 'dead': return {'revoke': 'notConfirmed', 'probes': probes}
+        proofs.append(self._proof_matches('claude', list(logins.values())))
+        return {'revoke': end['revoke'], 'probes': probes}
 
     def _claude_same(self, account_id):
         """Whether a Claude pool file's bytes are this login ({credentials, oauthAccount} naming this account); None when they don't read
