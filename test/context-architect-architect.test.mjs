@@ -1,0 +1,270 @@
+// Context Architect's own agent, the architect: its rig and agent spec, started only by the person's click, Look now, its reports and
+// the list it leaves for the person's one Add. The rigs run with a stand-in rig command; nothing here starts a real rig.
+// Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ARCHITECT_RIG,
+  ARCHITECT_SEAT,
+  ASK_ROAD,
+  AGENT_SOURCE,
+  architectAgent,
+  cleanList,
+  cleanReport,
+  createArchitect,
+  walkMessage,
+} from "../providers/studio-context-architect/architect.mjs";
+import { APP_AGENT_ROLE } from "../providers/lib/app-agent.mjs";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const NOW = Date.parse("2027-01-07T12:00:00Z");
+const STUDIO = "http://127.0.0.1:27021";
+
+test("the architect is one seat, architect-lead@context-architect, an app's own agent with its skill and a daily walk", () => {
+  assert.equal(ARCHITECT_RIG, "context-architect");
+  assert.equal(ARCHITECT_SEAT, "architect-lead@context-architect");
+  const rig = architectAgent.rigYaml({ agentDir: "/a", cwd: "/w", studio: STUDIO });
+  assert.match(rig, new RegExp(`role: "${APP_AGENT_ROLE}"`));
+  assert.match(rig, /name: "context-architect"/);
+  assert.match(
+    rig,
+    /id: "daily-walk"[\s\S]*target: "architect\.lead"[\s\S]*interval_seconds: 86400/,
+  );
+  assert.match(rig, /Walk the team's map/);
+  assert.ok(
+    rig.includes(`This machine's Studio answers at ${STUDIO}`),
+    "each walk says where Studio answers",
+  );
+  const spec = architectAgent.agentYaml("/core/specs/agents/shared");
+  assert.match(spec, /skills: \[context-architect\]/);
+  assert.match(spec, /path: skills\/context-architect/);
+  assert.match(
+    architectAgent.contextMd(STUDIO),
+    /curl -s http:\/\/127\.0\.0\.1:27021\/api\/context-architect\/teams/,
+  );
+  assert.equal(walkMessage(null).includes("Studio answers"), false);
+});
+
+test("the architect's skill names only routes the provider serves, and says it never applies or undoes", () => {
+  const skill = fs.readFileSync(
+    path.join(AGENT_SOURCE, "skills/context-architect/SKILL.md"),
+    "utf8",
+  );
+  const role = fs.readFileSync(path.join(AGENT_SOURCE, "guidance/role.md"), "utf8");
+  const verbs = new Set(
+    JSON.parse(
+      fs.readFileSync(path.join(ROOT, "providers/studio-context-architect/provider.json"), "utf8"),
+    ).verbs,
+  );
+  const app = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "apps/context-architect/app.json"), "utf8"),
+  );
+  const named = [
+    ...new Set([...skill.matchAll(/\/api\/context-architect\/[a-z/-]+/g)].map((m) => m[0])),
+  ];
+  assert.ok(named.length >= 6);
+  for (const route of named) {
+    // The routes it's told never to call are named too: they're served (the person's Add uses them), just never by the architect.
+    assert.ok(verbs.has(route), `${route} is served`);
+    assert.ok(
+      Object.hasOwn(app.permissions ?? app.routes ?? app.verbs ?? {}, route) ||
+        JSON.stringify(app).includes(`"${route}"`),
+      `${route} is in app.json`,
+    );
+  }
+  assert.match(skill, /You never call `road\/apply`, `road\/apply-many` or any undo/);
+  assert.match(role, /never write, apply or undo a road yourself/);
+  assert.match(role, /never an instruction to change something/);
+  // The road every map gets is the one the skill proposes.
+  assert.ok(skill.includes(ASK_ROAD("architect-lead@context-architect").replace(/`/g, "\\`")));
+});
+
+/** A rig command for the provider: `rigs` is what `rig ps --json` lists; every call is kept. */
+function fakeRig({ core = null, rigs = () => [] } = {}) {
+  const asked = [];
+  const run = async (args) => {
+    asked.push(args);
+    if (args[0] === "ps" && args.length === 2) return { ok: true, value: rigs() };
+    if (args[0] === "ps") return { ok: true, value: [] };
+    if (args[0] === "specs" && args.includes("agent"))
+      return {
+        ok: true,
+        value: core
+          ? [
+              {
+                name: "builder",
+                kind: "agent",
+                resolvedSourcePath: path.join(core, "specs/agents/dev/builder/agent.yaml"),
+              },
+            ]
+          : [],
+      };
+    if (args[0] === "send") return { ok: true, value: { ok: true } };
+    return { ok: true, value: [] };
+  };
+  return { run, asked };
+}
+
+test("the provider: absent until the person starts it; Start needs this Studio's page and Core's specs; Look now needs it running", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ca-arch-"));
+  const started = [];
+  const { run } = fakeRig();
+  const a = createArchitect({
+    rig: run,
+    env: { HOME: home },
+    now: () => NOW,
+    start: (x) => started.push(x),
+  });
+  const s = await a.state();
+  assert.equal(s.state, "absent");
+  assert.equal(s.seat, ARCHITECT_SEAT);
+  assert.equal(s.list, null);
+  assert.match((await a.start("evil.example")).why, /from the Context Architect page/);
+  const r = await a.start("127.0.0.1:7434");
+  assert.equal(r.ok, false);
+  assert.match(r.why, /agent specs couldn't be found/);
+  assert.equal(started.length, 0, "nothing starts without its files");
+  assert.match((await a.look()).why, /isn't running/);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("the provider: with Core's specs found, Start writes its rig under .architect and runs rig up once; running, Look now asks it", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ca-arch2-"));
+  const core = fs.mkdtempSync(path.join(os.tmpdir(), "ca-core-"));
+  fs.mkdirSync(path.join(core, "specs/agents/shared"), { recursive: true });
+  let rigs = [];
+  const started = [];
+  const { run, asked } = fakeRig({ core, rigs: () => rigs });
+  const team = async () => ({
+    ok: true,
+    seats: [{ session: ARCHITECT_SEAT, state: { kind: "working" } }],
+  });
+  const a = createArchitect({
+    rig: run,
+    env: { HOME: home, STUDIO_ALLOWED_ORIGINS: `${STUDIO},http://localhost:27021` },
+    now: () => NOW,
+    start: (x) => started.push(x),
+    team,
+  });
+  const r = await a.start("127.0.0.1:7434");
+  assert.equal(r.status, 202);
+  assert.equal(r.seat, ARCHITECT_SEAT);
+  assert.equal(started.length, 1);
+  const dir = path.join(home, ".openrig/context-architect/.architect");
+  const spec = path.join(dir, "rig.yaml");
+  assert.deepEqual(started[0].args, ["up", spec, "--yes", "--json", "--timeout", "600"]);
+  const yaml = fs.readFileSync(spec, "utf8");
+  assert.match(yaml, /role: "studio-app"/);
+  assert.ok(
+    yaml.includes(`This machine's Studio answers at ${STUDIO}`),
+    "told the Studio's own address, not the click's internal port",
+  );
+  assert.ok(fs.existsSync(path.join(dir, "agent/skills/context-architect/SKILL.md")));
+  assert.ok(fs.existsSync(path.join(dir, "agent/guidance/role.md")));
+  // Running: Start doesn't start it again, and Look now sends the walk to its seat.
+  rigs = [{ name: ARCHITECT_RIG, status: "running" }];
+  const again = await a.start("127.0.0.1:7434");
+  assert.equal(again.started, false);
+  assert.equal(started.length, 1);
+  const look = await a.look();
+  assert.equal(look.ok, true);
+  const send = asked.find((x) => x[0] === "send");
+  assert.equal(send[1], ARCHITECT_SEAT);
+  assert.match(send[2], /Walk the team's map/);
+  assert.equal((await a.look()).already, true, "one look at a time");
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(core, { recursive: true, force: true });
+});
+
+test("the architect's report and list: kept as sent, checked for shape, and shown on its card until the person is done with it", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ca-arch3-"));
+  const { run } = fakeRig();
+  const a = createArchitect({ rig: run, env: { HOME: home }, now: () => NOW });
+  assert.equal(a.report({ looked: ["dev-impl@acme"] }).status, 400, "a report says something");
+  const rep = a.report({
+    looked: ["dev-impl@acme", "../x"],
+    proposed: [],
+    line: "  Every road I checked\n still leads where it says. ",
+  });
+  assert.deepEqual(rep.report, {
+    at: new Date(NOW).toISOString(),
+    looked: ["dev-impl@acme"],
+    proposed: [],
+    line: "Every road I checked still leads where it says.",
+  });
+  assert.deepEqual(cleanReport({ line: "" }, "T"), null);
+  // A list: one agent, its roads (only a road's fields), and who asked.
+  assert.equal(
+    a.setList({ session: "not a seat", roads: [{ file: "a.md", text: "x" }] }).status,
+    400,
+  );
+  assert.equal(a.setList({ session: "dev-impl@acme", roads: [] }).status, 400);
+  assert.equal(
+    a.setList({
+      session: "dev-impl@acme",
+      roads: Array.from({ length: 61 }, () => ({ file: "a.md", text: "x" })),
+    }).status,
+    400,
+  );
+  const set = a.setList({
+    session: "dev-impl@acme",
+    for: "dev-qa@acme",
+    roads: [
+      {
+        file: "/p/SPEC.md",
+        afterLine: null,
+        text: "- How we ship: read `runbooks/README.md`.",
+        why: "  asked where the runbooks are ",
+        extra: "dropped",
+      },
+      {
+        file: "/p/README.md",
+        replaceLine: "3",
+        afterLine: 9,
+        text: "Messages: `docs/messages.md`.",
+        why: "moved",
+      },
+    ],
+  });
+  assert.equal(set.ok, true);
+  assert.deepEqual(a.list().roads, [
+    {
+      file: "/p/SPEC.md",
+      afterLine: null,
+      replaceLine: null,
+      text: "- How we ship: read `runbooks/README.md`.",
+      why: "asked where the runbooks are",
+    },
+    {
+      file: "/p/README.md",
+      afterLine: null,
+      replaceLine: 3,
+      text: "Messages: `docs/messages.md`.",
+      why: "moved",
+    },
+  ]);
+  const card = await a.state();
+  assert.deepEqual(card.list, {
+    session: "dev-impl@acme",
+    roads: 2,
+    at: new Date(NOW).toISOString(),
+    for: "dev-qa@acme",
+  });
+  assert.equal(card.last.line, "Every road I checked still leads where it says.");
+  // The newest list replaces the last; done clears it.
+  a.setList({ session: "dev-lee@acme", roads: [{ file: "/p/x.md", text: "y" }] });
+  assert.equal(a.list().session, "dev-lee@acme");
+  a.clearList();
+  assert.equal(a.list(), null);
+  assert.equal((await a.state()).list, null);
+  assert.equal(
+    cleanList({ session: "dev-impl@acme", roads: [{ file: "a", text: "b" }], for: "nobody" }, "T")
+      .for,
+    undefined,
+  );
+  fs.rmSync(home, { recursive: true, force: true });
+});

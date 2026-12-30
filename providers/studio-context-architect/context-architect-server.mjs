@@ -14,9 +14,12 @@ import { refuse } from "../lib/owner-check.mjs";
 import { teams, team, seat, check, repair, people, propose } from "./context-read.mjs";
 import { Roads, roadQuery } from "./roads-read.mjs";
 import { Proposals, gaps, suggest } from "./roads-write.mjs";
+import { createArchitect } from "./architect.mjs";
 
 // Roads a person may add (roads-write.mjs): proposed with what they'd bring onto the map, written only on their Accept.
 const proposals = new Proposals();
+// The app's own agent, the architect (architect.mjs): started only by the person's click; its list waits for their one Add.
+const architect = createArchitect();
 
 // The roads: one reader keeps the parse cache, so a second read rereads only what changed; a page's ride or find uses the last read.
 const roads = new Roads();
@@ -264,6 +267,66 @@ const server = http.createServer(async (req, res) => {
           if (body.ok) forgetRoads(); // the next read walks the files as they are now
         }
         break;
+      }
+      // The architect: its state and the list it left (GET), Start and Look now (the person's clicks), its report and its list.
+      case "/api/context-architect/architect":
+      case "/api/context-architect/architect/list": {
+        if (!get) return send(res, 405, { ok: false, error: "GET only" });
+        if (url.pathname.endsWith("/list")) {
+          const l = architect.list();
+          return send(res, 200, { ok: true, list: l });
+        }
+        const { status, ...out } = await architect.state();
+        return send(res, out.ok ? 200 : (status ?? 503), out);
+      }
+      case "/api/context-architect/architect/start":
+      case "/api/context-architect/architect/look":
+      case "/api/context-architect/architect/report":
+      case "/api/context-architect/architect/roads":
+      case "/api/context-architect/architect/list/done": {
+        if (!post) return send(res, 405, { ok: false, error: "POST only" });
+        const end = url.pathname.slice("/api/context-architect/architect/".length);
+        if (end === "start" || end === "look") {
+          const r =
+            end === "start" ? await architect.start(req.headers.host) : await architect.look();
+          const { status = r.ok ? 200 : 400, ...out } = r;
+          return send(res, status, out);
+        }
+        if (end === "list/done") {
+          const { status, ...out } = architect.clearList();
+          return send(res, status, out);
+        }
+        const b = await bodyOf(req, end === "roads" ? 65536 : 4096);
+        if (!b) return send(res, 400, { ok: false, why: "Send JSON." });
+        if (end === "report") {
+          const { status, ...out } = architect.report(b);
+          return send(res, status, out);
+        }
+        // The architect's list: kept as it sent it, and checked now from that agent's own read, so it hears at once which roads would
+        // be refused and why. The person's page checks them again when they open it, and Add once more.
+        const kept = architect.setList(b);
+        if (!kept.ok) {
+          const { status, ...out } = kept;
+          return send(res, status, out);
+        }
+        const rq = roadQuery(new URLSearchParams({ session: kept.list.session }));
+        const v = rq.ok ? await readRoads(rq.query) : rq;
+        const m = v.ok ? proposals.proposeMany(v, kept.list.roads) : v;
+        return send(res, 200, {
+          ok: true,
+          list: { session: kept.list.session, roads: kept.list.roads.length, at: kept.list.at },
+          checked: m.ok
+            ? m.roads.map((r) => ({
+                ok: !!r.ok,
+                file: r.file,
+                text: r.text,
+                ...(r.ok ? { gained: r.gained ?? 0 } : { reason: r.reason, detail: r.detail }),
+              }))
+            : null,
+          ...(m.ok
+            ? { gained: m.gained }
+            : { why: m.detail ?? "That agent's roads couldn't be read just now." }),
+        });
       }
       default:
         return send(res, 404, { ok: false, error: "unknown verb" });

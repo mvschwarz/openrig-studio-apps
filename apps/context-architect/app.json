@@ -75,9 +75,30 @@
     },
     "/api/context-architect/road/undo-many": {
       "required": true
+    },
+    "/api/context-architect/architect": {
+      "required": false
+    },
+    "/api/context-architect/architect/list": {
+      "required": false
+    },
+    "/api/context-architect/architect/start": {
+      "required": false
+    },
+    "/api/context-architect/architect/look": {
+      "required": false
+    },
+    "/api/context-architect/architect/report": {
+      "required": false
+    },
+    "/api/context-architect/architect/roads": {
+      "required": false
+    },
+    "/api/context-architect/architect/list/done": {
+      "required": false
     }
   },
-  "_drive_note": "An agent beside the app drives it through the Studio's drive channel (rig studio drive context-architect '<op as JSON>'). What each agent was told: show-team {team}, show-seat {seat}, open-piece {seat, order}, run-check, open-finding {id}. Roads: build-roads {seat} finds the roads that agent is missing, checks each and lists them; the page's focus then carries them in view.gaps [{kind, file, afterLine, replaceLine, text, was, to, title, gained, why}]. To build them well, read the gaps (rig studio focus context-architect), keep the ones that belong, drop history, run records and other agents' own files, reword a line where a better one helps (one line: when to read it, then the way in), and send them back in one op: propose-roads {seat, roads: [{file, afterLine or replaceLine, text, why}]}. The page checks each again and lists them for the person, who unticks any and presses Add once. If the person is already reviewing a list, yours is kept and shown once they close it; the focus's view then says roadsHeld, so don't send it again. An agent never writes: each road is written only on that Add, each file only if it's as it was when checked, and one Undo takes them all back.",
+  "_drive_note": "An agent beside the app drives it through the Studio's drive channel (rig studio drive context-architect '<op as JSON>'). What each agent was told: show-team {team}, show-seat {seat}, open-piece {seat, order}, run-check, open-finding {id}. Roads: build-roads {seat} finds the roads that agent is missing, checks each and lists them; the page's focus then carries them in view.gaps [{kind, file, afterLine, replaceLine, text, was, to, title, gained, why}]. To build them well, read the gaps (rig studio focus context-architect), keep the ones that belong, drop history, run records and other agents' own files, reword a line where a better one helps (one line: when to read it, then the way in), and send them back in one op: propose-roads {seat, roads: [{file, afterLine or replaceLine, text, why}]}. The page checks each again and lists them for the person, who unticks any and presses Add once. If the person is already reviewing a list, yours is kept and shown once they close it; the focus's view then says roadsHeld, so don't send it again. An agent never writes: each road is written only on that Add, each file only if it's as it was when checked, and one Undo takes them all back. The app's own architect (architect-lead@context-architect, started by the person's click) is the agent any other agent asks where something is, or tells a road looks broken; its skill is in its provider (architect-agent/skills/context-architect), and its list waits for the same one Add.",
   "_focus_note": "The page also posts /api/focus and polls /api/drive, which the Studio runtime itself serves, so they aren't listed in calls{}.",
   "vendor": ["context-architect", "theme16", "kit"],
   "provider": {
