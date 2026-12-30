@@ -90,6 +90,22 @@ export async function readSky() {
   drawViews();
 }
 
+let openSeq = 0;
+
+/** The page moved to another team by itself (it follows the newest team until someone picks one): the ring follows, keeping the tab,
+ *  and a chart for the previous team closes, so one team's chart never sits under another's ring. */
+export function followTeam(name) {
+  if (name === vs.rig) return;
+  if (vs.mode === "team") return openTeam(name, { keepTab: true });
+  if (vs.open) {
+    openSeq++;
+    vs.open = vs.chart = null;
+    vs.why = "";
+  }
+  vs.rig = name;
+  drawViews();
+}
+
 /** Show one team as a ring (the page's team detail follows it), or every team again (null). */
 /** keepTab: the team was picked where the person is (the team menu), so Charts stays Charts; from the sky, it opens on Now. */
 export function openTeam(name, { keepTab = false } = {}) {
@@ -98,6 +114,8 @@ export function openTeam(name, { keepTab = false } = {}) {
     vs.team = null;
   } else {
     // Another team: the chart drawn for the last one closes, so its numbers never sit under this team (a view is read for one team).
+    // And an open still reading for the last team commits nothing.
+    if (vs.rig && name !== vs.rig) openSeq++;
     if (vs.open && vs.rig && name !== vs.rig) {
       vs.open = vs.chart = null;
       vs.why = "";
@@ -122,6 +140,10 @@ export async function openView(
   id,
   { rig, fresh = false, startedAt = null, now = Date.now(), toTeam = null } = {},
 ) {
+  // Each open (and each close) is the latest the person asked for: one that's been passed by another, while its reads were out,
+  // commits nothing, so a slow chart never replaces the view the person moved to.
+  const ticket = ++openSeq;
+  const passed = () => ticket !== openSeq;
   if (id === null) {
     vs.open = vs.chart = null;
     vs.why = "";
@@ -129,6 +151,7 @@ export async function openView(
     return null;
   }
   const list = await get("/api/observatory/views");
+  if (passed()) return null;
   vs.list = list?.ok ? list.views : vs.list;
   const saved = vs.list?.find((v) => v.id === id);
   if (!saved) throw new Error(`no view "${id}"`);
@@ -139,6 +162,7 @@ export async function openView(
   if (c.view.team && c.view.team !== rig) {
     if (!toTeam) throw new Error(`this view is about ${c.view.team}; open that team first`);
     ({ rig, startedAt } = await toTeam(c.view.team));
+    if (passed()) return null;
   }
   const w = viewWindow(c.view, now, startedAt);
   const needs = new Set(
@@ -151,6 +175,7 @@ export async function openView(
     needs.has("overhead") ? get(`/api/observatory/overhead?${q(span)}`) : null,
     needs.has("history") ? get(`/api/observatory/history?${q(span)}`) : null,
   ]);
+  if (passed()) return null;
   const drawn = viewChart(c.view, ov, hist);
   vs.open = { id, view: c.view, savedAt: saved.savedAt };
   vs.rig = rig;
@@ -189,6 +214,7 @@ export function hideNames(on) {
 
 export const viewState = () => ({
   tab: vs.tab,
+  team: vs.mode === "team" ? vs.team : null,
   showing: vs.mode === "team" ? "one team" : "every team",
   view: vs.open?.id ?? null,
   ...(vs.open ? { viewTeam: vs.rig, chart: chartSummary(vs.chart, vs.why) } : {}),

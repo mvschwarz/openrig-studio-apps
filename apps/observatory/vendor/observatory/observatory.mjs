@@ -38,13 +38,14 @@ import {
 import {
   readSky,
   openTeam,
+  followTeam,
   setTab,
   openView,
   removeOpen,
   hideNames,
   viewState,
   drawViews,
-} from "/vendor/observatory/views.mjs?v=b993f899f4e857c1cbfeb014940b439288bd5abf8d8ce611df3536847775b691";
+} from "/vendor/observatory/views.mjs?v=f3c617d96699f42dbee9d711df3ee0d0e49a554728dc07497e5b6081e26706f3";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -116,6 +117,8 @@ async function readTeams() {
   const next = st.fixedTeam && names.includes(st.rig) ? st.rig : (names[0] ?? null);
   if (next !== st.rig) {
     st.rig = next;
+    // The views (its ring, any chart) follow the team the page now shows.
+    followTeam(next);
     st.team = st.work = st.overhead = st.outcomes = null;
     st.hadWork = false;
     newVisit();
