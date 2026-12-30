@@ -39,8 +39,9 @@ export const architectAgent = appAgent({
   summary: "Context Architect's architect: keeps the team's map right.",
   skill: "context-architect",
   source: AGENT_SOURCE,
-  pod: { id: "architect", label: "Architect" },
-  member: { id: "lead", label: "Architect" },
+  pod: { id: "architect", label: "Context Architect" },
+  // A role inside this app, lowercase: Rig Architect's own agent is named "Architect", and one machine never shows two.
+  member: { id: "lead", label: "Context Architect's architect" },
   wake: { id: "daily-walk", seconds: DAILY_SECONDS, message: walkMessage },
   example: "/api/context-architect/teams",
 });

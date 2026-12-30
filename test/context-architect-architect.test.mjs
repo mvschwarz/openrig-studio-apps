@@ -30,6 +30,10 @@ test("the architect is one seat, architect-lead@context-architect, an app's own 
   const rig = architectAgent.rigYaml({ agentDir: "/a", cwd: "/w", studio: STUDIO });
   assert.match(rig, new RegExp(`role: "${APP_AGENT_ROLE}"`));
   assert.match(rig, /name: "context-architect"/);
+  // Its labels say whose architect it is: Rig Architect's own agent is "Architect", so this one never shows as a second.
+  assert.match(rig, /label: "Context Architect"/);
+  assert.match(rig, /label: "Context Architect's architect"/);
+  assert.doesNotMatch(rig, /label: "Architect"/);
   assert.match(
     rig,
     /id: "daily-walk"[\s\S]*target: "architect\.lead"[\s\S]*interval_seconds: 86400/,
