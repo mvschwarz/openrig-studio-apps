@@ -358,6 +358,11 @@ const PANES_CSS = `
     .cp .head { font-size:14px; padding:6px 8px; } .cp .head .btn { font-size:13px; padding:4px 10px; } .cp .head a { font-size:13px; }
     .cp .pane.shown .term { overflow:auto; justify-content:flex-start; -webkit-overflow-scrolling:touch; }
   }
+  /* At the Terminal page's phone width (600px) the page scrolls as one and gives this view no height of its own, so the shown pane would
+     fill nothing: it takes most of the screen instead. */
+  @media (max-width: 600px) {
+    .cp .cp-main { flex:none; height:72vh; height:72dvh; min-height:320px; }
+  }
 `;
 
 /** Is this a Core Studio, which serves its agents' terminals this way? Its terminal status route answers (Core's route name; the same probe

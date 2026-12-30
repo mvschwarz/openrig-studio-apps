@@ -357,3 +357,13 @@ test("a blank cell is drawn with the browser's CSS.escape (nothing in the view i
     /\} finally \{\n\s*if \(running\) timers\.follow = setTimeout\(follow, 5_000\);\n\s*\}/,
   );
 });
+// At a phone's width (390px) the Terminal page lets its agents view take its height from its tiles below 600px, and Core's view fills
+// its container, so the shown pane was 12px tall. Below the page's phone width the view's main area has a height of its own.
+test("at the Terminal page's phone width the shown pane has room: the view's main area gets its own height below 600px", () => {
+  const page = readFileSync(new URL("../app/terminal.html", import.meta.url), "utf8");
+  assert.match(page, /@media \(max-width: 600px\) \{\n\s*html:has\(#agents:not\(\[hidden\]\)\)/);
+  assert.match(
+    html,
+    /@media \(max-width: 600px\) \{\n\s*\.cp \.cp-main \{ flex:none; height:72vh; height:72dvh; min-height:320px; \}/,
+  );
+});
