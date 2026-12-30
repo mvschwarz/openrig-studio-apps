@@ -4,6 +4,7 @@
 body.obs-timeview #lead,
 body.obs-timeview #narration,
 body.obs-timeview #seats,
+body.obs-timeview #views,
 body.obs-timeview .obs-tiles,
 body.obs-timeview .obs-more {
   display: none;
@@ -47,56 +48,17 @@ body.obs-timeview .obs-more {
   margin: 0 0 6px;
   font-size: 15px;
 }
-.obs-chart {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.obs-grid {
-  stroke: var(--or-line, #2b2d29);
-  stroke-width: 1;
-}
-.obs-grid.base {
-  stroke: var(--or-muted, #8d8a82);
-}
-.obs-xtick {
-  stroke: var(--or-muted, #8d8a82);
-}
-.obs-tick {
-  fill: var(--or-muted, #8d8a82);
-  font-size: 12px;
-}
-.obs-axis-title {
-  fill: var(--or-text, #e8e6df);
-  font-size: 12.5px;
-}
-.obs-line {
-  fill: none;
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.obs-pt {
-  stroke-width: 2;
-}
-.obs-pt.partial {
-  fill: var(--or-panel, #191b18);
-}
-.obs-unmeasured {
-  fill: var(--or-muted, #8d8a82);
-  font-size: 12px;
-}
-.obs-line.t0 {
+.obs-time .obs-line.t0 {
   stroke: var(--obs-P);
 }
-.obs-pt.t0 {
+.obs-time .obs-pt.t0 {
   stroke: var(--obs-P);
   fill: var(--obs-P);
 }
-.obs-line.t1 {
+.obs-time .obs-line.t1 {
   stroke: var(--obs-O);
 }
-.obs-pt.t1 {
+.obs-time .obs-pt.t1 {
   stroke: var(--obs-O);
   fill: var(--obs-O);
 }
@@ -114,36 +76,20 @@ body.obs-timeview .obs-more {
   stroke: var(--obs-P);
   fill: var(--obs-P);
 }
-.obs-pt.partial.t0,
-.obs-pt.partial.t1 {
+.obs-time .obs-pt.partial.t0,
+.obs-time .obs-pt.partial.t1 {
   fill: var(--or-panel, #191b18);
 }
-.obs-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin: 0 0 4px;
-  font-size: 12px;
-  color: var(--or-muted, #8d8a82);
-}
-.obs-legend i {
-  display: inline-block;
-  width: 14px;
-  height: 3px;
-  border-radius: 2px;
-  margin-right: 6px;
-  vertical-align: middle;
-}
-.obs-legend .t0 i {
+.obs-time .obs-legend .t0 i {
   background: var(--obs-P);
 }
-.obs-legend .t1 i {
+.obs-time .obs-legend .t1 i {
   background: var(--obs-O);
 }
-[data-chart="effort"] .obs-legend .t0 i {
+.obs-time [data-chart="effort"] .obs-legend .t0 i {
   background: var(--obs-C);
 }
-[data-chart="effort"] .obs-legend .t1 i {
+.obs-time [data-chart="effort"] .obs-legend .t1 i {
   background: var(--obs-P);
 }
 .obs-how {
@@ -151,25 +97,169 @@ body.obs-timeview .obs-more {
   color: var(--or-muted, #8d8a82);
   font-size: 12px;
 }
-.obs-values summary {
-  cursor: pointer;
-  color: var(--or-muted, #8d8a82);
-  font-size: 12px;
-}
-.obs-scroll {
-  overflow-x: auto;
-}
-.obs-values table {
-  border-collapse: collapse;
-  font-size: 12px;
-  margin-top: 6px;
-}
-.obs-values th,
-.obs-values td {
-  padding: 2px 10px 2px 0;
-  text-align: left;
-  white-space: nowrap;
-}
 .obs-notyet {
   margin-top: 14px;
 }
+/* Views made on request (view-model.mjs): a line coloured by what it measures (k-P working, k-C talking to each other, k-O reading in,
+   k-H with a person), its name at its end, and a chart made just now drawn with a bright edge. */
+.obs-view.fresh {
+  box-shadow:
+    0 0 0 2px var(--or-signal, #f39a4a),
+    0 0 24px -4px var(--or-signal, #f39a4a);
+  border-radius: 10px;
+}
+.obs-view-made {
+  color: var(--or-signal, #f39a4a);
+  font-size: var(--or-meta-size, 13px);
+  margin: 2px 0 8px;
+}
+.obs-view-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 10px 0;
+}
+.obs-view-list button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--or-line, #2b2d29);
+  background: transparent;
+  color: var(--or-text, #e8e6df);
+  cursor: pointer;
+}
+.obs-view-list button[aria-current="true"] {
+  border-color: var(--or-signal, #f39a4a);
+}
+.obs-view,
+.obs-board {
+  padding: 18px 20px;
+  margin: 14px 0;
+  border: 1px solid var(--or-line, #2b2d29);
+  border-radius: 10px;
+}
+.obs-view h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.obs-span .obs-link {
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-left: 10px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+/* Views made on request draw doing the work grey and talking to each other blue (bars.mjs), as the person reads "blue is them talking". */
+/* The live view (constellation.mjs): every team a cluster of its agents, working ones glowing, lines between agents passing work. */
+.obs-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px 14px;
+  margin: 4px 0 12px;
+}
+.obs-title {
+  margin: 0;
+  font-size: 26px;
+}
+.obs-tabs {
+  margin-left: auto;
+  display: flex;
+  border: 1px solid var(--or-line, #2b2d29);
+  border-radius: 8px;
+  padding: 2px;
+}
+.obs-tabs button {
+  font: inherit;
+  font-size: 14px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--or-muted, #8d8a82);
+  cursor: pointer;
+}
+.obs-tabs button[aria-selected="true"] {
+  background: var(--or-raised, #26282a);
+  color: var(--or-text, #e8e6df);
+}
+.obs-sky {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.obs-ring {
+  max-width: 460px;
+  margin: 0 auto;
+}
+.obs-star {
+  fill: var(--or-muted, #8d8a82);
+  opacity: 0.8;
+}
+.obs-star.lit {
+  fill: #fff6e6;
+  opacity: 1;
+}
+.obs-star-glow {
+  fill: #fff2d6;
+  opacity: 0.16;
+}
+.obs-talk {
+  fill: none;
+  stroke: #8fa3b8;
+  stroke-width: 1.2;
+  opacity: 0.6;
+}
+.obs-talk.across {
+  opacity: 0.45;
+}
+.obs-ring-edge {
+  fill: var(--or-panel, #191b18);
+  stroke: var(--or-signal, #f39a4a);
+  stroke-width: 2;
+}
+.obs-cluster {
+  cursor: pointer;
+}
+.obs-cluster-hit {
+  fill: transparent;
+}
+.obs-cluster:hover .obs-star,
+.obs-cluster:focus .obs-star {
+  opacity: 0.9;
+}
+.obs-cluster:focus {
+  outline: none;
+}
+.obs-cluster:focus .obs-cluster-hit {
+  stroke: var(--or-signal, #f39a4a);
+  stroke-width: 1.5;
+}
+.obs-sky-back {
+  text-align: center;
+  margin: 4px 0 12px;
+}
+/* Every team: the one-team detail waits until a team is opened. Charts: the views alone. */
+body.obs-all .obs-head,
+body.obs-all #lead,
+body.obs-all #seats,
+body.obs-all .obs-tiles,
+body.obs-all .obs-more {
+  display: none;
+}
+body.obs-tab-charts #sky,
+body.obs-tab-charts .obs-head,
+body.obs-tab-charts #lead,
+body.obs-tab-charts #seats,
+body.obs-tab-charts .obs-tiles,
+body.obs-tab-charts .obs-more,
+body:not(.obs-tab-charts) #views {
+  display: none;
+}
+/* A view's line: one dot, at its end (the others stay for their tips, unseen); its name at the start reads in the line's colour. */
+/* The half line across a view's bars and line, and the week still filling's words under its number. */
+/* A view's numbers on its line read in the text colour, and the period still filling is a hollow dot. */

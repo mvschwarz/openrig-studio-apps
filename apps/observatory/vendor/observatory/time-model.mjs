@@ -45,7 +45,9 @@ export function workCharts(h) {
     (h.buckets.some((b) => b.partial)
       ? " The point for the period still under way is drawn hollow, because it's still filling."
       : "") +
-    (h.buckets.some((b) => b.future) ? " Time after now is left blank: nothing has happened there yet." : "");
+    (h.buckets.some((b) => b.future)
+      ? " Time after now is left blank: nothing has happened there yet."
+      : "");
   return [
     {
       id: "finished",
@@ -98,7 +100,9 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  *  measured (it spent nothing). */
 export function effortQualifications(ov) {
   if (!ov?.ok) return [];
-  const seats = (Array.isArray(ov.seats) ? ov.seats : []).filter((s) => s?.reason !== "runtime_not_measured");
+  const seats = (Array.isArray(ov.seats) ? ov.seats : []).filter(
+    (s) => s?.reason !== "runtime_not_measured",
+  );
   const counted = seats.filter((s) => s.status === "measured" || s.status === "no_calls");
   const missing = seats.filter((s) => !counted.includes(s));
   const why = { transcript_unreadable: 0, no_transcript_recorded: 0, other: 0 };
@@ -106,15 +110,21 @@ export function effortQualifications(ov) {
   const lines = [];
   if (missing.length) {
     const parts = [
-      why.transcript_unreadable && `${plural(why.transcript_unreadable, "agent")} whose transcripts couldn't be read`,
-      why.no_transcript_recorded && `${plural(why.no_transcript_recorded, "agent")} with no transcript saved yet`,
+      why.transcript_unreadable &&
+        `${plural(why.transcript_unreadable, "agent")} whose transcripts couldn't be read`,
+      why.no_transcript_recorded &&
+        `${plural(why.no_transcript_recorded, "agent")} with no transcript saved yet`,
       why.other && `${plural(why.other, "agent")} not measured`,
     ].filter(Boolean);
-    lines.push(`These shares are for ${counted.length} of ${plural(seats.length, "agent")}. Not in them: ${parts.join("; ")}.`);
+    lines.push(
+      `These shares are for ${counted.length} of ${plural(seats.length, "agent")}. Not in them: ${parts.join("; ")}.`,
+    );
   }
   const unreadable = counted.reduce((n, s) => n + (Number(s.transcripts?.unreadable) || 0), 0);
   if (unreadable)
-    lines.push(`${plural(unreadable, "transcript")} couldn't be read, so the calls in ${unreadable === 1 ? "it" : "them"} aren't counted.`);
+    lines.push(
+      `${plural(unreadable, "transcript")} couldn't be read, so the calls in ${unreadable === 1 ? "it" : "them"} aren't counted.`,
+    );
   const capped = counted.filter((s) => s.transcripts?.truncated === true).length;
   if (capped)
     lines.push(
@@ -140,9 +150,13 @@ export function effortQualifications(ov) {
     if (noCost) total > 0 ? partlyCostless++ : costless++;
   });
   if (costless)
-    lines.push(`In ${plural(costless, "period")}, model calls were read but carried no cost, so ${costless === 1 ? "it isn't" : "they aren't"} drawn.`);
+    lines.push(
+      `In ${plural(costless, "period")}, model calls were read but carried no cost, so ${costless === 1 ? "it isn't" : "they aren't"} drawn.`,
+    );
   if (partlyCostless)
-    lines.push(`In ${plural(partlyCostless, "period")}, some agents' calls carried no cost, so those calls aren't in ${partlyCostless === 1 ? "that period's" : "those periods'"} shares.`);
+    lines.push(
+      `In ${plural(partlyCostless, "period")}, some agents' calls carried no cost, so those calls aren't in ${partlyCostless === 1 ? "that period's" : "those periods'"} shares.`,
+    );
   return lines;
 }
 
@@ -155,7 +169,8 @@ export function effortChart(ov) {
   const seen = Date.parse(ov.observedAt ?? "");
   const points = (key) =>
     ov.series.map((b, i) => {
-      if (Number.isFinite(seen) && Date.parse(b.from) >= seen) return { t: mid(b), v: null, future: true };
+      if (Number.isFinite(seen) && Date.parse(b.from) >= seen)
+        return { t: mid(b), v: null, future: true };
       let total = 0,
         part = 0;
       for (const s of seats) {

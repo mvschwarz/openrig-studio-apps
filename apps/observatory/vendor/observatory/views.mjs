@@ -1,0 +1,297 @@
+// Observatory's board and views on the page: "The last hour" (a row per agent: working, talking to each other, or waiting), the views its
+// agent made on request, and the one open now drawn as a chart. Views are files the agent writes (the provider lists them); the page
+// checks each against what Observatory can measure and says why when it can't draw one. Copyright 2026 mvschwarz. Licensed under the
+// Apache License, Version 2.0.
+import {
+  checkView,
+  viewWindow,
+  viewChart,
+  VIEW_WINDOWS,
+  chartSummary,
+} from "/vendor/charts/view-model.mjs?v=7f60ded32da04d6a4240d92e0f87567e4180c78b0fcc82e03400b38d8fe0f592";
+import {
+  constellation,
+  constellationSvg,
+  teamRing,
+  ringSvg,
+} from "/vendor/observatory/constellation.mjs?v=3a5de163355e0e0d66daca64c12ebe55c2fc5289e9e2251b29a7c71614c7d033";
+import { lineChart } from "/vendor/charts/chart.mjs?v=9bb23e83d263c3da54400aef96f7bb20c7d0046318b5f45f730a1b2b6c487da6";
+import {
+  barChart,
+  seatsChart,
+} from "/vendor/charts/bars.mjs?v=0d8342651dd06ea3a48f26e0de0b3f36076f8dc29f7bee52fa30583ab235dc84";
+
+// A view saved this recently, opened by the agent, is the one it just made for the person.
+const JUST_MADE_MS = 10 * 60_000;
+
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const q = (o) =>
+  new URLSearchParams(
+    Object.entries(o).filter(([, v]) => v !== undefined && v !== null),
+  ).toString();
+const iso = (ms) => new Date(ms).toISOString();
+
+const vs = {
+  rig: null,
+  // The live view: every team ("all") or one team's ring ("team"), and which tab is showing.
+  mode: "all",
+  tab: "now",
+  team: null,
+  teams: null,
+  pairs: [],
+  // Teams opened this visit: a second one is "Another team".
+  opened: [],
+  list: null,
+  open: null,
+  chart: null,
+  why: "",
+  fresh: false,
+  hidden: false,
+  inFlight: false,
+};
+
+async function get(path, init) {
+  try {
+    const r = await fetch(path, { cache: "no-store", ...init });
+    const body = await r.json().catch(() => ({ ok: false, detail: `HTTP ${r.status}` }));
+    return body && typeof body === "object" ? body : { ok: false };
+  } catch {
+    return { ok: false, detail: "the Observatory provider isn't answering" };
+  }
+}
+
+/** Read every team and its agents, who is talking to whom now, and the saved views, then draw. */
+export async function readSky() {
+  if (vs.inFlight) return;
+  vs.inFlight = true;
+  try {
+    const [teams, talk, list] = await Promise.all([
+      get("/api/observatory/teams"),
+      get("/api/observatory/talk"),
+      get("/api/observatory/views"),
+    ]);
+    // A read that failed keeps what was read before, and says so: never "Live" on an old answer, never "0 lines" for one not read.
+    if (teams?.ok) {
+      vs.teams = teams.teams;
+      vs.teamsAt = Date.now();
+      vs.teamsStale = false;
+    } else vs.teamsStale = true;
+    vs.pairs = talk?.ok ? talk.pairs : [];
+    vs.talkUnread = !talk?.ok;
+    vs.talkCapped = talk?.ok && talk.capped === true;
+    vs.list = list?.ok ? list.views : vs.list;
+  } finally {
+    vs.inFlight = false;
+  }
+  drawViews();
+}
+
+/** Show one team as a ring (the page's team detail follows it), or every team again (null). */
+/** keepTab: the team was picked where the person is (the team menu), so Charts stays Charts; from the sky, it opens on Now. */
+export function openTeam(name, { keepTab = false } = {}) {
+  if (!name) {
+    vs.mode = "all";
+    vs.team = null;
+  } else {
+    // Another team: the chart drawn for the last one closes, so its numbers never sit under this team (a view is read for one team).
+    if (vs.open && vs.rig && name !== vs.rig) {
+      vs.open = vs.chart = null;
+      vs.why = "";
+    }
+    vs.mode = "team";
+    vs.team = name;
+    if (!vs.opened.includes(name)) vs.opened.push(name);
+    vs.rig = name;
+  }
+  if (!keepTab) vs.tab = "now";
+  drawViews();
+}
+
+/** Now or Charts. */
+export function setTab(tab) {
+  if (tab === "now" || tab === "charts") vs.tab = tab;
+  drawViews();
+}
+
+/** Open a saved view by id, read what it needs for this team, and draw it; `fresh` marks one the agent just made. Throws when it can't. */
+export async function openView(
+  id,
+  { rig, fresh = false, startedAt = null, now = Date.now(), toTeam = null } = {},
+) {
+  if (id === null) {
+    vs.open = vs.chart = null;
+    vs.why = "";
+    drawViews();
+    return null;
+  }
+  const list = await get("/api/observatory/views");
+  vs.list = list?.ok ? list.views : vs.list;
+  const saved = vs.list?.find((v) => v.id === id);
+  if (!saved) throw new Error(`no view "${id}"`);
+  if (saved.why) throw new Error(saved.why);
+  const c = checkView(saved.view);
+  if (!c.ok) throw new Error(c.why);
+  // A view that names its team shows that team (the page moves to it first), never another team's numbers under its title.
+  if (c.view.team && c.view.team !== rig) {
+    if (!toTeam) throw new Error(`this view is about ${c.view.team}; open that team first`);
+    ({ rig, startedAt } = await toTeam(c.view.team));
+  }
+  const w = viewWindow(c.view, now, startedAt);
+  const needs = new Set(
+    c.view.series.map((s) =>
+      s.measure === "finished" || s.measure === "handoffs" ? "history" : "overhead",
+    ),
+  );
+  const span = { rig, since: iso(w.since), until: iso(w.until), buckets: w.buckets };
+  const [ov, hist] = await Promise.all([
+    needs.has("overhead") ? get(`/api/observatory/overhead?${q(span)}`) : null,
+    needs.has("history") ? get(`/api/observatory/history?${q(span)}`) : null,
+  ]);
+  const drawn = viewChart(c.view, ov, hist);
+  vs.open = { id, view: c.view, savedAt: saved.savedAt };
+  vs.rig = rig;
+  vs.chart = drawn.chart ?? null;
+  // "Since the team started" when the start isn't known reads the last 24 hours: the caption says so.
+  vs.spanWords = w.startUnknown
+    ? "the last 24 hours (when this team started isn't known)"
+    : VIEW_WINDOWS[c.view.window].words;
+  vs.why = drawn.why ?? "";
+  vs.fresh = fresh && now - Date.parse(saved.savedAt) < JUST_MADE_MS;
+  vs.tab = "charts";
+  drawViews();
+  return vs.open;
+}
+
+/** Remove the open view, when the person asks: its file goes, and the list is read again. */
+export async function removeOpen() {
+  if (!vs.open) return;
+  // A write from the page is JSON, as the provider's owner check asks of every browser write (a bare POST is refused with a 403).
+  const r = await get(`/api/observatory/views/remove?${q({ id: vs.open.id })}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  if (!r.ok) throw new Error(r.detail || r.error || "the view couldn't be removed");
+  vs.open = vs.chart = null;
+  const list = await get("/api/observatory/views");
+  vs.list = list?.ok ? list.views : vs.list;
+  drawViews();
+}
+
+/** Names hidden (a film, a screen share): the page names agents by letter (observatory.mjs), and the per-agent chart names none. */
+export function hideNames(on) {
+  vs.hidden = !!on;
+}
+
+export const viewState = () => ({
+  tab: vs.tab,
+  showing: vs.mode === "team" ? "one team" : "every team",
+  view: vs.open?.id ?? null,
+  ...(vs.open ? { viewTeam: vs.rig, chart: chartSummary(vs.chart, vs.why) } : {}),
+  namesHidden: vs.hidden,
+  views: vs.list?.length ?? null,
+});
+
+function madeWords(o) {
+  if (vs.fresh) return "Made just now, because you asked";
+  const when = new Date(o.savedAt).toLocaleString([], {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return o.view.question ? `Made ${when}, for: ${o.view.question}` : `Made ${when}`;
+}
+
+/** A view's chart by how it draws: stacked bars, a bar per agent (names only while they're shown), or lines named at their ends. */
+function drawChart(c) {
+  if (c.kind === "bars") return barChart(c);
+  if (c.kind === "seats") return seatsChart(c, vs.hidden ? {} : { name: (r) => r.id });
+  return lineChart(c, { direct: true });
+}
+
+/** The words beside the title: the whole sky live, or which team is open ("Another team" once a second one is). */
+export function subtitle(state = vs) {
+  const lastRead = () => {
+    const t = new Date(state.teamsAt);
+    return `Last read ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  };
+  if (state.mode === "team") {
+    const which = state.opened.indexOf(state.team) > 0 ? "Another team" : "One team";
+    return state.teamsStale && state.teamsAt ? `${which} · ${lastRead()}` : which;
+  }
+  if (!Array.isArray(state.teams)) return "Reading your teams…";
+  const c = constellation(state.teams, []);
+  const counts = `${c.agents} ${c.agents === 1 ? "agent" : "agents"} in ${c.teams} ${c.teams === 1 ? "team" : "teams"}`;
+  if (state.teamsStale && state.teamsAt) return `${lastRead()} · ${counts}`;
+  return `Live · ${counts}`;
+}
+
+/** Rewrite a region only when what it shows changed (so a screen reader isn't told the same again, and the page doesn't flicker), and
+ *  give focus back to the same control afterwards: a team, a view, a tab or a button, by what it is, not by where it was. */
+const drawnHtml = new WeakMap();
+function rewrite(el, html) {
+  if (drawnHtml.get(el) === html) return;
+  const had = el.contains(document.activeElement) ? document.activeElement : null;
+  const key = had
+    ? ["data-team", "data-view", "data-remove-view", "data-all"].find((a) => had.hasAttribute?.(a))
+    : null;
+  const value = key ? had.getAttribute(key) : null;
+  el.innerHTML = html;
+  drawnHtml.set(el, html);
+  if (key) {
+    const again = [...el.querySelectorAll(`[${key}]`)].find((n) => n.getAttribute(key) === value);
+    again?.focus?.({ preventScroll: true });
+  }
+}
+
+export function drawViews() {
+  const body = document.body;
+  body.classList.toggle("obs-all", vs.mode === "all");
+  // Not "obs-charts": that's the Over time section's grid of charts (time.css), and on the body it made the whole page one narrow column.
+  body.classList.toggle("obs-tab-charts", vs.tab === "charts");
+  const sub = document.getElementById("sub");
+  if (sub) sub.textContent = subtitle();
+  for (const b of document.querySelectorAll("[data-tab]"))
+    b.setAttribute("aria-selected", String(b.dataset.tab === vs.tab));
+  const sky = document.getElementById("sky");
+  if (sky && Array.isArray(vs.teams)) {
+    const ring = vs.mode === "team" ? teamRing(vs.teams, vs.team, vs.pairs) : null;
+    const lines = vs.talkUnread
+      ? `<p class="obs-note obs-sky-lines">Who is passing work to whom couldn't be read just now.</p>`
+      : vs.talkCapped
+        ? `<p class="obs-note obs-sky-lines">Too much work moving at once to draw every line: the newest are shown.</p>`
+        : "";
+    rewrite(
+      sky,
+      (ring
+        ? `${ringSvg(ring)}<p class="obs-sky-back"><button type="button" class="obs-link" data-all>Every team</button></p>`
+        : constellationSvg(constellation(vs.teams, vs.pairs))) + lines,
+    );
+  }
+  const el = document.getElementById("views");
+  if (!el) return;
+  const open = vs.open
+    ? `<section class="obs-view${vs.fresh ? " fresh" : ""}" aria-label="${esc(vs.open.view.title)}"><h3>${esc(vs.open.view.title)}</h3><p class="obs-view-made">${esc(madeWords(vs.open))}</p>${
+        vs.chart ? drawChart(vs.chart) : `<p class="obs-note">${esc(vs.why)}</p>`
+      }<p class="obs-span">${esc(vs.spanWords ?? VIEW_WINDOWS[vs.open.view.window].words)}${vs.chart?.note ? ` · ${esc(vs.chart.note)}` : ""} <button type="button" class="obs-link" data-remove-view>Remove this view</button></p></section>`
+    : "";
+  const list =
+    vs.list && vs.list.length
+      ? `<ul class="obs-view-list" aria-label="Views made on request">${vs.list
+          .map(
+            (v) =>
+              `<li><button type="button" data-view="${esc(v.id)}"${vs.open?.id === v.id ? ' aria-current="true"' : ""}>${esc(v.view?.title ?? v.id)}</button></li>`,
+          )
+          .join("")}</ul>`
+      : "";
+  // No views yet: say what this tab is for, rather than an empty page.
+  const none =
+    !vs.open && Array.isArray(vs.list) && !vs.list.length
+      ? `<p class="obs-note obs-views-none">No charts yet. Ask the agent beside Observatory a question about your teams, and it makes the chart here.</p>`
+      : "";
+  rewrite(el, open + list + none);
+}
