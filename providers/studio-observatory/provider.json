@@ -10,6 +10,9 @@
     "/api/observatory/work",
     "/api/observatory/overhead",
     "/api/observatory/outcomes",
-    "/api/observatory/history"
+    "/api/observatory/history",
+    "/api/observatory/views",
+    "/api/observatory/views/remove",
+    "/api/observatory/talk"
   ]
 }

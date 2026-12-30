@@ -5,7 +5,7 @@ import {
   lineChart,
   legend,
   valuesTable,
-} from "/vendor/observatory/chart.mjs?v=71309523208d0f5efd3c3cac89fa0f90b56c634e2b090128efcec3b34be55c32";
+} from "/vendor/charts/chart.mjs?v=9bb23e83d263c3da54400aef96f7bb20c7d0046318b5f45f730a1b2b6c487da6";
 import {
   WINDOWS,
   windowFor,
@@ -14,7 +14,7 @@ import {
   NOT_YET,
   START_UNKNOWN,
   unreadableWords,
-} from "/vendor/observatory/time-model.mjs?v=7709f9ed980134001564077350b95989b1e47341ad85e87af63d40fe61653d27";
+} from "/vendor/observatory/time-model.mjs?v=c2b840f7b6d781fc361e54cfd3ee1a2f8c6a8f9dee97cabc737fe8ea1522406d";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -28,7 +28,16 @@ const EVERY_MS = 60_000;
  *  newly started team or an agent opens one, and this view must never draw one team's answers under another's name. */
 const FOLLOW_MS = 1_000;
 
-const ts = { key: "start", rig: null, history: null, overhead: null, startUnknown: false, timer: 0, follow: 0, seq: 0 };
+const ts = {
+  key: "start",
+  rig: null,
+  history: null,
+  overhead: null,
+  startUnknown: false,
+  timer: 0,
+  follow: 0,
+  seq: 0,
+};
 const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 const q = (o) =>
   Object.entries(o)
@@ -63,7 +72,9 @@ const teamNow = () => {
 /** The team's name as the live view's picker shows it (one name per team), without its " (stopped)" mark; the id when there's no label. */
 const teamWords = () => {
   const o = $("team")?.selectedOptions?.[0];
-  const t = String(o?.textContent ?? "").replace(/ \(stopped\)$/, "").trim();
+  const t = String(o?.textContent ?? "")
+    .replace(/ \(stopped\)$/, "")
+    .trim();
   return t || teamNow();
 };
 
@@ -108,7 +119,9 @@ async function read() {
 
 function card(c) {
   const n = narrow();
-  const left = (c.qualifications ?? []).map((w) => `<p class="obs-note obs-qualify">${esc(w)}</p>`).join("");
+  const left = (c.qualifications ?? [])
+    .map((w) => `<p class="obs-note obs-qualify">${esc(w)}</p>`)
+    .join("");
   return `<section class="obs-card" data-chart="${esc(c.id)}"><h3>${esc(c.title)}</h3>${legend(c.series)}${lineChart(c, { narrow: n })}<p class="obs-how">${esc(c.how)}</p>${left}${valuesTable(c)}</section>`;
 }
 
@@ -142,7 +155,8 @@ function draw() {
   const partial =
     (history?.ok && history.complete === false
       ? `<p class="obs-note">More work than one read holds: the busiest periods may be undercounted.</p>`
-      : "") + (mine && history && ts.startUnknown ? `<p class="obs-note">${esc(START_UNKNOWN)}</p>` : "");
+      : "") +
+    (mine && history && ts.startUnknown ? `<p class="obs-note">${esc(START_UNKNOWN)}</p>` : "");
   body.innerHTML = `${partial}<div class="obs-charts">${
     work.length
       ? work.map(card).join("")

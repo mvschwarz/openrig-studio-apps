@@ -645,7 +645,7 @@ const freePort = () =>
     });
   });
 
-test("the provider answers its four verbs over HTTP from the rig command, and refuses anything else", async (t) => {
+test("the provider answers its verbs over HTTP from the rig command and the saved views, and refuses anything else", async (t) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "obs-rig-"));
   t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
   const answers = JSON.stringify({ ps: PS, nodes: NODES, overhead: OVERHEAD, done: DONE });
@@ -666,7 +666,11 @@ test("the provider answers its four verbs over HTTP from the rig command, and re
     ],
     {
       stdio: "ignore",
-      env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+      env: {
+        ...process.env,
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        OPENRIG_HOME: bin,
+      },
     },
   );
   t.after(() => child.kill());
@@ -702,6 +706,31 @@ test("the provider answers its four verbs over HTTP from the rig command, and re
   assert.equal((await fetch(`${base}/api/observatory/team?rig=a%3Brm`)).status, 400);
   assert.equal((await fetch(`${base}/api/observatory/nope`)).status, 404);
   assert.equal((await fetch(`${base}/api/observatory/teams`, { method: "POST" })).status, 405);
+  // Saved views: the files the agent wrote, listed; the one write is removing a view, and only by POST.
+  fs.mkdirSync(path.join(bin, "observatory", "views"), { recursive: true });
+  fs.writeFileSync(
+    path.join(bin, "observatory", "views", "talk-week.json"),
+    JSON.stringify({ title: "Talk, this week" }),
+  );
+  const listed = await (await fetch(`${base}/api/observatory/views`)).json();
+  assert.deepEqual(
+    listed.views.map((v) => [v.id, v.view.title]),
+    [["talk-week", "Talk, this week"]],
+  );
+  assert.equal(
+    (await fetch(`${base}/api/observatory/views/remove?id=talk-week`)).status,
+    405,
+    "a GET never removes",
+  );
+  assert.equal(
+    (await fetch(`${base}/api/observatory/views/remove?id=..%2Fx`, { method: "POST" })).status,
+    400,
+  );
+  assert.equal(
+    (await fetch(`${base}/api/observatory/views/remove?id=talk-week`, { method: "POST" })).status,
+    200,
+  );
+  assert.deepEqual((await (await fetch(`${base}/api/observatory/views`)).json()).views, []);
 });
 
 // ---------------------------------------------------------------- what the page says
@@ -1128,13 +1157,13 @@ test("names: the spec's display name first, the kernel's named rows, else the me
   );
   assert.match(
     page,
-    /const \{ name, pod \} = seatName\(s, \{ kernel \}\);/,
-    "each row shows the seat's name",
+    /const \{ name, pod \} = hidden\(\)\s*\?\s*\{ name: hiddenName\(s\.logicalId\), pod: "" \}\s*:\s*seatName\(s, \{ kernel \}\);/,
+    "each row shows the seat's name (a letter while names are hidden)",
   );
   assert.match(
     page,
-    /const nm = seatName\(seat, \{[\s\S]*?const who = nm\.pod \? `\$\{nm\.name\} · \$\{nm\.pod\}` : nm\.name;/,
-    "How it's measured names the seats the same way",
+    /const nm = seatName\(seat, \{[\s\S]*?const who = hidden\(\)\s*\?\s*hiddenName\(s\.logicalId\)\s*:\s*nm\.pod\s*\?\s*`\$\{nm\.name\} · \$\{nm\.pod\}`\s*:\s*nm\.name;/,
+    "How it's measured names the seats the same way (a letter while names are hidden)",
   );
   assert.match(
     page,
@@ -1401,11 +1430,11 @@ test("every route the page calls is one its provider declares, so the Studio rou
     fs.readFileSync(path.join(ROOT, "providers/studio-observatory/provider.json"), "utf8"),
   );
   assert.deepEqual(Object.keys(app.calls).sort(), [...provider.verbs].sort());
-  // And the page itself (the live view and the Time view) calls nothing else of its own.
-  const page = ["observatory.mjs", "time.mjs"]
+  // And the page itself (the live view, the Time view, and the board and views) calls nothing else of its own.
+  const page = ["observatory.mjs", "time.mjs", "views.mjs"]
     .map((f) => fs.readFileSync(path.join(ROOT, "apps/observatory/vendor/observatory", f), "utf8"))
     .join("\n");
-  const used = new Set(page.match(/\/api\/observatory\/[a-z]+/g));
+  const used = new Set(page.match(/\/api\/observatory\/[a-z]+(?:\/[a-z]+)?/g));
   assert.deepEqual([...used].sort(), [...provider.verbs].sort());
 });
 
@@ -1645,4 +1674,21 @@ test("two failed reads after one move keep the one retry; a failed retry ends th
   await c;
   assert.equal(timers.size, 0, "a retry that failed arms nothing");
   assert.ok(env.st.movedAt > 0, "the move is kept for the next scheduled read");
+});
+
+// The drive answer says only "recorded", so the agent learns why the page refused an op from the focus.
+test("the page reports its last refusal (an op, a view it couldn't show or remove) in the focus, as soon as it refuses", () => {
+  const page = fs.readFileSync(
+    path.join(ROOT, "apps/observatory/vendor/observatory/observatory.mjs"),
+    "utf8",
+  );
+  assert.match(page, /\{ refused: st\.narration \}/);
+  for (const w of ["Not applied", "Not shown", "Not removed"])
+    assert.match(
+      page,
+      new RegExp(
+        `st\\.narration = \`${w}: [^\\n]*\\n\\s*drawNarration\\(\\);\\n\\s*reportFocus\\(\\);`,
+      ),
+      w,
+    );
 });

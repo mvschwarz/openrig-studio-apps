@@ -483,7 +483,10 @@ export async function history(
   // reopened reads as open across the time it was closed; the chart says so rather than claiming exact past open work.
   // Each item counts once: one that closed (or reopened) between the two reads can be in both lists, which are read together, so
   // the copy updated last is kept. A row without an id is keyed by when it was made, by whom, for whom and what.
-  const keyOf = (x) => (x.qitemId ? `id:${x.qitemId}` : `row:${x.tsCreated}|${x.sourceSession}|${x.destinationSession}|${x.summary ?? ""}`);
+  const keyOf = (x) =>
+    x.qitemId
+      ? `id:${x.qitemId}`
+      : `row:${x.tsCreated}|${x.sourceSession}|${x.destinationSession}|${x.summary ?? ""}`;
   const items = new Map();
   const keep = (x, closed) => {
     const had = items.get(keyOf(x));
@@ -498,7 +501,8 @@ export async function history(
     }
     const end = Math.min(Date.parse(b.until), now);
     let open = 0;
-    for (const { x, closed } of items.values()) if (at(x.tsCreated) <= end && (!closed || at(x.tsUpdated) > end)) open++;
+    for (const { x, closed } of items.values())
+      if (at(x.tsCreated) <= end && (!closed || at(x.tsUpdated) > end)) open++;
     b.open = open;
   }
   return {
@@ -784,6 +788,69 @@ export async function queueSignals(
       ...(peopleReason ? { waitingOnPersonReason: peopleReason } : {}),
     },
     capped: [...capped.values()].some(Boolean) || peopleCapped,
+    observedAt: new Date(t).toISOString(),
+  };
+}
+
+// ---- who is talking to whom now (Observatory's live view draws a line between two agents while work passes between them) ----
+/** Rows read for the live lines: the open work changed in the last few minutes, across every team. */
+const TALK_LIMIT = 500;
+export const TALK_WINDOW_MS = 15 * 60_000;
+
+/**
+ * The pairs of agents with open work between them that changed in the last TALK_WINDOW_MS, from Core's queue rows (pure): each pair once,
+ * with how many rows and when it last moved. A row an agent sent itself isn't a conversation and draws no line.
+ * @param {any[]} rows `rig queue list --json` rows @param {number} now ms
+ */
+export function shapeTalk(rows, now) {
+  const pairs = new Map();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const a = r?.sourceSession,
+      b = r?.destinationSession,
+      t = Date.parse(String(r?.tsUpdated ?? ""));
+    if (typeof a !== "string" || typeof b !== "string" || !a || !b || a === b) continue;
+    if (!OPEN.has(r.state)) continue;
+    if (!Number.isFinite(t) || now - t > TALK_WINDOW_MS) continue;
+    const [x, y] = a < b ? [a, b] : [b, a];
+    const key = `${x}\n${y}`;
+    const p = pairs.get(key) ?? { a: x, b: y, rows: 0, at: 0 };
+    p.rows++;
+    p.at = Math.max(p.at, t);
+    pairs.set(key, p);
+  }
+  return [...pairs.values()]
+    .sort((p, q) => q.at - p.at)
+    .map((p) => ({ ...p, at: new Date(p.at).toISOString() }));
+}
+
+/** Who is talking to whom now, across every team on this machine, read with its own `rig queue list`. */
+export async function talkNow({ run = rigJson, now = () => Date.now() } = {}) {
+  const t = now();
+  const r = await run(
+    [
+      "queue",
+      "list",
+      "--all-rigs",
+      "--state",
+      OPEN_STATES,
+      "--updated-since",
+      new Date(t - TALK_WINDOW_MS).toISOString(),
+      "--limit",
+      String(TALK_LIMIT),
+      "--json",
+    ],
+    { timeout: SLOW_READ_MS },
+  );
+  if (!r.ok) return failed(r);
+  const rows = Array.isArray(r.value)
+    ? r.value
+    : Array.isArray(r.value?.items)
+      ? r.value.items
+      : [];
+  return {
+    ok: true,
+    pairs: shapeTalk(rows, t),
+    capped: rows.length >= TALK_LIMIT,
     observedAt: new Date(t).toISOString(),
   };
 }

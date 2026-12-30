@@ -35,6 +35,17 @@ import {
   upFor,
   workingLine,
 } from "/vendor/observatory/model.mjs?v=f5f830a01098ee517690e9832637daa2bf59e593fba30d6f93d432154eabd027";
+import {
+  readSky,
+  openTeam,
+  followTeam,
+  setTab,
+  openView,
+  removeOpen,
+  hideNames,
+  viewState,
+  drawViews,
+} from "/vendor/observatory/views.mjs?v=a06625b0303338bbcdb47d7e7a022181e16349085321399f5bea64d19f9273f8";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -106,6 +117,8 @@ async function readTeams() {
   const next = st.fixedTeam && names.includes(st.rig) ? st.rig : (names[0] ?? null);
   if (next !== st.rig) {
     st.rig = next;
+    // The views (its ring, any chart) follow the team the page now shows.
+    followTeam(next);
     st.team = st.work = st.overhead = st.outcomes = null;
     st.hadWork = false;
     newVisit();
@@ -283,9 +296,19 @@ function drawLead() {
         : esc(unreadable(st.teams, "the teams here"));
 }
 
+// Names hidden (a screen share, a film: drive {names: "hidden"}): every agent the page names reads as a letter, the same letter in its
+// row, in the Finished list and in How it's measured, in the rows' own order. Its address isn't put in a tooltip either.
+const hidden = () => viewState().namesHidden === true;
+function hiddenName(logicalId) {
+  const i = st.team?.ok ? inOrder(st.team.seats).findIndex((x) => x.logicalId === logicalId) : -1;
+  if (i < 0) return "An agent";
+  return `Agent ${String.fromCharCode(65 + (i % 26))}${i >= 26 ? Math.floor(i / 26) + 1 : ""}`;
+}
+
 /** Who finished a piece of work, by the same one name as its row (seatName), else its session's name. */
 function byName(session) {
   const seat = st.team?.ok && st.team.seats.find((x) => x.session === session);
+  if (hidden()) return seat ? hiddenName(seat.logicalId) : "An agent";
   const kernel = !!(st.teams?.ok && st.teams.teams.find((x) => x.name === st.rig)?.kernel);
   return seat ? seatName(seat, { kernel }).name : String(session ?? "").split("@")[0];
 }
@@ -358,7 +381,9 @@ function drawSeats() {
   const rows = inOrder(team.seats).map((s) => {
     const o = seatOverheadWords(ovSeats.get(s.logicalId));
     const bars = strip.get(s.logicalId);
-    const { name, pod } = seatName(s, { kernel });
+    const { name, pod } = hidden()
+      ? { name: hiddenName(s.logicalId), pod: "" }
+      : seatName(s, { kernel });
     const task = doing(s, st.work);
     const plain = s.runtime === "terminal";
     const waits = s.session && (s.state.kind === "asked" || s.state.kind === "prompt");
@@ -379,7 +404,7 @@ function drawSeats() {
     const started = changed(`state ${s.logicalId}`, s.state.kind) && s.state.kind === "working";
     const tookUp = changed(`task ${s.logicalId}`, task) && !!task;
     return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}${plain ? " plain" : ""}${glow(`seat ${s.logicalId}`, now, started || tookUp)}" data-seat="${esc(s.logicalId)}">
-      <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(name)}${pod ? `<small>${esc(pod)}</small>` : ""}</div></div>
+      <div class="obs-who"><div class="obs-name"${hidden() ? "" : ` title="${esc(s.session ?? s.logicalId)}"`}>${esc(name)}${pod ? `<small>${esc(pod)}</small>` : ""}</div></div>
       <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top" data-focus="agent">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
       <div class="obs-stripcell">${stripHtml}</div>
       <div class="obs-ov">${o.value ? `${shares ? `${esc(o.value)} overhead` : ""}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
@@ -424,7 +449,11 @@ function drawMethod() {
           kernel: !!st.teams?.ok && !!st.teams.teams.find((x) => x.name === st.rig)?.kernel,
         });
         // The table names a seat with its pod, so two pods' seats of the same name (two leads) stay apart.
-        const who = nm.pod ? `${nm.name} · ${nm.pod}` : nm.name;
+        const who = hidden()
+          ? hiddenName(s.logicalId)
+          : nm.pod
+            ? `${nm.name} · ${nm.pod}`
+            : nm.name;
         return s.shares
           ? `<tr><td>${esc(who)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
           : `<tr><td>${esc(who)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
@@ -475,6 +504,7 @@ function draw() {
   drawTiles();
   drawSeats();
   drawNarration();
+  drawViews();
   if ($("method").open) drawMethod();
   refocus(spot);
 }
@@ -498,6 +528,45 @@ function closePanel() {
 document.addEventListener("click", (e) => {
   const open = e.target.closest?.("[data-open]");
   if (open) return openPanel(open.dataset.open);
+  if (e.target.closest?.("[data-remove-view]"))
+    return removeOpen()
+      .then(() => reportFocus())
+      .catch((err) => {
+        st.narration = `Not removed: ${err.message}`;
+        drawNarration();
+        reportFocus();
+      });
+  // The live view: a team's cluster opens it as a ring (and the team's detail below); "Every team" goes back; Now and Charts.
+  const cluster = e.target.closest?.("[data-team]");
+  if (cluster) {
+    const team = cluster.dataset.team;
+    openTeam(team);
+    return showTeam(team).then(() => (draw(), reportFocus()));
+  }
+  if (e.target.closest?.("[data-all]")) {
+    openTeam(null);
+    return reportFocus();
+  }
+  const tab = e.target.closest?.("[data-tab]");
+  if (tab) {
+    setTab(tab.dataset.tab);
+    return reportFocus();
+  }
+  const pick = e.target.closest?.("[data-view]");
+  if (pick) {
+    const id = pick.dataset.view;
+    return openView(id === viewState().view ? null : id, {
+      rig: st.rig,
+      startedAt: started(),
+      toTeam,
+    })
+      .then(() => reportFocus())
+      .catch((err) => {
+        st.narration = `Not shown: ${err.message}`;
+        drawNarration();
+        reportFocus();
+      });
+  }
   const row = e.target.closest?.(".obs-row[data-seat]");
   if (row) {
     st.seat = st.seat === row.dataset.seat ? null : row.dataset.seat;
@@ -526,7 +595,23 @@ async function showTeam(rig) {
   await landed(readTeam());
 }
 
+/** A view about another team moves the page to that team, as opening the team would, and answers what the view reads it with. Only
+ *  while the open asking is still the person's (`current`): one they've passed by moving on leaves the page where they put it (null). */
+async function toTeam(team, { current = () => true, move = () => openTeam(team) } = {}) {
+  if (!(st.teams?.ok && st.teams.teams.some((t) => t.name === team))) await readTeams();
+  if (!(st.teams?.ok && st.teams.teams.some((t) => t.name === team)))
+    throw new Error(`no team "${team}" here`);
+  if (!current()) return null;
+  // The ring first (the open's own move), then the detail, as the team menu does: a pick the person makes while the detail reads then
+  // moves both, and passes the open.
+  move();
+  if (st.rig !== team) await showTeam(team);
+  return { rig: team, startedAt: started() };
+}
+
 $("team").addEventListener("change", async (e) => {
+  // The ring above and any chart open follow the team picked here, as they do for a team opened from the sky.
+  openTeam(e.target.value, { keepTab: true });
   await showTeam(e.target.value);
   draw();
   reportFocus();
@@ -609,10 +694,24 @@ every(POLL.overhead, ["overhead"]);
 every(POLL.outcomes, ["outcomes"]);
 every(POLL.teams, ["teams"]);
 setInterval(drawHead, 5000);
+// Every team and who is talking to whom, and the saved views: read with the page, then every 15 s.
+const started = () =>
+  (st.teams?.ok
+    ? Date.parse(st.teams.teams.find((t) => t.name === st.rig)?.startedAt ?? "")
+    : NaN) || null;
+setInterval(() => !document.hidden && readSky(), 15000);
+// A team's cluster opened from the keyboard, as from a click.
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-team]")) {
+    e.preventDefault();
+    e.target.closest("[data-team]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  }
+});
 
 // ---------------------------------------------------------------- the agent beside it: drive and focus
 
-/** Apply one drive op: { open: { team?, seat?, panel? }, say? }. Unknown teams or seats say so rather than silently doing nothing. */
+/** Apply one drive op: { open: { team?, seat?, panel? }, all?, tab?, view?, names?, say? }: a team opens as its ring, all: true shows
+ *  every team again, tab "now" or "charts", view opens a view the agent saved (null closes it), names: "hidden" keeps names off. Unknown teams or seats say so rather than silently doing nothing. */
 async function apply(op) {
   const open = op?.open && typeof op.open === "object" ? op.open : {};
   if (typeof open.team === "string" && open.team !== st.rig) {
@@ -624,6 +723,9 @@ async function apply(op) {
     // The person may have picked another team while the seats were read: the op is then out of date, not applied to that team.
     if (st.rig !== open.team) throw new Error(`superseded: the page moved to ${st.rig} meanwhile`);
   }
+  if (typeof open.team === "string") openTeam(open.team);
+  if (op.all === true) openTeam(null);
+  if (op.tab === "now" || op.tab === "charts") setTab(op.tab);
   if (open.seat !== undefined) {
     if (
       open.seat !== null &&
@@ -631,6 +733,18 @@ async function apply(op) {
     )
       throw new Error(`no seat "${open.seat}" in ${st.rig}`);
     st.seat = open.seat;
+  }
+  if (op.names === "hidden" || op.names === "shown") {
+    hideNames(op.names === "hidden");
+    // The whole page, not only the views: the team's rows and Finished name agents too (draw() below redraws them).
+    drawViews();
+  }
+  // A view the agent opens is the one it just made for the person, so it's marked as made just now.
+  if (op.view !== undefined) {
+    if (op.view !== null && typeof op.view !== "string")
+      throw new Error("a view is opened by its id");
+    await openView(op.view, { rig: st.rig, fresh: true, startedAt: started(), toTeam });
+    document.getElementById("views")?.scrollIntoView({ block: "nearest" });
   }
   if (open.panel === "method") openPanel("method");
   else if (open.panel === null) closePanel();
@@ -661,6 +775,10 @@ function reportFocus({ ifChanged = false } = {}) {
     calls: ov ? callsOf(ov.team.tally) : null,
     working: st.team?.ok ? workingLine(st.team.seats).words : null,
     finished: st.outcomes?.ok ? st.outcomes.finished.length : null,
+    ...viewState(),
+    // The page's last refusal (an op it couldn't apply, a view it couldn't draw or remove), so the agent that asked learns why: the drive
+    // answer only says the op was recorded.
+    ...(/^Not (applied|shown|removed): /.test(st.narration) ? { refused: st.narration } : {}),
     // The finished read stops at 500 rows across this machine: a count that may be short says so.
     ...(st.outcomes?.ok && st.outcomes.complete === false ? { finishedCapped: true } : {}),
   };
@@ -684,7 +802,9 @@ window.observatory = {
   // The drive channel starts listening at once, beside the first read, not after it: the SDK's first poll adopts whatever op is already
   // there as "before this page" and never applies it, so on a busy machine (a first round of 5-10 s) an agent's op sent just after
   // the page opened was recorded, acknowledged and then silently never applied.
-  refresh().then(reportFocus);
+  refresh()
+    .then(() => readSky())
+    .then(reportFocus);
   try {
     const { driveSurface } = await import("/signal.js");
     driveSurface({
@@ -695,6 +815,7 @@ window.observatory = {
         } catch (e) {
           st.narration = `Not applied: ${e.message}`;
           drawNarration();
+          reportFocus();
           throw e;
         }
       },
