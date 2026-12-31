@@ -1,0 +1,24 @@
+{
+  "manifest_version": 1,
+  "id": "contacts",
+  "name": "Contacts",
+  "summary": "The people who matter to you, who's going quiet, and what to say.",
+  "readme": "README.md",
+  "category": "studio",
+  "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
+  "surface": {
+    "entry": "app/contacts.html",
+    "path": "/surfaces/contacts.html",
+    "glyph": "☺",
+    "icon": "account",
+    "hint": "the people who matter to you; the agent beside it notices who's going quiet"
+  },
+  "calls": {
+    "/api/contacts/list": { "required": true },
+    "/api/contacts/change": { "required": true }
+  },
+  "_focus_note": "The page also posts /api/focus and polls /api/drive, which the Studio runtime itself serves, so they aren't listed in calls{}. It names the picked person in the header's crumb, which the drawer shows as \"You're on …\".",
+  "skills": ["skills/contacts"],
+  "vendor": ["contacts", "theme16", "kit"],
+  "provider": { "package": "@openrig/studio-contacts", "required": true }
+}

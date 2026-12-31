@@ -1,0 +1,581 @@
+/* Context Architect's layout over the kit (theme16/kit-app.css first). Dark only, like the kit. A gap is the kit's wait colour and
+   carries the word "Gap" too, so colour is never the only cue; a diff's lines carry their - and + as well as their colour. */
+:root {
+  --ca-gap: var(--or-wait, #e5c07b);
+  --ca-ok: var(--or-ok, #a6d189);
+  --ca-del: #e06c75;
+  --ca-add: var(--or-ok, #a6d189);
+}
+body {
+  padding: 0;
+}
+main {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+}
+.ca-head {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ca-head h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.ca-head select {
+  font: inherit;
+  background: var(--or-panel);
+  color: var(--or-text);
+  border: 1px solid var(--or-line);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.ca-lead,
+.ca-note {
+  color: var(--or-muted);
+  font-size: var(--or-meta-size, 13px);
+}
+.ca-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 16px;
+}
+.ca-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ca-row {
+  text-align: left;
+  font: inherit;
+  color: var(--or-text);
+  background: var(--or-panel);
+  border: 1px solid var(--or-line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+}
+.ca-row.on {
+  border-color: var(--or-signal);
+  background: var(--or-raised);
+}
+.ca-row .ca-sub {
+  grid-column: 1 / -1;
+}
+.ca-name {
+  font-weight: 600;
+}
+.ca-sub {
+  color: var(--or-muted);
+  font-size: var(--or-meta-size, 13px);
+  margin: 0;
+}
+.ca-state {
+  font-size: var(--or-meta-size, 13px);
+  color: var(--or-muted);
+}
+.ca-state.gap {
+  color: var(--ca-gap);
+}
+.ca-state.ok {
+  color: var(--ca-ok);
+}
+.ca-teamhead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ca-agenthead {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.ca-agenthead h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.ca-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.ca-split.has-pane {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.ca-pane:empty {
+  display: none;
+}
+.ca-pane {
+  position: sticky;
+  top: 12px;
+  align-self: start;
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+}
+.ca-back {
+  display: none;
+  margin: 0 0 6px;
+}
+.ca-group summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-weight: 600;
+}
+.ca-group ol {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+}
+.ca-piece {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 2.6em minmax(0, 1fr);
+  gap: 0 8px;
+  text-align: left;
+  font: inherit;
+  color: var(--or-text);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--or-line);
+  padding: 6px 4px;
+  cursor: pointer;
+}
+.ca-piece.on {
+  background: var(--or-raised);
+}
+.ca-piece.gap .ca-order {
+  color: var(--ca-gap);
+}
+.ca-piece .ca-from {
+  grid-column: 2;
+}
+.ca-mark {
+  color: var(--ca-gap);
+  font-size: var(--or-meta-size, 13px);
+}
+.ca-text .gap {
+  background: color-mix(in srgb, var(--ca-gap) 22%, transparent);
+  outline: 1px solid var(--ca-gap);
+}
+.ca-findings {
+  list-style: none;
+  padding: 0;
+}
+@media (max-width: 940px) {
+  .ca-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ca-agents {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .ca-row {
+    min-width: 170px;
+  }
+  .ca-split.has-pane {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ca-split.has-pane .ca-list {
+    display: none;
+  }
+  .ca-back {
+    display: inline;
+  }
+  .ca-pane {
+    position: static;
+    max-height: none;
+  }
+}
+.ca-btn {
+  font: inherit;
+  background: var(--or-raised);
+  color: var(--or-text);
+  border: 1px solid var(--or-line);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.ca-btn:hover {
+  border-color: var(--or-signal);
+}
+.ca-link {
+  font: inherit;
+  font-size: var(--or-meta-size, 13px);
+  color: var(--or-signal);
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-left: 8px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.ca-order,
+.ca-from {
+  color: var(--or-muted);
+  font-size: var(--or-meta-size, 13px);
+}
+.ca-text,
+.ca-diff {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--or-panel);
+  border: 1px solid var(--or-line);
+  border-radius: 6px;
+  padding: 10px;
+  margin: 4px 0 10px;
+  font-size: 12.5px;
+  max-height: 22em;
+  overflow: auto;
+}
+.ca-diff .del {
+  color: var(--ca-del);
+}
+.ca-diff .add {
+  color: var(--ca-add);
+}
+.ca-gapline {
+  color: var(--ca-gap);
+}
+.ca-headline {
+  font-weight: 600;
+}
+.ca-seatcheck ul {
+  list-style: none;
+  padding: 0;
+}
+.ca-finding {
+  border-left: 3px solid var(--or-line);
+  padding: 4px 0 4px 10px;
+  margin: 8px 0;
+}
+.ca-finding.gap {
+  border-left-color: var(--ca-gap);
+}
+.ca-finding.on {
+  background: var(--or-raised);
+}
+.ca-effect,
+.ca-said {
+  font-size: var(--or-meta-size, 13px);
+  color: var(--or-text-2);
+}
+dialog {
+  background: var(--or-panel);
+  color: var(--or-text);
+  border: 1px solid var(--or-line);
+  border-radius: 10px;
+}
+dialog label {
+  display: block;
+  margin: 6px 0;
+}
+
+/* The Roads view: one lit road at a time, the whole map below it; labels never under 16 px. */
+.ca-tabs {
+  display: flex;
+  gap: 8px;
+}
+.ca-tabs [role="tab"] {
+  font: inherit;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 4px 16px;
+  cursor: pointer;
+}
+.ca-tabs [role="tab"][aria-selected="true"] {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.ca-roadbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 16px 0 8px;
+}
+.ca-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  flex: 1;
+  min-width: 280px;
+}
+.ca-ask input {
+  flex: 1;
+  min-width: 200px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.ca-pick > summary {
+  box-shadow: inset 0 0 0 1px var(--or-line);
+  border-radius: 4px;
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 9px 14px;
+}
+.ca-pick .or-menu-panel button .muted {
+  margin-left: 8px;
+}
+.ca-go {
+  font: 600 14px/20px var(--or-sans, inherit);
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--or-signal);
+  color: var(--or-on-signal, #111);
+  cursor: pointer;
+}
+.ca-go:focus-visible {
+  outline: var(--or-focus);
+  outline-offset: 2px;
+}
+.ca-try {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--or-muted);
+}
+.ca-try-q {
+  font: inherit;
+  color: var(--or-text);
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-left: 12px;
+  text-decoration: underline;
+  text-decoration-color: var(--or-muted);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ca-verdict {
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 600;
+  margin: 24px 0 4px;
+}
+.ca-verdict:empty {
+  display: none;
+}
+.ca-why {
+  color: var(--or-muted);
+  margin: 0;
+}
+.ca-ride {
+  margin: 16px 0 8px;
+}
+.ca-ride svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.ca-verdict {
+  scroll-margin-top: 16px;
+}
+.ca-verdict:focus {
+  outline: none;
+}
+.ca-verdict:focus-visible {
+  outline: var(--or-focus);
+  outline-offset: 4px;
+}
+.ca-roadcap {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--or-muted);
+}
+.ca-build .ca-diff {
+  font:
+    14px/22px SFMono-Regular,
+    ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  margin: 8px 0;
+}
+.ca-build .ca-diff .del {
+  text-decoration: line-through;
+}
+/* Touch targets of 40 px or more: the tabs, the try-one questions and the folded lists. */
+.ca-tabs [role="tab"] {
+  min-height: 44px;
+}
+.ca-try-q {
+  min-height: 40px;
+}
+#road-more summary,
+.ca-lists summary {
+  padding: 10px 0;
+}
+.ca-quote:empty {
+  display: none;
+}
+.ca-quote {
+  font:
+    14px/24px SFMono-Regular,
+    ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  background: var(--or-terminal, var(--or-panel));
+  border-radius: 4px;
+  padding: 12px 16px;
+  margin: 8px 0 28px;
+  overflow-wrap: anywhere;
+}
+.ca-quote mark {
+  background: none;
+  color: var(--or-signal);
+}
+.ca-reach {
+  padding-top: 20px;
+  box-shadow: inset 0 1px 0 var(--or-line);
+}
+.ca-reach h3 {
+  font-size: 18px;
+  margin: 0;
+}
+.ca-places {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px 16px;
+  margin: 16px 0;
+}
+.ca-place {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  font-size: 14px;
+  line-height: 20px;
+}
+.ca-place svg {
+  width: 150px;
+  height: 150px;
+}
+.ca-place b {
+  font:
+    14px/20px SFMono-Regular,
+    ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+}
+.ca-place span {
+  color: var(--or-muted);
+}
+#road-more summary,
+.ca-lists summary {
+  cursor: pointer;
+  color: var(--or-muted);
+}
+.ca-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 16px;
+}
+.ca-lists ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.ca-lists code {
+  font-size: 14px;
+}
+@media (max-width: 700px) {
+  .ca-places {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ca-place svg {
+    width: 120px;
+    height: 120px;
+  }
+  .ca-verdict {
+    font-size: 23px;
+    line-height: 32px;
+  }
+  .ca-go {
+    width: 100%;
+  }
+}
+
+.ca-build:empty {
+  display: none;
+}
+.ca-build {
+  margin: 8px 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ca-build h2 {
+  font-size: 18px;
+  margin: 0 0 4px;
+}
+.ca-build input {
+  width: 100%;
+  box-sizing: border-box;
+  font:
+    16px/24px SFMono-Regular,
+    ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+/* "Build me the roads": the proposed roads, one per row, each with its box, where it goes, the line, and why. */
+.ca-many {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+.ca-many-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.ca-many-item label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+}
+.ca-build .ca-many-item input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex: none;
+}
+.ca-many-item .ca-diff {
+  overflow-wrap: anywhere;
+}
+.ca-many-item p {
+  margin: 4px 0 0 30px;
+}
+.ca-many-item.refused {
+  opacity: 0.7;
+}
+.ca-many-item.refused label {
+  cursor: default;
+}

@@ -1402,6 +1402,38 @@ test("queued mid-turn: a message Claude queued mid-turn is the person's turn, on
   );
   assert.ok(n);
 });
+test("Claude Code's compaction summary is its own context, never the person's words: native kind context", async () => {
+  const S = "original-conversation-build";
+  const rows = queuedRows(S);
+  // The real shape (Claude Code 2.1.358): a user row Claude Code writes when a session continues after running out of context.
+  rows.push({
+    sessionId: S,
+    isSidechain: false,
+    type: "user",
+    uuid: "c-summary",
+    parentUuid: "q-dur",
+    promptId: "p-summary",
+    isVisibleInTranscriptOnly: true,
+    isCompactSummary: true,
+    userType: "external",
+    timestamp: "2026-11-29T18:30:00.000Z",
+    message: {
+      role: "user",
+      content:
+        "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. Primary Request and Intent: ...",
+    },
+  });
+  const { out } = await readClaude(rows);
+  const summary = out.messages.find((m) =>
+    /being continued from a previous conversation/.test(m.text ?? ""),
+  );
+  assert.ok(!summary || summary.native?.kind === "context", JSON.stringify(summary?.native));
+  const users = out.messages
+    .filter((m) => m.from === "user" && m.native?.kind !== "context")
+    .map((m) => m.text);
+  assert.ok(!users.some((t) => /being continued/.test(t)), "never a person's turn");
+  assert.ok(users.includes("Run a long command, then say ONE."), "the person's own words stay");
+});
 test("queued mid-turn: only a human queued_command on this conversation counts", async () => {
   const S = "original-conversation-build";
   for (const change of [

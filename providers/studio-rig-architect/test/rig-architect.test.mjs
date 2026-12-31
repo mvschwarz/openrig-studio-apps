@@ -156,6 +156,88 @@ test("teamToSpec: RigSpec 0.2 with each agent's folder as path:, cwd and profile
   assert.match(teamToSpec({ ...t, edges: [] }, dirs), /edges: \[\]\n$/);
 });
 
+test("labels: a team's and a seat's readable names come from the rig spec, go back into the spec a team starts from (the team's only where Core takes it), and are checked", () => {
+  const dirs = new Map(
+    agentRows.map((a) => [a.name, a.resolvedSourcePath.replace(/\/agent\.yaml$/, "")]),
+  );
+  const t = team();
+  t.label = "Build and check";
+  t.pods[0].members[0].label = "Builder";
+  const y = teamToSpec(t, dirs);
+  // The team's label goes in only where Core takes a top-level label (its library reports one); a seat's label always does.
+  assert.match(
+    teamToSpec(t, dirs, ".", { rigLabel: true }),
+    /^version: "0\.2"\nname: "pr-review-notes"\nlabel: "Build and check"\n/,
+  );
+  assert.match(y, /^version: "0\.2"\nname: "pr-review-notes"\n(?!label:)/);
+  assert.ok(!/^label:/m.test(y), "no team label in the written spec");
+  assert.match(
+    y,
+    new RegExp(`- id: "${t.pods[0].members[0].id}"\\n {8}label: "Builder"\\n {8}agent_ref:`),
+  );
+  assert.ok(!teamToSpec(team(), dirs).includes('label: "Build'), "no label, none written");
+  const agents = new Set(agentRows.map((a) => a.name));
+  assert.deepEqual(teamProblems(t, agents), []);
+  assert.ok(
+    teamProblems({ ...t, label: "x".repeat(61) }, agents).some((m) => /team's label/.test(m)),
+  );
+  const bad = team();
+  bad.pods[0].members[0].label = 7;
+  assert.ok(teamProblems(bad, agents).some((m) => /label must be text/.test(m)));
+  // From the library: the spec's own labels, and a card's "from" reads the team's label.
+  const drawn = rigAsTeam(
+    {
+      name: "starter",
+      label: " Build and check ",
+      summary: "S.",
+      file: `${LIB}/rigs/launch/starter/rig.yaml`,
+      pods: [
+        {
+          id: "dev",
+          label: "Project",
+          members: [
+            { id: "build", label: "Builder", agentRef: "local:x", runtime: "claude-code" },
+            { id: "review", agentRef: "local:y", runtime: "codex" },
+          ],
+        },
+      ],
+    },
+    [],
+  );
+  assert.equal(drawn.label, "Build and check");
+  assert.deepEqual(
+    drawn.pods[0].members.map((m) => [m.label, m.from]),
+    [
+      ["Builder", "Build and check"],
+      [undefined, "Build and check"],
+    ],
+  );
+  assert.equal(
+    rigAsTeam({ name: "starter", pods: [] }, []).label,
+    undefined,
+    "a spec without a label draws none",
+  );
+  // A long label is cut at a character boundary: an emoji at the limit is dropped whole, never left as a lone surrogate.
+  const long = "a".repeat(59) + "\u{1F600}";
+  const cut = rigAsTeam(
+    {
+      name: "starter",
+      label: long,
+      pods: [
+        {
+          id: "dev",
+          members: [{ id: "build", label: long, agentRef: "local:x", runtime: "claude-code" }],
+        },
+      ],
+    },
+    [],
+  );
+  for (const label of [cut.label, cut.pods[0].members[0].label]) {
+    assert.equal(label.isWellFormed(), true);
+    assert.equal(label, "a".repeat(59));
+  }
+});
+
 test("memberDir resolves a rig member's agent the way Core does; oneLine takes a spec's first sentence without its lead", () => {
   assert.equal(
     memberDir(

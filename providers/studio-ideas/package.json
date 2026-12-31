@@ -1,0 +1,8 @@
+{
+  "name": "@openrig/studio-ideas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Ideas' provider: your ideas, their groups and connections, and the talk they came from, kept as plain files on this machine."
+}

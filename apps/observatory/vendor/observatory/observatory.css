@@ -8,6 +8,11 @@
   --obs-O: #f2a679;
   --obs-C: #e0601c;
   --obs-working: var(--or-ok, #a6d189);
+  /* The shared charts (vendor/charts/charts.css) draw each class in Observatory's own colour here. */
+  --chart-P: var(--obs-P);
+  --chart-C: var(--obs-C);
+  --chart-O: var(--obs-O);
+  --chart-H: var(--obs-H);
   --obs-waiting: var(--or-wait, #e5c07b);
   --obs-idle: var(--or-ready, #8fb2d6);
   --obs-off: var(--or-off, #6f6d66);
@@ -247,8 +252,11 @@ main {
   font-size: 15px;
   line-height: 22px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 .obs-axisrow {
   border-top: 0;

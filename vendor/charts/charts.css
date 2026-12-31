@@ -1,0 +1,328 @@
+/* The charts' own look, for any app that draws with vendor/charts (bars.mjs, chart.mjs): every class they draw, with a colour for every
+   measure, so a chart is never a black or invisible shape. An app restyles it with the --chart-* variables, or with its own rules after
+   this sheet. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0. */
+:root {
+  --chart-work: #6e6e69;
+  --chart-talk: #62a8e6;
+  --chart-P: #93bf85;
+  --chart-C: #62a8e6;
+  --chart-O: #f2a679;
+  --chart-H: #b8b5ad;
+  --chart-text: var(--or-text, #e8e6df);
+  --chart-muted: var(--or-muted, #8d8a82);
+  --chart-line: var(--or-line, #2b2d29);
+  --chart-panel: var(--or-panel, #191b18);
+  --chart-bg: var(--or-bg, #121311);
+}
+.obs-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.obs-grid {
+  stroke: var(--chart-line);
+  stroke-width: 1;
+}
+.obs-grid.base {
+  stroke: var(--chart-muted);
+}
+.obs-xtick {
+  stroke: var(--chart-muted);
+}
+.obs-tick {
+  fill: var(--chart-muted);
+  font-size: 12px;
+}
+.obs-axis-title {
+  fill: var(--chart-text);
+  font-size: 12.5px;
+}
+.obs-unmeasured {
+  fill: var(--chart-muted);
+  font-size: 12px;
+}
+/* Every line has a stroke, the first four their own colours; a measure's class (k-*) colours it by what it measures. */
+.obs-line {
+  fill: none;
+  stroke: var(--chart-muted);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.obs-pt {
+  stroke-width: 2;
+  fill: var(--chart-muted);
+  stroke: var(--chart-muted);
+}
+.obs-line.t0 {
+  stroke: var(--chart-C);
+}
+.obs-line.t1 {
+  stroke: var(--chart-O);
+}
+.obs-line.t2 {
+  stroke: var(--chart-P);
+}
+.obs-line.t3 {
+  stroke: var(--chart-H);
+}
+.obs-pt.t0 {
+  stroke: var(--chart-C);
+  fill: var(--chart-C);
+}
+.obs-pt.t1 {
+  stroke: var(--chart-O);
+  fill: var(--chart-O);
+}
+.obs-pt.t2 {
+  stroke: var(--chart-P);
+  fill: var(--chart-P);
+}
+.obs-pt.t3 {
+  stroke: var(--chart-H);
+  fill: var(--chart-H);
+}
+.obs-line.k-P,
+.obs-pt.k-P {
+  stroke: var(--chart-P);
+}
+.obs-line.k-C,
+.obs-pt.k-C {
+  stroke: var(--chart-C);
+}
+.obs-line.k-O,
+.obs-pt.k-O {
+  stroke: var(--chart-O);
+}
+.obs-line.k-H,
+.obs-pt.k-H {
+  stroke: var(--chart-H);
+}
+.obs-line.k-T,
+.obs-pt.k-T {
+  stroke: var(--chart-talk);
+}
+.obs-line.k-W,
+.obs-pt.k-W {
+  stroke: var(--chart-work);
+}
+.obs-pt.k-P {
+  fill: var(--chart-P);
+}
+.obs-pt.k-C {
+  fill: var(--chart-C);
+}
+.obs-pt.k-O {
+  fill: var(--chart-O);
+}
+.obs-pt.k-H {
+  fill: var(--chart-H);
+}
+.obs-pt.k-T {
+  fill: var(--chart-talk);
+}
+.obs-pt.k-W {
+  fill: var(--chart-work);
+}
+/* A period still filling is a hollow point. */
+.obs-pt.partial {
+  fill: var(--chart-panel);
+}
+.obs-area {
+  stroke: none;
+  opacity: 0.16;
+  fill: var(--chart-muted);
+}
+.obs-area.k-P {
+  fill: var(--chart-P);
+}
+.obs-area.k-C {
+  fill: var(--chart-C);
+}
+.obs-area.k-O {
+  fill: var(--chart-O);
+}
+.obs-area.k-H {
+  fill: var(--chart-H);
+}
+.obs-area.k-T {
+  fill: var(--chart-talk);
+}
+.obs-area.k-W {
+  fill: var(--chart-work);
+}
+/* Lines named on the chart: at their ends, or one line's name at its start and its turns in plain text. */
+.obs-direct {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--chart-text);
+}
+.obs-direct.k-P {
+  fill: var(--chart-P);
+}
+.obs-direct.k-C {
+  fill: var(--chart-C);
+}
+.obs-direct.k-O {
+  fill: var(--chart-O);
+}
+.obs-direct.k-H {
+  fill: var(--chart-H);
+}
+.obs-direct.k-T {
+  fill: var(--chart-talk);
+}
+.obs-direct.k-W {
+  fill: var(--chart-work);
+}
+.obs-direct.start {
+  font-size: 16px;
+}
+.obs-direct.turn {
+  font-size: 15px;
+  fill: var(--chart-text);
+}
+.obs-direct.turn.part,
+.obs-direct.partwords {
+  fill: var(--chart-muted);
+}
+.obs-direct.partwords {
+  font-size: 12px;
+  font-weight: 400;
+}
+.obs-chart.direct .obs-pt:not(.end) {
+  opacity: 0;
+}
+.obs-chart.direct .obs-pt.end {
+  r: 6px;
+}
+.obs-chart.direct .obs-line {
+  stroke-width: 3;
+}
+.obs-line.part {
+  stroke-dasharray: 3 6;
+}
+.obs-half-line {
+  stroke: var(--chart-muted);
+  stroke-dasharray: 2 5;
+}
+/* Bars: each measure's colour as a fill; the half line drawn over them; a period still filling dimmed. */
+.obs-bar {
+  fill: var(--chart-muted);
+}
+.obs-bar.k-P {
+  fill: var(--chart-P);
+}
+.obs-bar.k-C {
+  fill: var(--chart-C);
+}
+.obs-bar.k-O {
+  fill: var(--chart-O);
+}
+.obs-bar.k-H {
+  fill: var(--chart-H);
+}
+.obs-bar.k-T {
+  fill: var(--chart-talk);
+}
+.obs-bar.k-W {
+  fill: var(--chart-work);
+}
+.obs-bar.partial {
+  opacity: 0.6;
+}
+.obs-bar-value {
+  fill: var(--chart-bg);
+  font-size: 11px;
+  font-weight: 600;
+}
+.obs-bar-value.end {
+  fill: var(--chart-text);
+}
+.obs-bar-sofar {
+  fill: var(--chart-bg);
+  font-size: 10px;
+}
+/* A label wider than its bar: the text colour, haloed in the background's, so it reads on the bar and off it. */
+.obs-bar-value.wide,
+.obs-bar-sofar.wide {
+  fill: var(--chart-text);
+  stroke: var(--chart-bg);
+  stroke-width: 3px;
+  paint-order: stroke;
+  stroke-linejoin: round;
+}
+.obs-half {
+  stroke: var(--chart-text);
+  stroke-width: 2;
+  stroke-dasharray: 8 6;
+  opacity: 0.85;
+}
+.obs-legend-words {
+  fill: var(--chart-text);
+  font-size: 13px;
+}
+.obs-mark {
+  stroke: var(--chart-text);
+  stroke-dasharray: 2 4;
+}
+.obs-mark-dot {
+  fill: var(--chart-text);
+}
+.obs-mark-words {
+  fill: var(--chart-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.obs-seat-dot {
+  fill: var(--chart-O);
+}
+
+/* The key beside a line chart, and the values table under it (chart.mjs legend() and valuesTable()). */
+.obs-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--chart-muted);
+}
+.obs-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.obs-values summary {
+  cursor: pointer;
+  color: var(--chart-muted);
+  font-size: 12px;
+}
+.obs-scroll {
+  overflow-x: auto;
+}
+.obs-values table {
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.obs-values th,
+.obs-values td {
+  padding: 2px 10px 2px 0;
+  text-align: left;
+  white-space: nowrap;
+}
+.obs-legend .t0 i {
+  background: var(--chart-C);
+}
+.obs-legend .t1 i {
+  background: var(--chart-O);
+}
+.obs-legend .t2 i {
+  background: var(--chart-P);
+}
+.obs-legend .t3 i {
+  background: var(--chart-H);
+}

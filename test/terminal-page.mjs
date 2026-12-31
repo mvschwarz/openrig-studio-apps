@@ -145,10 +145,13 @@ export async function runPage(fetchFor, { hash = "" } = {}) {
   });
   ctx.window = ctx;
   ctx.T = T;
-  const src = HTML.match(/<script type="module">([\s\S]*?)<\/script>/)[1].replace(
-    /^import \* as T from .*$/m,
-    "",
-  );
+  const src = HTML.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+    .replace(/^import \* as T from .*$/m, "")
+    // A Studio that serves its agents itself (the place's paths): Core's own agents view (core-panes.js) never opens here.
+    .replace(
+      /^import \{ coreStudioHere, mountCorePanes, unmountCorePanes \} from .*$/m,
+      "const coreStudioHere = async () => false, mountCorePanes = () => {}, unmountCorePanes = () => {};",
+    );
   await vm.runInContext(`(async () => { ${src} })()`, ctx);
   const settle = async () => {
     for (let k = 0; k < 20; k++) await new Promise((r) => setImmediate(r));
