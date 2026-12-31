@@ -34,6 +34,7 @@
       "rig-architect",
       "observatory",
       "context-architect",
+      "ideas",
       "contacts"
     ]
   },
@@ -52,6 +53,7 @@
     "apps/rig-architect/",
     "apps/observatory/",
     "apps/context-architect/",
+    "apps/ideas/",
     "apps/contacts/",
     "providers/lib/",
     "providers/studio-rig-architect/",
@@ -62,6 +64,7 @@
     "providers/studio-secrets/",
     "providers/studio-observatory/",
     "providers/studio-context-architect/",
+    "providers/studio-ideas/",
     "providers/studio-contacts/",
     "!**/test/",
     "!**/*.test.mjs",

@@ -24,6 +24,13 @@
     "/api/context-architect/road/propose-many",
     "/api/context-architect/road/gain",
     "/api/context-architect/road/apply-many",
-    "/api/context-architect/road/undo-many"
+    "/api/context-architect/road/undo-many",
+    "/api/context-architect/architect",
+    "/api/context-architect/architect/list",
+    "/api/context-architect/architect/start",
+    "/api/context-architect/architect/look",
+    "/api/context-architect/architect/report",
+    "/api/context-architect/architect/roads",
+    "/api/context-architect/architect/list/done"
   ]
 }

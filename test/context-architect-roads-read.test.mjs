@@ -125,6 +125,11 @@ test("one agent's roads: the summary, a road stop by stop, and a search", async 
     guide.stops.map((x) => x.title),
     ["builder", "Acme", "How we send messages"],
   );
+  // A pointer is written in the previous file, not in the destination beside it.
+  // The architect must be able to quote the source file and line without guessing.
+  for (let i = 1; i < guide.stops.length; i++) {
+    assert.equal(guide.stops[i].via.from, guide.stops[i - 1].file);
+  }
   const hits = Roads.find(v, "send messages");
   assert.equal(hits.hits[0].title, "How we send messages");
   assert.equal(hits.hits[0].step, 2);

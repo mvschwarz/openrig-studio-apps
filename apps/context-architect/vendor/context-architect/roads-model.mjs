@@ -96,6 +96,7 @@ export const ROAD_WORDS = Object.freeze({
   manyBy: {
     app: "Found by Context Architect. Untick any you don't want.",
     agent: "Proposed by the agent beside this app. Untick any you don't want.",
+    architect: "Proposed by the architect. Untick any you don't want.",
   },
   manyAt: (file, line) => `${file}, line ${line}`,
   // null is the end; 0 is before the first line (the provider takes both).
@@ -107,10 +108,40 @@ export const ROAD_WORDS = Object.freeze({
         : `${file}, after line ${line}`,
   manyBrings: (n) => (n === 1 ? "brings 1 file" : `brings ${n} files`),
   manyFixes: "fixes a sign that points nowhere",
+  manyAsk: "tells this agent how to reach the architect",
   manyAdd: (n) => (n === 1 ? "Add 1 road" : `Add ${n} roads`),
   manyAdded: (n, gained) =>
     `Added ${n === 1 ? "1 road" : `${n} roads`}. ${gained === 1 ? "1 more file is" : `${gained} more files are`} on this agent's map.`,
   manyRefused: (file, why) => `${file}: ${why}`,
+  // The architect: the app's own agent, which any agent asks where something is, or tells a road looks broken.
+  archAbsent:
+    "The architect keeps this team's map right. Any agent can ask it where something is, or tell it a road looks broken.",
+  archStopped: "The architect is stopped.",
+  archStart: "Start the architect",
+  archStarting: "The architect is starting…",
+  archFailed: (why) => `The architect didn't start: ${why}`,
+  archRunning: "The architect is running.",
+  archAsk: (seat) => `Any agent can ask it: rig send ${seat} "<your question>".`,
+  archNeeds: {
+    "sign-in": "It's waiting for a sign-in in its conversation.",
+    prompt: "It's waiting at a prompt in its conversation.",
+  },
+  archLast: (line) => `Last walk: ${line}`,
+  archLook: "Look now",
+  archAsked: "Asked. Its report shows here when it's done.",
+  archAlready: "It's already looking.",
+  archList: (n) =>
+    n === 1
+      ? "The architect proposes 1 road for this agent."
+      : `The architect proposes ${n} roads for this agent.`,
+  archListFor: (n, who) =>
+    `The architect proposes ${n === 1 ? "1 road" : `${n} roads`} for ${who}.`,
+  archReview: "Review them",
+  archOpen: "Open it",
+  archListGone: "That list is done already. The card shows what's left.",
+  manyNoneWritten:
+    "Nothing was written. Check the roads again to propose them against the files as they are now.",
+  archListsUnread: "The architect's lists couldn't be read just now. They're kept as they are.",
   // The agent sent a list while the person reviews one: kept until they close this one.
   manyHeld:
     "The agent beside this app sent another list. It shows here once you add these roads or choose Not now.",
