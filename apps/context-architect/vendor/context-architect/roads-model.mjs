@@ -138,6 +138,9 @@ export const ROAD_WORDS = Object.freeze({
     `The architect proposes ${n === 1 ? "1 road" : `${n} roads`} for ${who}.`,
   archReview: "Review them",
   archOpen: "Open it",
+  archListGone: "That list is done already. The card shows what's left.",
+  manyNoneWritten:
+    "Nothing was written. Check the roads again to propose them against the files as they are now.",
   archListsUnread: "The architect's lists couldn't be read just now. They're kept as they are.",
   // The agent sent a list while the person reviews one: kept until they close this one.
   manyHeld:

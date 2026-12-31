@@ -28,6 +28,7 @@
     </div>
     <p id="road-try" class="ca-try"></p>
     <section id="road-architect" class="ca-architect" aria-live="polite"></section>
+    <p id="road-architect-said" class="muted" aria-live="polite"></p>
     <p id="road-lead" class="ca-lead" aria-live="polite">Reading your team…</p>
     <section id="road-many" class="ca-build" aria-live="polite"></section>
     <h2 id="road-verdict" class="ca-verdict" aria-live="polite" tabindex="-1"></h2>
@@ -62,13 +63,13 @@
   </form>
 </dialog>
 <script type="module">
-  import { start } from "/vendor/context-architect/roads-view.mjs?v=d8545618499d9fa641654ae32f04ec2bbb4eaa03ecf1154227480533d8063444";
+  import { start } from "/vendor/context-architect/roads-view.mjs?v=d83d148f86fa5d3183d9998ac3e6742e5489f94071dc3c16097ebc2be96bd991";
   const tabs = [["tab-roads", "roads"], ["tab-told", "told"]];
   for (const [t, p] of tabs) document.getElementById(t).addEventListener("click", () => {
     for (const [t2, p2] of tabs) { document.getElementById(t2).setAttribute("aria-selected", String(t2 === t)); document.getElementById(p2).hidden = p2 !== p; }
   });
   start();
 </script>
-<script type="module" src="/vendor/context-architect/context-architect.mjs?v=75d7d452cd4e09892c8e57932a2f0d5e783e9da75dff6f39d3fd9217a9813e4e"></script>
+<script type="module" src="/vendor/context-architect/context-architect.mjs?v=1446ab322a1e9411f81a963e22e07f24ae22a99159ceba901f385e06242795be"></script>
 </body>
 </html>

@@ -261,6 +261,11 @@ test("a Build reads the files as they are now, not a read from a minute ago", ()
     server.slice(at, at + 700),
     /forgetRoads\(JSON\.stringify\(rq\.query\)\)[^]*gaps\(await readRoads\(rq\.query\), \{ ask: await askOn\(\) \}\)/,
   );
+  // The architect's list is checked on a store of its own, so its checks never push a person's open review out of theirs.
+  assert.match(
+    server,
+    /const m = v\.ok \? new Proposals\(\)\.proposeMany\(v, kept\.list\.roads\) : v;/,
+  );
   // Fresh means both caches: the minute-long read and the shared promise a second reader would get.
   const forget = server.slice(
     server.indexOf("function forgetRoads"),
@@ -610,4 +615,33 @@ test("while the architect runs, the gaps say how to reach it, once, at the end o
     gaps(await s.read(), { ask: true }).roads.some((r) => r.kind === "ask"),
     false,
   );
+});
+
+test("the road to the architect goes only where propose takes it: into a startup file really inside the project, and only ever added", async () => {
+  const s = await setup();
+  const P = new Proposals();
+  const line = ASK_ROAD(ARCHITECT_SEAT);
+  const text = fs.readFileSync(s.first, "utf8");
+  // A startup file linked to a file outside the project: not offered (red before: offered, then refused by propose).
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ca-outside-"));
+  fs.writeFileSync(path.join(outside, "CLAUDE.md"), text);
+  fs.rmSync(s.first);
+  fs.symlinkSync(path.join(outside, "CLAUDE.md"), s.first);
+  assert.equal(
+    gaps(await s.read(), { ask: true }).roads.some((r) => r.kind === "ask"),
+    false,
+  );
+  // Linked to a file inside the project: offered, and propose takes it.
+  const inner = path.join(path.dirname(s.first), "..", "..", "docs", "builder-start.md");
+  fs.writeFileSync(inner, text);
+  fs.rmSync(s.first);
+  fs.symlinkSync(inner, s.first);
+  const ask = gaps(await s.read(), { ask: true }).roads.find((r) => r.kind === "ask");
+  assert.ok(ask, "offered into a startup file linked inside the project");
+  assert.equal(P.propose(await s.read(), asked(ask)).ok, true);
+  // In place of another line, it's refused (red before: it replaced a road and said it brought nothing).
+  const over = P.propose(await s.read(), { file: s.first, replaceLine: 3, text: line });
+  assert.equal(over.ok, false);
+  assert.match(over.detail, /added, never put in place of another line/);
+  fs.rmSync(outside, { recursive: true, force: true });
 });

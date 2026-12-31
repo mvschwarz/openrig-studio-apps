@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { appAgent, appAgentRuntime, sharedDirOf } from "../lib/app-agent.mjs";
 import { rigJson } from "../lib/local-daemon.mjs";
+import { SESSION } from "./context-read.mjs";
 
 export const ARCHITECT_RIG = "context-architect";
 /** Once a day; the first walk comes a full day after it starts (Look now asks at once). */
@@ -56,11 +57,12 @@ export const architectDir = (env = process.env) =>
     ".architect",
   );
 
-const SESSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// A seat's session as the rest of the provider takes it (context-read.mjs), and a report's bare seat name with the same first part.
+const SEAT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const names = (xs) =>
   (Array.isArray(xs) ? xs : [])
     .map(String)
-    .filter((x) => SESSION.test(x) || /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(x))
+    .filter((x) => SESSION.test(x) || SEAT_NAME.test(x))
     .slice(0, 50);
 
 /** A report as the architect sends it, kept to what the page shows: whose maps it walked, whose it proposed roads for, and its line. */
@@ -73,6 +75,26 @@ export function cleanReport(body, at) {
 
 /** The most roads one list from the architect carries (as "Build me the roads"). */
 export const LIST_MAX = 60;
+
+/** A saved entry is one agent's list as setList keeps it: its session (the key), an id, and its roads, each with a file, a line to
+ *  write and a whole-number place (or none, for the end). @param {string} session @param {any} l */
+const savedList = (session, l) =>
+  !!l &&
+  typeof l === "object" &&
+  l.session === session &&
+  SESSION.test(session) &&
+  typeof l.id === "string" &&
+  !!l.id &&
+  Array.isArray(l.roads) &&
+  l.roads.length > 0 &&
+  l.roads.every(
+    (r) =>
+      !!r &&
+      typeof r.file === "string" &&
+      typeof r.text === "string" &&
+      (r.afterLine === null || (Number.isInteger(r.afterLine) && r.afterLine >= 0)) &&
+      (r.replaceLine === null || (Number.isInteger(r.replaceLine) && r.replaceLine >= 1)),
+  );
 
 /**
  * The architect's lists, one per agent: the roads it proposes for that agent, kept as it sent them (never as checked proposals: those
@@ -93,7 +115,9 @@ export function architectLists(dir) {
     }
     try {
       const all = JSON.parse(text);
-      return all && typeof all === "object" && !Array.isArray(all) ? all : null;
+      if (!all || typeof all !== "object" || Array.isArray(all)) return null;
+      // Every entry is one agent's list as setList keeps it; one that isn't makes the file unknown, never half-read or rewritten.
+      return Object.entries(all).every(([session, l]) => savedList(session, l)) ? all : null;
     } catch {
       return null;
     }
@@ -158,6 +182,10 @@ export function cleanList(body, at) {
     text: String(r?.text ?? ""),
     why: typeof r?.why === "string" ? r.why.trim().slice(0, 240) : "",
   }));
+  // A line is a whole number, as a road's check takes it (after 0 or more, replace 1 or more): NaN, Infinity or 2.5 would save as
+  // null and read back as "at the end", so such a list isn't kept. null still means the end.
+  const line = (n, least) => n === null || (Number.isInteger(n) && n >= least);
+  if (!roads.every((r) => line(r.afterLine, 0) && line(r.replaceLine, 1))) return null;
   const asker =
     typeof body?.for === "string" && SESSION.test(body.for.trim()) ? body.for.trim() : null;
   return { at, session, roads, ...(asker ? { for: asker } : {}) };

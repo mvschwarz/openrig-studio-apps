@@ -320,7 +320,9 @@ const server = http.createServer(async (req, res) => {
         }
         const rq = roadQuery(new URLSearchParams({ session: kept.list.session }));
         const v = rq.ok ? await readRoads(rq.query) : rq;
-        const m = v.ok ? proposals.proposeMany(v, kept.list.roads) : v;
+        // Checked on a store of its own: this answer is for the architect, and its checks never take a place in the person's
+        // proposals (a few big lists would push out a review they have open).
+        const m = v.ok ? new Proposals().proposeMany(v, kept.list.roads) : v;
         return send(res, 200, {
           ok: true,
           list: {
