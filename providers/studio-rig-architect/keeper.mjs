@@ -43,6 +43,9 @@ const architect = appAgent({
   example: "/api/rig-architect/running",
 });
 
+/** The architect as the shared runtime runs it (../lib/app-agent.mjs): its app, rig, seat and how it's prepared. */
+export const architectAgent = architect;
+
 /** The architect's agent spec: its role and skill (copied beside it), Core's shared resources by path. */
 export const agentYaml = architect.agentYaml;
 /** The architect's rig: one seat, working in its own folder, with its daily wake declared on the rig (so it follows up and down). */

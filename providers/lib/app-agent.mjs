@@ -215,8 +215,9 @@ export const START_HELD_MS = 15 * 60_000;
 /** How long after a Look now a second one answers that it's already looking. */
 export const LOOK_HELD_MS = 5 * 60_000;
 
-/** How a start process ended, from its log: null while it runs; { ok } or { ok: false, why } once `rig up` answered. */
-export function endedOf(logFile) {
+/** How a start process ended, from its log: null while it runs; { ok } or { ok: false, why } once `rig up` answered. `fallback` is
+ *  the why when rig up gave none (an app says what it started). */
+export function endedOf(logFile, fallback = "OpenRig couldn't start this agent.") {
   let text;
   try {
     text = fs.readFileSync(logFile, "utf8");
@@ -238,7 +239,8 @@ export function endedOf(logFile) {
   const why =
     (typeof e === "string" ? e : typeof e?.fact === "string" ? e.fact : null) ??
     (answer?.errors ?? []).find((x) => typeof x === "string") ??
-    "OpenRig couldn't start this agent.";
+    fallback;
+  // partial: the rig is up and some seats wait on the person; it isn't a start that failed.
   return {
     ok: false,
     ...(answer?.status === "partial" ? { partial: true } : {}),
@@ -246,19 +248,16 @@ export function endedOf(logFile) {
   };
 }
 
-/** `rig <args>` (an up) as its own process (it outlives the provider), its answer and exit code appended to the log. */
-export function startDetached({ args, log, cwd, env }) {
+/** `rig <args>` (an up) as its own process (it outlives the provider), its answer and exit code appended to the log. `label` names
+ *  the process in a process list. */
+export function startDetached({ args, log, cwd, env, label = "app-agent-start" }) {
   const out = fs.openSync(log, "w", 0o600);
-  const child = spawn(
-    "/bin/sh",
-    ["-c", 'rig "$@"; printf "\\nEXIT %s\\n" "$?"', "app-agent-start", ...args],
-    {
-      cwd,
-      env,
-      detached: true,
-      stdio: ["ignore", out, out],
-    },
-  );
+  const child = spawn("/bin/sh", ["-c", 'rig "$@"; printf "\\nEXIT %s\\n" "$?"', label, ...args], {
+    cwd,
+    env,
+    detached: true,
+    stdio: ["ignore", out, out],
+  });
   // A launch that fails (no /bin/sh, too many open files) is said in the log as a failed end, never an uncaught error that takes the
   // provider down, nor a log left empty that reads as still starting.
   child.on("error", (err) => {
@@ -275,12 +274,22 @@ export function startDetached({ args, log, cwd, env }) {
   fs.closeSync(out);
 }
 
+/** What the runtime says about an app's agent, in an app's words when it gives its own (`words`). @param {string} app */
+export const agentWords = (app) => ({
+  starting: `${app}'s agent is already starting.`,
+  startHere: `Start it from the ${app} page in this Studio.`,
+  noSpecs: "OpenRig's agent specs couldn't be found here, so the agent can't be made.",
+  noFiles: "The agent's files couldn't be written.",
+  notRunning: `${app}'s agent isn't running. Start it first.`,
+  unreachable: `${app}'s agent couldn't be reached just now.`,
+});
+
 /**
  * An app's own agent as it runs: whether it's absent, starting, running or stopped (and why a Start failed, and whether its seat waits
  * at a prompt or a sign-in), its one-at-a-time start by the person's click, Look now, and its reports.
  * @param {{ agent: ReturnType<typeof appAgent>, dir: string, sharedDir: () => Promise<string | null>, lookMessage: (studio: string | null) => string,
  *   cleanReport: (body: any, at: string) => any, rig?: typeof rigJson, env?: any, now?: () => number, start?: typeof startDetached,
- *   team?: typeof liveTeam }} o
+ *   team?: typeof liveTeam, ended?: typeof endedOf, words?: Partial<ReturnType<typeof agentWords>> }} o
  */
 export function appAgentRuntime({
   agent,
@@ -293,12 +302,14 @@ export function appAgentRuntime({
   now = () => Date.now(),
   start = startDetached,
   team = liveTeam,
+  ended: endedFrom = endedOf,
+  words = {},
 }) {
   const log = path.join(dir, "start.log");
   const startedFile = path.join(dir, "started.json");
-  const name = agent.app;
+  const w = { ...agentWords(agent.app), ...words };
   function begun() {
-    const ended = endedOf(log);
+    const ended = endedFrom(log);
     if (ended) return { ended };
     try {
       return { starting: now() - fs.statSync(log).mtimeMs < START_HELD_MS };
@@ -359,23 +370,16 @@ export function appAgentRuntime({
     const now0 = await state();
     if (!now0.ok) return now0;
     if (now0.state === "running") return { ok: true, status: 200, started: false, ...now0 };
-    if (now0.state === "starting")
-      return { ok: false, status: 409, why: `${name}'s agent is already starting.` };
+    if (now0.state === "starting") return { ok: false, status: 409, why: w.starting };
     const studio = studioOf(host, env.STUDIO_ALLOWED_ORIGINS);
-    if (!studio)
-      return { ok: false, status: 400, why: `Start it from the ${name} page in this Studio.` };
+    if (!studio) return { ok: false, status: 400, why: w.startHere };
     const shared = await sharedDir();
-    if (!shared)
-      return {
-        ok: false,
-        status: 503,
-        why: "OpenRig's agent specs couldn't be found here, so the agent can't be made.",
-      };
+    if (!shared) return { ok: false, status: 503, why: w.noSpecs };
     let spec;
     try {
       spec = agent.prepare({ dir, sharedDir: shared, studio });
     } catch {
-      return { ok: false, status: 500, why: "The agent's files couldn't be written." };
+      return { ok: false, status: 500, why: w.noFiles };
     }
     fs.writeFileSync(startedFile, JSON.stringify({ at: new Date(now()).toISOString() }), {
       mode: 0o600,
@@ -397,7 +401,7 @@ export function appAgentRuntime({
     state,
     // Started only by the person's click; `host` is the loopback Host the Studio forwarded the click with.
     start: async (host) => {
-      if (starting) return { ok: false, status: 409, why: `${name}'s agent is already starting.` };
+      if (starting) return { ok: false, status: 409, why: w.starting };
       starting = true;
       try {
         return await startOnce(host);
@@ -405,16 +409,17 @@ export function appAgentRuntime({
         starting = false;
       }
     },
-    // Look now: a message into its conversation, as its regular wake sends; one at a time.
+    // Look now: a message into its conversation, as its regular wake sends; one at a time. A second click within a few minutes of
+    // the last ask answers that it's already looking, but only while that look hasn't reported: once it has, the next click asks again.
     look: async () => {
       if (looking) return { ok: true, status: 200, already: true };
       looking = true;
       try {
         const st = await state();
         if (!st.ok) return st;
-        if (st.state !== "running")
-          return { ok: false, status: 409, why: `${name}'s agent isn't running. Start it first.` };
-        if (now() - lookedAt < LOOK_HELD_MS)
+        if (st.state !== "running") return { ok: false, status: 409, why: w.notRunning };
+        const reportedAt = Date.parse(st.last?.at ?? "") || 0;
+        if (now() - lookedAt < LOOK_HELD_MS && reportedAt < lookedAt)
           return { ok: true, status: 200, already: true, needs: st.needs };
         const r = await rig(
           ["send", agent.seat, lookMessage(studioOf(null, env.STUDIO_ALLOWED_ORIGINS)), "--json"],
@@ -423,7 +428,7 @@ export function appAgentRuntime({
         if (r.ok) lookedAt = now();
         return r.ok
           ? { ok: true, status: 200, needs: st.needs }
-          : { ok: false, status: 503, why: `${name}'s agent couldn't be reached just now.` };
+          : { ok: false, status: 503, why: w.unreachable };
       } finally {
         looking = false;
       }
