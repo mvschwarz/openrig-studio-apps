@@ -11,7 +11,7 @@ import {
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=16c6acc61768b9977fc2e2fb96ce6d063d9690cde6ce97abb94a877025537a6e";
+} from "/vendor/context-architect/roads-model.mjs?v=4fbddbf49371094d46a1681d24e1b95d774e30d60f888d5c39297fb02d7730ac";
 import {
   areaSvg,
   routeSvg,
@@ -51,7 +51,9 @@ const postJson = async (path, body) => {
     };
   }
 };
-const say = (r) => (r?.reason === "older-core" ? W.older : r?.detail || "That couldn't be read.");
+// An answer's own words: a road verb's detail, or an architect route's why.
+const say = (r) =>
+  r?.reason === "older-core" ? W.older : r?.detail || r?.why || "That couldn't be read.";
 /** How a stop or a sign is named: its library name or its last folder and name, never a whole path. */
 const nameOf = (x) => (x ? shortLabel(x.label ?? x.file) : "");
 /** The width a picture is drawn at: its box's, else the page's (a page still hidden in a Studio frame measures 0), never a guess. */
@@ -528,11 +530,18 @@ function drawArchitect() {
   $("arch-review")?.addEventListener("click", async () => {
     const agent = st.agent,
       gen = reviewGen;
+    $("road-architect-said").textContent = "";
     const g = await getJson(`${API}/architect/list?session=${encodeURIComponent(agent)}`);
     // The person moved to another agent, or opened another review, while it was read: this list doesn't open over that.
     if (st.agent !== agent || reviewGen !== gen) return;
     if (g.ok && g.list?.session === agent)
-      proposeRoads(g.list.roads, "architect", [], { session: g.list.session, id: g.list.id });
+      return proposeRoads(g.list.roads, "architect", [], {
+        session: g.list.session,
+        id: g.list.id,
+      });
+    // It couldn't be read, or it's done already (Added or Not now in another tab): said below the card, which reads again.
+    $("road-architect-said").textContent = g.ok ? W.archListGone : say(g);
+    readArchitect();
   });
   for (const b of el.querySelectorAll(".arch-open"))
     b.addEventListener("click", async () => {
@@ -720,6 +729,18 @@ async function writeRoads(ids) {
     const again = /** @type {HTMLButtonElement | null} */ ($("many-add"));
     if (again) again.disabled = false;
     return ($("many-said").textContent = say(a));
+  }
+  // Nothing was written (every file changed since, or couldn't be written): the list stays, saved and on screen, with why. Checking it
+  // again (Review, or Build me the roads) proposes it against the files as they are now.
+  if (!a.written.length) {
+    $("many-said").textContent = [
+      W.manyNoneWritten,
+      ...a.refused.map((r) => {
+        const road = review.roads.find((x) => x.id === r.id);
+        return W.manyRefused(shortName(road?.file ?? ""), r.detail);
+      }),
+    ].join(" ");
+    return;
   }
   if (review.by === "architect") architectListDone(review.from);
   const refused = a.refused.map((r) => {

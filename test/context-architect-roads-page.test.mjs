@@ -132,7 +132,7 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
   assert.match(card, /architect\/list\?session=\$\{encodeURIComponent\(agent\)\}/);
   assert.match(
     card,
-    /proposeRoads\(g\.list\.roads, "architect", \[\], \{ session: g\.list\.session, id: g\.list\.id \}\)/,
+    /proposeRoads\(g\.list\.roads, "architect", \[\], \{\s*session: g\.list\.session,\s*id: g\.list\.id,?\s*\}\)/,
   );
   // An Add finishes the list it was pressed for, even if another review opened while it was written, and its result never replaces
   // that review; a list read late doesn't open over another agent or another review.
@@ -152,6 +152,32 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
     /const agent = st\.agent,\s*gen = reviewGen;[\s\S]*if \(st\.agent !== agent \|\| reviewGen !== gen\) return;/,
   );
   assert.match(page, /a\.listsUnread \? `<p class="muted">\$\{esc\(W\.archListsUnread\)\}<\/p>`/);
+  // An architect route's refusal says its why (red before: only a road verb's detail was read, so the page said nothing useful).
+  assert.match(page, /r\?\.detail \|\| r\?\.why \|\| "That couldn't be read\."/);
+  // A list that couldn't be read, or is done already, is said below the card, outside what the card redraws, and the card reads again.
+  assert.match(
+    card,
+    /\$\("road-architect-said"\)\.textContent = g\.ok \? W\.archListGone : say\(g\);\s*readArchitect\(\);/,
+  );
+  assert.match(
+    fs.readFileSync(path.join(V, "..", "..", "app", "context-architect.html"), "utf8"),
+    /<section id="road-architect"[^>]*><\/section>\s*<p id="road-architect-said"/,
+  );
+  // An Add that wrote nothing keeps the list, saved and on screen, and says why: it's finished only by an Add that wrote, or Not now
+  // (red before: a zero-write Add finished the saved list and replaced the review).
+  const add = page.slice(
+    page.indexOf("async function writeRoads"),
+    page.indexOf("const refused = a.refused.map"),
+  );
+  assert.ok(
+    add.indexOf("if (!a.written.length)") > 0 &&
+      add.indexOf("if (!a.written.length)") < add.indexOf("architectListDone(review.from)"),
+  );
+  assert.match(add, /if \(!a\.written\.length\) \{[\s\S]*W\.manyNoneWritten[\s\S]*return;\s*\}/);
+  assert.equal(
+    ROAD_WORDS.manyNoneWritten,
+    "Nothing was written. Check the roads again to propose them against the files as they are now.",
+  );
   assert.match(page, /Object\.assign\(many, \{ roads: m\.roads, by, from \}\)/);
   assert.match(
     page,

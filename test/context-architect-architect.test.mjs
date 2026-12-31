@@ -369,3 +369,81 @@ test("the architect's lists: every agent's stays until it's done, however many; 
   assert.equal(saved(), 1);
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test("the architect's lists take any seat the provider takes, only whole-number lines, and a list file with a bad entry is never read or rewritten", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ca-lists2-"));
+  const a = createArchitect({ rig: async () => ({ ok: true, value: [] }), env: { HOME: home } });
+  const file = path.join(home, ".openrig", "context-architect", ".architect", "lists.json");
+  const road = [{ file: "/p/x.md", text: "y" }];
+  // Seats as long as the rest of the provider takes them (128 before the @; red before: over 64 was refused).
+  for (const n of [65, 128]) {
+    const seat = `${"s".repeat(n)}@acme`;
+    const set = a.setList({ session: seat, roads: road });
+    assert.equal(set.ok, true, `a ${n}-character seat`);
+    assert.equal(a.list(seat).list.id, set.list.id);
+    assert.equal(a.doneList({ session: seat, id: set.list.id }).cleared, true);
+    assert.deepEqual(
+      a.report({ looked: [seat, "s".repeat(n)], proposed: [], line: "ok" }).report.looked,
+      [seat, "s".repeat(n)],
+    );
+  }
+  assert.equal(a.setList({ session: `${"s".repeat(129)}@acme`, roads: road }).status, 400);
+  const before = fs.readFileSync(file, "utf8");
+  // Lines are whole numbers or none (red before: NaN, Infinity and 2.5 were kept, and read back as "at the end").
+  for (const bad of [
+    { afterLine: "x" },
+    { afterLine: "Infinity" },
+    { replaceLine: 2.5 },
+    { replaceLine: 0 },
+    { afterLine: -1 },
+  ]) {
+    assert.equal(
+      a.setList({ session: "dev-a@acme", roads: [{ ...road[0], ...bad }] }).status,
+      400,
+      JSON.stringify(bad),
+    );
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), before, "nothing saved for a bad line");
+  const ok = a.setList({
+    session: "dev-a@acme",
+    roads: [
+      { ...road[0], replaceLine: "3" },
+      { ...road[0], afterLine: null },
+    ],
+  });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(
+    a.list("dev-a@acme").list.roads.map((r) => [r.afterLine, r.replaceLine]),
+    [
+      [null, 3],
+      [null, null],
+    ],
+  );
+  // A file with an entry that isn't a list (null, roads not lists, a line that isn't whole): unknown, so not read, and never rewritten
+  // (red before: the card read a null entry and threw, and the next save wrote over the file).
+  const good = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const spoil of [
+    { ...good, "dev-b@acme": null },
+    { ...good, "dev-b@acme": { session: "dev-b@acme", id: "x", roads: "no" } },
+    {
+      ...good,
+      "dev-b@acme": {
+        session: "dev-b@acme",
+        id: "x",
+        roads: [{ file: "f", text: "t", afterLine: 1.5, replaceLine: null }],
+      },
+    },
+    { ...good, "dev-b@acme": { session: "dev-c@acme", id: "x", roads: road } },
+  ]) {
+    const bytes = JSON.stringify(spoil);
+    fs.writeFileSync(file, bytes);
+    assert.equal(a.list("dev-a@acme").status, 503);
+    assert.equal(a.setList({ session: "dev-new@acme", roads: road }).status, 503);
+    assert.equal(a.doneList({ session: "dev-a@acme", id: ok.list.id }).status, 503);
+    assert.equal(fs.readFileSync(file, "utf8"), bytes);
+  }
+  // A good map of several agents reads as it is.
+  fs.writeFileSync(file, JSON.stringify(good));
+  assert.equal(a.list("dev-a@acme").list.id, ok.list.id);
+  fs.rmSync(home, { recursive: true, force: true });
+});

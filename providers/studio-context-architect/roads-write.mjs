@@ -310,7 +310,9 @@ export function gaps(v, { max = GAPS_MAX, ask = false } = {}) {
   // While the architect runs: how to reach it, at the end of the agent's first file inside the project, once (a file that already names
   // it gets none). It brings no file onto the map; it's how any agent asks where something is, or says a road looks broken.
   if (ask && picked.length < max) {
-    const home = v.start.find((f) => inside(f, v.roots ?? []));
+    // Inside the project where it really is (through any link), as propose checks it: a startup file linked to outside isn't offered.
+    const roots = (v.roots ?? []).map(realPath);
+    const home = v.start.find((f) => inside(realPath(f), roots));
     let text = null;
     try {
       if (home) text = fs.readFileSync(home, "utf8");
@@ -516,6 +518,14 @@ export class Proposals {
     // The one line that leads to no file and is still a road: how to reach the app's own architect (gaps' `ask` road), exactly as
     // written. It brings nothing onto the map, so it isn't weighed with the others.
     const ask = typed === ASK_ROAD(ARCHITECT_SEAT);
+    // It's only ever added: in place of another line it could take a road away while saying it brings nothing.
+    if (ask && replace !== null)
+      return {
+        ok: false,
+        reason: "bad-request",
+        detail:
+          "The line that says how to reach the architect is added, never put in place of another line.",
+      };
     const reaches = ask ? [] : reachesOf(v, from, typed);
     if (!reaches.length && !ask)
       return {
