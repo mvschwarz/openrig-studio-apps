@@ -398,3 +398,33 @@ test("index.md beside the board: one line an idea, rewritten on every change, me
     "# Ideas, one line each (written by the board; don't edit)",
   );
 });
+
+test("an imported calendar day stays a day, while a spoken timestamp keeps its instant", async () => {
+  const root = fresh(),
+    s = store(root);
+  const result = await s.change(
+    [
+      { op: "add-idea", id: "calendar", title: "Share a seed library", saidAt: "2026-03-11" },
+      {
+        op: "add-idea",
+        id: "timed",
+        title: "Open it on Saturdays",
+        saidAt: "2026-03-11T10:30:00-07:00",
+      },
+    ],
+    "agent",
+  );
+  assert.equal(result.ok, true);
+  assert.equal(
+    s.board().ideas[0].saidAt,
+    "2026-03-11",
+    "do not invent midnight for an old note that gives only its day",
+  );
+  assert.equal(s.board().ideas[1].saidAt, "2026-03-11T17:30:00.000Z");
+  assert.match(fs.readFileSync(path.join(root, "index.md"), "utf8"), /calendar · 2026-03-11/);
+  assert.equal(
+    createStore({ root }).board().ideas[0].saidAt,
+    "2026-03-11",
+    "the day survives a fresh reader",
+  );
+});

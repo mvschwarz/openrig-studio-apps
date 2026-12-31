@@ -6,8 +6,11 @@ import { routeSvg } from "./route-svg.mjs";
 export const shown = (board) =>
   (board?.ideas ?? []).filter((i) => i.state !== "merged" && i.state !== "dropped");
 
+const dateOnly = (t) => typeof t === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t);
+// Calendar days from old notes have no time zone or clock time. Timed talk still follows the viewer's local time.
+const dateOf = (t) => new Date(dateOnly(t) ? `${t}T12:00:00` : t);
 const day = (t) => {
-  const d = new Date(t);
+  const d = dateOf(t);
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 };
 export const isToday = (iso, now) => day(iso) === day(now);
@@ -15,8 +18,9 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 /** When it was said: "Today, 10:12", "27 Dec", or "3 Mar 2025" in another year. */
 export function saidWords(iso, now) {
-  const d = new Date(iso);
+  const d = dateOf(iso);
   if (Number.isNaN(d.getTime())) return "";
+  if (isToday(iso, now) && dateOnly(iso)) return "Today";
   if (isToday(iso, now))
     return `Today, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   const base = `${d.getDate()} ${MONTHS[d.getMonth()]}`;

@@ -48,7 +48,11 @@ const text = (v, max) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().
 const longText = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const when = (v, now) => {
   const t = typeof v === "string" || typeof v === "number" ? new Date(v) : null;
-  return t && !Number.isNaN(t.getTime()) ? t.toISOString() : new Date(now).toISOString();
+  if (!t || Number.isNaN(t.getTime())) return new Date(now).toISOString();
+  // An old note can name a day without a clock time; keep that day instead of inventing midnight UTC.
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && t.toISOString().startsWith(v)
+    ? v
+    : t.toISOString();
 };
 
 /** The board store: reads board.json, applies ops in order, all or none, and writes by rename so a reader never sees half a board. */

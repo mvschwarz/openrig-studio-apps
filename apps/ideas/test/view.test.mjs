@@ -8,6 +8,7 @@ import {
   countLine,
   goesWith,
   saidWords,
+  isToday,
   drawn,
   litLink,
   mapOf,
@@ -333,4 +334,34 @@ test("New today shows only with ideas in it (or on an empty board); a group's ci
     { now: NOW },
   ).groups[0];
   assert.ok(long.r <= 260 && long.title.endsWith("…"), `${long.r} ${long.title}`);
+});
+
+test("a date-only old note keeps its calendar day west and east of UTC without inventing a time", () => {
+  const previous = process.env.TZ;
+  try {
+    for (const timezone of ["America/Los_Angeles", "Pacific/Auckland"]) {
+      process.env.TZ = timezone;
+      const now = new Date(2026, 2, 11, 14, 30).getTime();
+      assert.equal(saidWords("2026-03-10", now), "10 Mar", timezone);
+      assert.equal(isToday("2026-03-11", now), true, timezone);
+      assert.equal(saidWords("2026-03-11", now), "Today", "a day-only note has no clock time");
+      const cols = columnsOf(
+        {
+          ideas: [
+            { id: "old", saidAt: "2026-03-10" },
+            { id: "new", saidAt: "2026-03-11" },
+          ],
+        },
+        now,
+      );
+      assert.deepEqual(
+        cols.find((c) => c.today).ideas.map((i) => i.id),
+        ["new"],
+        timezone,
+      );
+    }
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Waits until there's something for the agent that looks after Ideas, then prints it and exits, so an agent that runs this in the
-// background is woken when the person has talked. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+// Waits until there's something for the agent that looks after Ideas, then prints it and exits. Background completion can notify
+// Claude Code; it does not resume an idle Codex conversation. See SKILL.md's Waiting for work section. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 //
 // Usage: node wait.mjs [--studio <url>] [--since <marker>] [--every <seconds>] [--max <minutes>]
 //   Exits 0 printing JSON once talk is waiting ({ "talk": [...] }) or, with --since, once the board's marker moved ({ "changed": true,
