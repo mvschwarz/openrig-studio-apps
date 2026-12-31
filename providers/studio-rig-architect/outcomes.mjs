@@ -30,11 +30,21 @@ export function summarize(signals, days) {
     if (typeof s?.seat !== "string") continue;
     seats[s.seat] = {
       waiting: perDay(s.waiting),
-      blocked: perDay(s.blocked),
+      // Blocked time inside the window only (a row blocked since long before counts its days in the window, not its whole age), so a
+      // 7-day "before" and a 3-day "after" compare fairly. An older reader without it gives the raw age.
+      blocked: perDay({ totalMs: s.blocked?.inWindowMs ?? s.blocked?.totalMs }),
       open: Number(s.open) || 0,
+      // A read cut at its row limit is partial: what it says can't be compared (compare).
+      ...(s.capped ? { capped: true } : {}),
     };
   }
-  return { days: d, seats, handoffs: perDay(signals?.team?.handoffs) };
+  return {
+    days: d,
+    seats,
+    handoffs: perDay(signals?.team?.handoffs),
+    // The team's handoffs come from every seat's read: any capped read leaves them partial.
+    ...(signals?.capped ? { handoffsCapped: true } : {}),
+  };
 }
 
 /** A proposal's `watch`, checked: { measure, seat? } with a seat for waiting and blocked, none for the rig's handoffs. Else null. */
@@ -47,7 +57,11 @@ export function cleanWatch(w, seats = []) {
 
 /** The watched measure per day before and after, and whether it went down (every measure here is time lost, so down is better). */
 export function compare(watch, before, after) {
-  if (!watch || !before || !after) return null;
+  if (!watch || !before || !after || before.missed || after.missed) return null;
+  // A partial read on either side (cut at its row limit) can reverse the direction: no trend, rather than a false one.
+  const partial = (s) =>
+    watch.measure === "handoffs" ? s.handoffsCapped : s.seats?.[watch.seat]?.capped;
+  if (partial(before) || partial(after)) return null;
   const read = (s) =>
     watch.measure === "handoffs" ? s.handoffs : s.seats?.[watch.seat]?.[watch.measure];
   const b = read(before),
@@ -81,10 +95,16 @@ export function effectLine(c, name = (s) => s) {
   return `Since the change, ${what} went from ${perDayWords(c.before)} a day to ${perDayWords(c.after)}.`;
 }
 
-/** When the next read of a change is due, or null: 3 days after it, then 7. */
+/** How long after its day a checkpoint can still be read as that day's: past this, it's missed, never filled from a later window. */
+export const LATE_MS = DAY;
+/** When the next read of a change is due, or null: 3 days after it, then 7. An undone change gets no new reads (its old ones stay).
+ *  -> { days, missed } (missed: the checkpoint's day has passed by more than LATE_MS, so today's window isn't that day's) or null. */
 export function dueRead(version, now) {
+  if (version?.undone) return null;
   const at = Date.parse(version?.at) || 0;
-  for (const d of AFTER_DAYS) if (!version?.[`after${d}`] && now - at >= d * DAY) return d;
+  for (const d of AFTER_DAYS)
+    if (!version?.[`after${d}`] && now - at >= d * DAY)
+      return { days: d, missed: now - at > d * DAY + LATE_MS };
   return null;
 }
 export const watchingUntil = (version) =>

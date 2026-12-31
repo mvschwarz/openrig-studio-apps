@@ -95,7 +95,11 @@ When the wake arrives ("look at the running rigs"):
    that are due (3 and 7 days after a change) and answers each change with `effect`, a plain line ("Since the change, work waiting on
    tester went from 3 h a day to 40 min."), and `change.went` (`down`, `same` or `up`). While `watching` is true, look at that rig first.
    If the number went `up`, tell the person first, in this conversation, before you propose anything else: what changed, what the
-   number did, and that Undo the last change on the page puts it back.
+   number did, and how to put it back. Undo the last change on the page takes back the newest change still in place: when that's this
+   one (no later accepted change in `outcomes` that isn't `undone`), say Undo puts it back. When a later change came after it, name
+   both and say Undo would take back the later one first; let the person choose. A checkpoint listed in `measured.missed` passed with
+   no read (nobody looked that day): say it wasn't measured, never guess from a later read. No `change` with both reads there means
+   a read was partial (a seat's queue past its row limit): say it can't be compared yet.
 2. **Keep the lesson.** Once a change has its 7-day read (`measured.after7`) and you haven't kept a lesson for it, write one line to
    that rig: `POST /api/rig-architect/lesson` with `{ "team": "<rig>", "line": "Second tester (v3): the tester's wait went from 3 h a
    day to 40 min. Worth it when one seat's wait is hours a day." }`. A lesson that has held on two or more rigs goes in once more with

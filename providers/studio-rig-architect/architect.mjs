@@ -52,6 +52,7 @@ import {
   effectLine,
   dueRead,
   watchingUntil,
+  AFTER_DAYS,
   lessons as lessonsIn,
 } from "./outcomes.mjs";
 import { createHash, randomBytes } from "node:crypto";
@@ -560,17 +561,28 @@ export function createRigArchitect({
     for (const v of f.versions()) {
       if (!v.proposal || v.undoes || !v.ok) continue;
       const proposal = f.get(v.proposal) ?? {};
+      // Each checkpoint read on its day (within a day after it); one whose day has passed is kept as missed, never filled from today's
+      // window, which would put a later stretch in its place. An undone change gets no new reads (dueRead).
       let due = dueRead(v, now());
       while (due && v.before) {
-        const s = await queueSignals(name, { days: due }, { run: rig, now });
-        if (!s.ok) break;
-        const after = { at: new Date(now()).toISOString(), ...summarize(s, due) };
-        f.markVersion(v.n, { [`after${due}`]: after });
-        v[`after${due}`] = after;
+        let after;
+        if (due.missed)
+          after = {
+            missed: true,
+            due: new Date((Date.parse(v.at) || 0) + due.days * 86_400_000).toISOString(),
+          };
+        else {
+          const s = await queueSignals(name, { days: due.days }, { run: rig, now });
+          if (!s.ok) break;
+          after = { at: new Date(now()).toISOString(), ...summarize(s, due.days) };
+        }
+        f.markVersion(v.n, { [`after${due.days}`]: after });
+        v[`after${due.days}`] = after;
         due = dueRead(v, now());
       }
       const watch = proposal.reason?.watch ?? null;
-      const latest = v.after7 ?? v.after3 ?? null;
+      const read = (x) => (x && !x.missed ? x : null);
+      const latest = read(v.after7) ?? read(v.after3);
       const c = compare(watch, v.before, latest);
       out.push({
         version: v.n,
@@ -579,7 +591,15 @@ export function createRigArchitect({
         line: proposal.reason?.line ?? "",
         watch,
         undone: !!v.undone,
-        measured: { before: !!v.before, after3: !!v.after3, after7: !!v.after7 },
+        measured: {
+          before: !!v.before,
+          after3: !!read(v.after3),
+          after7: !!read(v.after7),
+          // A checkpoint whose day passed with no read: said as missed, not as measured.
+          ...(v.after3?.missed || v.after7?.missed
+            ? { missed: AFTER_DAYS.filter((d) => v[`after${d}`]?.missed) }
+            : {}),
+        },
         ...(c ? { change: c, effect: effectLine(c, (seat) => seatWords(name, seat)) } : {}),
         watchingUntil: watchingUntil(v),
         watching: !v.undone && now() < Date.parse(watchingUntil(v)),
@@ -604,7 +624,8 @@ export function createRigArchitect({
       return [];
     }
     const out = [];
-    for (const name of names.slice(0, 50)) {
+    // Every rig: each costs only a read of its own files until it has a watch or backups, and a cut-off would miss later rigs for good.
+    for (const name of names) {
       const f = teamFiles(teamsRoot(env), name);
       const v = f.versions().findLast((x) => x.proposal && x.ok && !x.undoes && !x.undone);
       if (!v || now() >= Date.parse(watchingUntil(v))) continue;
@@ -672,10 +693,20 @@ export function createRigArchitect({
     }
   };
   // The architect hears of each handover (or a failure, once) and tells the person (its conversation), as it does a change it watches.
-  const tellArchitect = (text) =>
-    rig(["send", ARCHITECT_SEAT, `${text} Tell the person.`, "--json"], { timeout: 30_000 }).catch(
-      () => null,
-    );
+  // A notice that didn't go is kept and sent again on the next pass: once the work has moved, nothing else would bring it back.
+  const unsent = [];
+  const sendNotice = async (text) => {
+    const r = await rig(["send", ARCHITECT_SEAT, `${text} Tell the person.`, "--json"], {
+      timeout: 30_000,
+    }).catch(() => null);
+    return !!(r?.ok && r.value?.ok !== false);
+  };
+  const tellArchitect = async (text) => {
+    if (!(await sendNotice(text))) unsent.push(text);
+  };
+  const resendNotices = async () => {
+    for (const text of unsent.splice(0)) if (!(await sendNotice(text))) unsent.push(text);
+  };
   /**
    * One pass over every rig with backups. An owner gone (its seat exited, failed or detached, not stopped by the person) for GONE_MS with
    * work waiting has that work moved to its backup, started first if it's down. Work that comes to the owner while it stays gone is moved
@@ -692,6 +723,7 @@ export function createRigArchitect({
     }
   }
   async function watchOnce() {
+    await resendNotices();
     let names;
     try {
       names = fs
@@ -701,22 +733,30 @@ export function createRigArchitect({
     } catch {
       return;
     }
-    for (const name of names.slice(0, 50)) {
+    // Every rig: each costs only a read of its own files until it has a watch or backups, and a cut-off would miss later rigs for good.
+    for (const name of names) {
       const pairs = backupsOf(name);
       if (!pairs.length) continue;
       const live = await liveTeam(name, { run: rig });
       if (!live.ok) continue;
       const backupSeats = new Set(pairs.map((x) => x.backup));
-      // The team runs when any of its own seats isn't offline (a seat Core can't read, "unknown", isn't taken as down).
-      const teamUp = live.seats.some(
-        (x) => !backupSeats.has(seatAddress(name, x)) && x.state?.kind !== "offline",
-      );
+      // Gone: its seat exited, failed or detached. A seat the person stopped on purpose isn't (its work waits for them), nor is a sign-in
+      // hold (the person can fix it), nor any seat of a team that isn't running at all (the team runs when any of its own seats isn't
+      // offline; a seat Core can't read, "unknown", isn't taken as down). Judged again on a fresh read before a start and before a move.
+      const goneIn = (seats, owner) => {
+        const teamUp = seats.some(
+          (x) => !backupSeats.has(seatAddress(name, x)) && x.state?.kind !== "offline",
+        );
+        const o = seats.find((x) => seatAddress(name, x) === owner);
+        return teamUp && !!o && o.state?.kind === "offline" && !o.state?.stopped;
+      };
+      const stillGone = async (owner) => {
+        const fresh = await liveTeam(name, { run: rig });
+        return fresh.ok && goneIn(fresh.seats, owner);
+      };
       for (const { backup, owner, rigId } of pairs) {
-        const o = live.seats.find((x) => seatAddress(name, x) === owner);
         const b = live.seats.find((x) => seatAddress(name, x) === backup);
-        // Gone: its seat exited, failed or detached. A seat the person stopped on purpose isn't (its work waits for them), nor is a
-        // sign-in hold (the person can fix it), nor any seat of a team that isn't running at all.
-        const gone = teamUp && !!o && o.state?.kind === "offline" && !o.state?.stopped;
+        const gone = goneIn(live.seats, owner);
         if (!gone) {
           goneSince.delete(owner);
           holdUntil.delete(owner);
@@ -769,7 +809,7 @@ export function createRigArchitect({
             stage === "start"
               ? `${goneWords}, but its backup couldn't start (${why}), so the work stays with ${who}. ${again}`
               : stage === "none"
-                ? `${goneWords}, but none of it can move to its backup (${why}), so the backup wasn't started. ${again}`
+                ? `${goneWords}, but none of it can move to its backup (${why})${extra.running ? "; the backup is running with nothing to do" : ", so the backup wasn't started"}. ${again}`
                 : `${goneWords}, but it couldn't be moved to its backup (${why})${extra.running ? "; the backup is running with nothing to do" : ""}. ${again}`,
           );
         };
@@ -814,6 +854,8 @@ export function createRigArchitect({
           );
           continue;
         }
+        // The owner may have come back, or the person stopped it or the team, while the plan was read: then nothing starts.
+        if (!(await stillGone(owner))) continue;
         // The backup starts first, so work is never moved to a seat that can't take it. Launch can answer not-ok about its startup
         // prompt ("Input target changed while waiting; no input written") with the seat up and working: what counts is whether it runs.
         let started = false;
@@ -835,6 +877,8 @@ export function createRigArchitect({
           }
           started = true;
         }
+        // And again before the move: a start takes a while.
+        if (!(await stillGone(owner))) continue;
         const reason = `${goneWords}, so Rig Architect moved it to ${who}'s backup.`;
         // Exactly what the dry run showed (its plan): a row that changed since is skipped and reported, never moved blind.
         const planFile = path.join(teamsRoot(env), name, `.move-plan-${process.pid}.json`);
@@ -871,14 +915,22 @@ export function createRigArchitect({
           );
           continue;
         }
-        holdUntil.delete(owner);
-        saidFail.delete(owner);
         // What Core moved: its answer's outcomes (each row "moved", or left as it was), not the list read before the move.
         const count = Array.isArray(moved.value?.outcomes)
           ? moved.value.outcomes.filter((x) => x?.outcome === "moved").length
           : Number(moved.value?.moved ?? moved.value?.movedCount ?? moved.value?.rows?.length) ||
             rows.length;
-        if (!count) continue;
+        // Nothing moved (every row changed since the plan): not a handover. Said once and held like a failure, with whether the backup runs.
+        if (!count) {
+          await fail(
+            "none",
+            "every row changed since Core's plan",
+            started || !isOff(b) ? { running: true } : {},
+          );
+          continue;
+        }
+        holdUntil.delete(owner);
+        saidFail.delete(owner);
         keepMove(name, {
           at: new Date(now()).toISOString(),
           owner,

@@ -536,21 +536,23 @@ test("the architect's card: a start under way elsewhere reads as starting; a fai
 });
 
 test("the architect's card: the rigs it changed this week, watched first, with what the numbers show so far", () => {
-  const now = Date.parse("2027-01-10T12:00:00Z");
+  // Local calendar times, as the card words them (its days are the person's own), so the test means the same in any time zone.
+  const local = (d, h, m = 0) => new Date(2027, 0, d, h, m).toISOString();
+  const now = new Date(2027, 0, 10, 12, 0).getTime();
   const card = architectCard(
     {
       ok: true,
       state: "running",
       seat: "architect-lead@rig-architect",
       last: null,
-      startedAt: "2027-01-01T09:00:00Z",
+      startedAt: local(1, 9),
       watching: [
         {
           team: "crew",
-          since: "2027-01-03T09:00:00Z",
+          since: local(3, 9),
           effect: "Since the change, work waiting on tester went from 3 h a day to 40 min.",
         },
-        { team: "shop", since: "2027-01-10T09:20:00Z" },
+        { team: "shop", since: local(10, 9, 20) },
       ],
     },
     { now },
@@ -722,7 +724,7 @@ test("before Accept, a proposal says what it will be judged by, in the seat's ow
   assert.match(watchNote({ measure: "handoffs" }, team), /how long handed-on work waits/);
   assert.match(
     watchNote({ measure: "waiting", seat: "dev-gone@crew" }, team),
-    /work waiting on gone /,
+    /work waiting on dev-gone /,
   );
   assert.equal(watchNote(null, team), "");
   assert.equal(watchNote({ measure: "speed" }, team), "");
@@ -834,4 +836,15 @@ test("How it's running is Observatory's own view, in its words: it passes Observ
   const none = checkView(runningView("shop", []));
   assert.equal(none.ok, true, none.why);
   assert.equal(none.view.marks, undefined);
+});
+
+test("what a proposal watches names a seat whose pod and member hold dashes", () => {
+  const team = {
+    name: "crew",
+    pods: [{ id: "dev-ops", members: [{ id: "code-review", agent: "qa", label: "Reviewer" }] }],
+  };
+  assert.equal(
+    watchNote({ measure: "waiting", seat: "dev-ops-code-review@crew" }, team),
+    "If you accept, Rig Architect reads work waiting on Reviewer again 3 and 7 days later and tells you what changed.",
+  );
 });

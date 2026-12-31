@@ -106,6 +106,7 @@ test("per seat: how long work waited for it, was blocked and was held, with the 
     count: 1,
     totalMs: 3 * HOUR,
     longest: [{ qitemId: "qitem-f", ms: 3 * HOUR, on: PERSON }],
+    inWindowMs: 3 * HOUR,
     on: [PERSON],
     onTeam: 0,
   });
@@ -837,4 +838,13 @@ test("How it's running: the provider reads the team's effort through its own rig
   assert.ok(args.includes("--buckets") && args[args.indexOf("--buckets") + 1] === "26");
   assert.equal((await a.effort("crew", { since: "last week" })).reason, "bad-request");
   assert.equal((await a.effort("not a rig")).reason, "bad-request");
+});
+
+test("the earliest time of a very large team's rows, without spreading them into one call", () => {
+  const sinceMs = NOW - 7 * 86_400_000;
+  const rows = Array.from({ length: 300_000 }, (_, i) => ({
+    tsCreated: new Date(NOW - (i % 1000) * 60_000).toISOString(),
+  }));
+  rows.push({ tsCreated: new Date(NOW - 2 * 86_400_000).toISOString() });
+  assert.equal(coveredDays({ sinceMs, now: NOW, rows }), 2);
 });

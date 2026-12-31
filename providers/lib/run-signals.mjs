@@ -608,7 +608,8 @@ export function coveredDays({ sinceMs, now, starts = [], rows = [] }) {
     ...starts.map((s) => Date.parse(String(s ?? ""))),
     ...rows.map((r) => Date.parse(String(r?.tsCreated ?? ""))),
   ].filter(Number.isFinite);
-  const first = times.length ? Math.min(...times) : sinceMs;
+  // A reduction, not Math.min(...times): a big team's rows can be more than a call takes as arguments.
+  const first = times.length ? times.reduce((m, t) => (t < m ? t : m), Infinity) : sinceMs;
   const from = Math.max(sinceMs, first);
   return Math.max(1, Math.round(((now - from) / 86_400_000) * 100) / 100);
 }
@@ -649,7 +650,15 @@ export function shapeQueueSignals(
   const seats = new Map();
   const seat = (s) => {
     if (!seats.has(s))
-      seats.set(s, { seat: s, waiting: [], blocked: [], held: [], open: 0, onTeam: 0 });
+      seats.set(s, {
+        seat: s,
+        waiting: [],
+        blocked: [],
+        blockedInWindow: 0,
+        held: [],
+        open: 0,
+        onTeam: 0,
+      });
     return seats.get(s);
   };
   for (const s of seatList) seat(s);
@@ -712,6 +721,8 @@ export function shapeQueueSignals(
     if (r.state === "blocked" && updated !== null) {
       const on = String(r.blockedOn ?? "");
       s.blocked.push({ qitemId: r.qitemId, ms: now - updated, on });
+      // The raw age above stays as it was; this is only the part inside this window, so two windows compare fairly.
+      s.blockedInWindow += now - Math.max(updated, since);
       const who = team.has(on) || person.has(on) ? on : (ownerOf.get(on) ?? "");
       // Blocked on this team's own ask to a person: that ask is counted (below) as the wait on the person, so this row isn't counted again.
       const onOwnAsk = on !== who && askIds.has(on);
@@ -737,6 +748,7 @@ export function shapeQueueSignals(
         held: measure(s.held),
         blocked: {
           ...measure(s.blocked),
+          inWindowMs: s.blockedInWindow,
           on: [...new Set(s.blocked.map((b) => b.on).filter(Boolean))],
           onTeam: s.onTeam,
         },

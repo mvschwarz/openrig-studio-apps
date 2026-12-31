@@ -87,9 +87,9 @@ test("a change's reads come due 3 and then 7 days after it, and it's watched for
   const at = "2027-01-01T00:00:00.000Z",
     t = Date.parse(at);
   assert.equal(dueRead({ at }, t + 2 * DAY), null);
-  assert.equal(dueRead({ at }, t + 3 * DAY), 3);
+  assert.deepEqual(dueRead({ at }, t + 3 * DAY), { days: 3, missed: false });
   assert.equal(dueRead({ at, after3: {} }, t + 5 * DAY), null);
-  assert.equal(dueRead({ at, after3: {} }, t + 7 * DAY), 7);
+  assert.deepEqual(dueRead({ at, after3: {} }, t + 7 * DAY), { days: 7, missed: false });
   assert.equal(dueRead({ at, after3: {}, after7: {} }, t + 30 * DAY), null);
   assert.equal(watchingUntil({ at }), "2027-01-08T00:00:00.000Z");
 });
@@ -128,4 +128,70 @@ test("a rig younger than the window divides by the days it ran, so an unchanged 
   // Never more days than were asked for, and no coveredDays (an older reader) keeps the window asked for.
   assert.equal(summarize({ ...signals(8 * H), coveredDays: 30 }, 7).days, 7);
   assert.equal(summarize(signals(8 * H), 7).days, 7);
+});
+
+test("an undone change gets no new reads; a checkpoint whose day has passed is missed, never filled from a later window", () => {
+  const t = Date.parse("2027-01-01T00:00:00Z"),
+    at = new Date(t).toISOString();
+  assert.equal(dueRead({ at, undone: 4 }, t + 5 * DAY), null, "undone: no new read");
+  assert.deepEqual(
+    dueRead({ at }, t + 3 * DAY + 12 * H),
+    { days: 3, missed: false },
+    "on its day: read",
+  );
+  assert.deepEqual(
+    dueRead({ at }, t + 30 * DAY),
+    { days: 3, missed: true },
+    "a first look on day 30: day 3 is missed",
+  );
+  assert.deepEqual(dueRead({ at, after3: { missed: true } }, t + 30 * DAY), {
+    days: 7,
+    missed: true,
+  });
+  // A missed checkpoint never makes a comparison.
+  const before = summarize(signals(21 * H), 7);
+  assert.equal(
+    compare({ measure: "waiting", seat: "dev-qa@crew" }, before, { missed: true }),
+    null,
+  );
+});
+
+test("blocked time compares only the part inside each window; a capped read leaves the comparison unknown", () => {
+  // A row blocked for 10 days, still blocked: 7 days of it fall in a 7-day window, 3 in a 3-day one: the same 1 day a day.
+  const blocked = (inWindowMs, totalMs) => ({
+    seats: [
+      { seat: "dev-qa@crew", open: 1, waiting: { totalMs: 0 }, blocked: { totalMs, inWindowMs } },
+    ],
+    team: { handoffs: { totalMs: 0 } },
+  });
+  const b = summarize(blocked(7 * DAY, 10 * DAY), 7),
+    a = summarize(blocked(3 * DAY, 10 * DAY), 3);
+  assert.equal(compare({ measure: "blocked", seat: "dev-qa@crew" }, b, a).went, "same");
+  // A capped seat read, before or after: no trend; another seat's or the handoffs' complete reads still compare.
+  const capped = (s) => ({ ...s, seats: s.seats.map((x) => ({ ...x, capped: true })) });
+  const full = signals(21 * H, 7 * H);
+  assert.equal(
+    compare(
+      { measure: "waiting", seat: "dev-qa@crew" },
+      summarize(capped(full), 7),
+      summarize(signals(3 * H), 3),
+    ),
+    null,
+  );
+  assert.equal(
+    compare(
+      { measure: "waiting", seat: "dev-qa@crew" },
+      summarize(full, 7),
+      summarize(capped(signals(3 * H)), 3),
+    ),
+    null,
+  );
+  assert.equal(
+    compare({ measure: "handoffs" }, summarize({ ...full, capped: true }, 7), summarize(full, 7)),
+    null,
+  );
+  assert.ok(
+    compare({ measure: "handoffs" }, summarize(capped(full), 7), summarize(full, 7)),
+    "seat caps alone don't hide handoffs when the team read isn't capped",
+  );
 });

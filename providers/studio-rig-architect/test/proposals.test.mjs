@@ -1327,6 +1327,7 @@ async function backupRig({ launch = "up", move = "ok" } = {}) {
       w.asked.push(["dry-run"]);
       return w.dry();
     }
+    if (args[0] === "seat" && args[1] === "move-work" && args.includes("--dry-run")) w.onDry?.();
     if (args[0] === "seat" && args[1] === "move-work" && args.includes("--dry-run"))
       return {
         ok: true,
@@ -1342,6 +1343,14 @@ async function backupRig({ launch = "up", move = "ok" } = {}) {
       };
     if (args[0] === "seat" && args[1] === "move-work") {
       w.asked.push(args);
+      if (w.move === "skips")
+        return {
+          ok: true,
+          value: {
+            ok: true,
+            outcomes: w.waiting.map((r) => ({ qitemId: r.qitemId, outcome: "skipped" })),
+          },
+        };
       if (w.move !== "ok")
         return { ok: false, answer: { error: "seat move-work: unknown command" } };
       const n = w.waiting.length;
@@ -1351,6 +1360,7 @@ async function backupRig({ launch = "up", move = "ok" } = {}) {
     if (args[0] === "launch") {
       w.asked.push(args);
       if (w.launch !== "up") return { ok: false, answer: { error: "no sign-in for this runtime" } };
+      w.onLaunch?.();
       Object.assign(
         st.live.find((s) => s.logicalId === "backup.dev-qa"),
         { sessionStatus: "running", activityState: { display: "idle" } },
@@ -1359,6 +1369,10 @@ async function backupRig({ launch = "up", move = "ok" } = {}) {
     }
     if (args[0] === "send") {
       w.asked.push(args);
+      if (w.sendFails > 0) {
+        w.sendFails--;
+        return { ok: false, detail: "rig send failed" };
+      }
       return { ok: true, value: { ok: true } };
     }
     return st.rig(args, o);
@@ -1651,4 +1665,85 @@ test("the backup's plan names its sender, as Core requires, and a refusal says C
   const m = (await v.a.architect()).moves;
   assert.equal(m.at(-1).why, "The seat is being moved already.");
   v.done();
+});
+
+test("a backup whose owner this same change removes is refused: it could never take over", () => {
+  const next = withBackup();
+  const removed = {
+    ...next,
+    pods: next.pods.map((p) =>
+      p.id === "dev" ? { ...p, members: p.members.filter((m) => m.id !== "qa") } : p,
+    ),
+  };
+  const r = plan(removed);
+  assert.equal(r.ok, false);
+  assert.match(r.why, /backs up dev\.qa, which this change removes, so it could never take over/);
+  assert.equal(plan(withBackup()).ok, true, "a kept owner is fine");
+});
+
+test("every rig is looked at: a backup rig after fifty others is still watched", async () => {
+  const w = await backupRig();
+  for (let i = 0; i < 55; i++)
+    fs.mkdirSync(
+      path.join(w.home, ".openrig", "rig-architect", `aa-old-${String(i).padStart(2, "0")}`),
+      { recursive: true },
+    );
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  assert.equal(w.count("move-work"), 1, "crew, after 55 others, is checked");
+  w.done();
+});
+
+test("a handover's notice that didn't go is sent again on the next pass, once, with no second handover", async () => {
+  const w = await backupRig();
+  w.sendFails = 1;
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  assert.deepEqual([w.count("move-work"), w.count("send")], [1, 1], "moved, and the notice failed");
+  await w.a.watchBackups();
+  assert.deepEqual([w.count("move-work"), w.count("send")], [1, 2], "sent again, no second move");
+  await w.a.watchBackups();
+  assert.equal(w.count("send"), 2, "once");
+  w.done();
+});
+
+test("an owner back during the plan starts nothing; back during the start moves nothing", async () => {
+  const w = await backupRig();
+  w.qa.sessionStatus = "exited";
+  w.onDry = () =>
+    Object.assign(w.qa, { sessionStatus: "running", activityState: { display: "idle" } });
+  await w.gone(11);
+  assert.deepEqual([w.count("launch"), w.count("move-work")], [0, 0], "back during the plan");
+  w.done();
+
+  const v = await backupRig();
+  v.qa.sessionStatus = "exited";
+  v.onLaunch = () =>
+    Object.assign(v.qa, { sessionStatus: "running", activityState: { display: "idle" } });
+  await v.gone(11);
+  assert.deepEqual([v.count("launch"), v.count("move-work")], [1, 0], "back during the start");
+  v.done();
+});
+
+test("an apply that moves nothing is said once, with the backup running, and held", async () => {
+  const w = await backupRig({ move: "skips" });
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  await w.a.watchBackups();
+  assert.equal(w.count("move-work"), 1, "held, not tried every pass");
+  const m = (await w.a.architect()).moves;
+  assert.deepEqual([m.length, m[0].failed, m[0].running], [1, "none", true]);
+  w.done();
+});
+
+test("a first look long after a change keeps its day-3 and day-7 checkpoints as missed, with no read and no comparison", async () => {
+  const w = await backupRig();
+  const reads = () => w.seq.filter((x) => x === "queue list").length;
+  const before = reads();
+  w.t += 30 * 86_400_000;
+  const o = (await w.a.outcomes("crew")).outcomes.at(-1);
+  assert.equal(reads(), before, "no read for a missed checkpoint");
+  assert.deepEqual(o.measured.missed, [3, 7]);
+  assert.equal(o.change, undefined);
+  w.done();
 });

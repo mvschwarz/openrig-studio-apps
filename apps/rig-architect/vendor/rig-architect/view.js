@@ -467,10 +467,10 @@ export function watchNote(watch, team) {
   if (watch.measure === "handoffs")
     return `If you accept, Rig Architect reads how long handed-on work waits ${after}`;
   if (watch.measure !== "waiting" && watch.measure !== "blocked") return "";
-  const addr = String(watch.seat ?? "").replace(/@.*$/, "");
-  const key = addr.replace("-", ".");
-  const seat = seatsOf(team).find((s) => s.key === key);
-  const who = seat ? seatName(seat) : addr.replace(/^[^-]+-/, "") || "that seat";
+  // Found by its whole address (<pod>-<member>@<rig>), never by splitting at a dash: a pod or member id may hold one.
+  const full = String(watch.seat ?? "");
+  const seat = seatsOf(team).find((s) => `${s.pod}-${s.id}@${team?.name ?? ""}` === full);
+  const who = seat ? seatName(seat) : full.replace(/@.*$/, "") || "that seat";
   const what =
     watch.measure === "waiting" ? `work waiting on ${who}` : `how long ${who} is blocked`;
   return `If you accept, Rig Architect reads ${what} ${after}`;
@@ -673,7 +673,7 @@ export function moveLine(m, now) {
   if (failed === "start")
     return `${when}: ${who} had been offline for 10 minutes with work waiting, but its backup couldn't start${why ? `: ${why}` : ""}. The work stays with ${who}, and Rig Architect tries again in 30 minutes.`;
   if (failed === "none")
-    return `${when}: ${who} had been offline for 10 minutes with work waiting, but none of it can move to its backup${why ? `: ${why}` : ""}. The backup wasn't started, and Rig Architect looks again in 30 minutes.`;
+    return `${when}: ${who} had been offline for 10 minutes with work waiting, but none of it can move to its backup${why ? `: ${why}` : ""}.${m.running ? " The backup is running with nothing to do; it can be stopped." : " The backup wasn't started."} Rig Architect looks again in 30 minutes.`;
   if (failed === "move")
     return `${when}: ${who} had been offline for 10 minutes with work waiting, but its work couldn't be moved to its backup${why ? `: ${why}` : ""}.${m.running ? " The backup is running with nothing to do; it can be stopped." : ""} Rig Architect tries again in 30 minutes.`;
   if (m.already)

@@ -213,6 +213,12 @@ export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
         ok: false,
         why: `${m.label || m.id} backs up ${m.backupFor}, which isn't running in this rig.`,
       };
+    // Its owner must stay too: a backup for a seat this same change removes could never take over.
+    if (m.backupFor && !will.has(m.backupFor))
+      return {
+        ok: false,
+        why: `${m.label || m.id} backs up ${m.backupFor}, which this change removes, so it could never take over. Keep ${m.backupFor}, or leave the backup out.`,
+      };
     if ((m.backupFor && (!standby || nsOf.has(m.pod))) || (standby && !m.backupFor))
       return {
         ok: false,
