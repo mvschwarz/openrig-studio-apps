@@ -171,7 +171,38 @@ test("the page receives a rejection tied to its delivery before sending a correc
   const body = await rejected.json();
   assert.equal(body.rejected, true);
   assert.equal(body.drive, "boot.7");
+  const evidence = await (
+    await fetch(`http://127.0.0.1:${server.address().port}/api/ideas/board`)
+  ).json();
+  assert.equal(evidence.driveRejections?.[0]?.drive, "boot.7");
   const corrected = await send([{ op: "add-idea", id: "herbs", title: "Plant herbs" }], "boot.8");
   assert.equal(corrected.status, 200);
   assert.equal((await corrected.json()).drive, "boot.8");
+});
+
+test("rejection evidence commits without any earlier ops and is idempotent across retries", async (t) => {
+  const { root, store } = fresh(t);
+  const ops = [{ op: "add-idea", id: "herbs", title: "Plant herbs" }, { op: "unknown" }];
+  await store.change(ops, "agent", "", "boot.7");
+  const before = store.board();
+  assert.equal(before.ideas.length, 0);
+  assert.equal(before.driveRejections?.[0]?.drive, "boot.7");
+  await store.change(ops, "agent", "", "boot.7");
+  assert.equal(store.board().marker, before.marker);
+  assert.equal(createStore({ root }).board().driveRejections.length, 1);
+});
+
+test("a rejection whose evidence cannot commit stays an uncertain outcome", async (t) => {
+  const { store } = fresh(t),
+    rename = fs.renameSync;
+  const failure = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === store.file) throw new Error("disk unavailable");
+    return rename(from, to);
+  });
+  await assert.rejects(
+    store.change([{ op: "unknown" }], "agent", "", "boot.7"),
+    /disk unavailable/,
+  );
+  failure.mock.restore();
+  assert.equal((store.board().driveRejections ?? []).length, 0);
 });

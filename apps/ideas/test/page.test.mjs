@@ -4,9 +4,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import os from "node:os";
+import path from "node:path";
+import { createStore } from "../../../providers/studio-ideas/ideas.mjs";
 import * as view from "../vendor/ideas/view.mjs";
 
-function page() {
+function page(options = {}) {
+  let focus = null,
+    focusFailure = "";
   const elements = new Map(),
     listeners = {},
     calls = [],
@@ -83,7 +88,11 @@ function page() {
       let body;
       if (url.startsWith("/api/ideas/board")) {
         if (boardWait) await boardWait;
-        body = readFails ? { ok: false, error: "temporarily unreadable" } : structuredClone(board);
+        body = readFails
+          ? { ok: false, error: "temporarily unreadable" }
+          : options.store
+            ? { ok: true, changed: true, ...options.store.board() }
+            : structuredClone(board);
       } else if (url.startsWith("/api/ideas/talk") && !init?.method)
         body = { ok: true, waiting: structuredClone(waiting) };
       else if (url === "/api/ideas/talk") {
@@ -93,12 +102,18 @@ function page() {
       } else if (url === "/api/ideas/change") {
         posts++;
         const input = JSON.parse(init.body);
-        body = rejectDrive
-          ? { ok: false, rejected: true, drive: input.drive, error: "Unknown op" }
-          : postFails
-            ? { ok: false, error: "write unavailable" }
-            : { ok: true, drive: input.drive, marker: "r1" };
-        if (!postFails && !rejectDrive) {
+        body = options.store
+          ? await options.store.change(input.ops, "agent", input.note, input.drive)
+          : rejectDrive
+            ? { ok: false, rejected: true, drive: input.drive, error: "Unknown op" }
+            : postFails
+              ? { ok: false, error: "write unavailable" }
+              : { ok: true, drive: input.drive, marker: "r1" };
+        if (!options.store && rejectDrive) {
+          board.driveRejections = [{ drive: input.drive, error: "Unknown op" }];
+          board.marker = "r-rejected";
+        }
+        if (!options.store && !postFails && !rejectDrive) {
           board.marker = "r1";
           board.driveApplied = input.drive;
         }
@@ -106,10 +121,15 @@ function page() {
         body = drive
           ? { ok: true, changed: true, marker: `boot.${drive.gen ?? 7}`, op: { gen: 7, ...drive } }
           : { ok: true, changed: false };
-      else body = { ok: true };
+      else if (url === "/api/focus") {
+        if (focusFailure === "transport") throw new Error("focus lost");
+        body = { ok: focusFailure !== "http" };
+        if (body.ok) focus = JSON.parse(init.body);
+      } else body = { ok: true };
       return {
         ok: body.ok,
-        status: body.ok ? 200 : rejectDrive && url === "/api/ideas/change" ? 400 : 503,
+        status:
+          body.status ?? (body.ok ? 200 : rejectDrive && url === "/api/ideas/change" ? 400 : 503),
         json: async () => body,
       };
     },
@@ -125,6 +145,15 @@ function page() {
   );
   return {
     app: context.app,
+    get focus() {
+      return focus;
+    },
+    set focus(v) {
+      focus = v;
+    },
+    set focusFailure(v) {
+      focusFailure = v;
+    },
     element,
     listeners,
     calls,
@@ -330,4 +359,53 @@ test("a confirmed whole-batch rejection is reconciled so a corrected delivery ca
   assert.equal(p.posts, 2);
   assert.equal(p.app.state.driveWhy, "");
   assert.ok(p.calls.some((c) => c.url.includes("applied=8")));
+});
+
+for (const failure of ["transport", "http"])
+  test(`a rejection stays readable when focus ${failure} fails and another app replaces focus`, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ideas-rejection-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const store = createStore({ root }),
+      p = page({ store });
+    await p.app.load();
+    p.focusFailure = failure;
+    p.drive = { op: "change", ops: [{ op: "unknown" }] };
+    await p.app.pollOnce();
+    const rejection = store.board().driveRejections?.find((r) => r.drive === "boot.7");
+    assert.equal(
+      rejection?.drive,
+      "boot.7",
+      "the agent can read durable rejection evidence without a successful focus write",
+    );
+    p.focusFailure = "";
+    p.focus = { surface: "content", view: { mode: "writing" } };
+    const reopened = createStore({ root });
+    assert.equal(reopened.board().driveRejections[0].drive, "boot.7");
+    p.drive = {
+      op: "change",
+      gen: 8,
+      ops: [{ op: "add-idea", id: "herbs", title: "Plant herbs" }],
+    };
+    await p.app.pollOnce();
+    await p.app.pollOnce();
+    assert.equal(store.board().ideas[0].id, "herbs");
+    assert.equal(store.board().driveReceipts.at(-1).drive, "boot.8");
+  });
+
+test("a rejected delivery waits until its persisted evidence can be read", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ideas-rejection-read-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = createStore({ root }),
+    p = page({ store });
+  await p.app.load();
+  p.readFails = true;
+  p.drive = { op: "change", ops: [{ op: "unknown" }] };
+  await p.app.pollOnce();
+  assert.equal(store.board().driveRejections[0].drive, "boot.7");
+  assert.ok(!p.calls.some((c) => c.url.includes("applied=7")));
+  p.readFails = false;
+  await p.app.pollOnce();
+  await p.app.pollOnce();
+  assert.ok(p.calls.some((c) => c.url.includes("applied=7")));
+  assert.equal(store.board().driveRejections.length, 1);
 });

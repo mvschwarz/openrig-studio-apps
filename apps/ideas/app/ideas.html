@@ -302,12 +302,18 @@ async function pollOnce() {
     const op = r.op;
     if (op.op === "change") {
       const committed = state.board.driveApplied === r.marker || (state.board.driveReceipts ?? []).some((receipt) => receipt.drive === r.marker);
-      if (!committed && state.driveRejected?.marker !== r.marker) {
+      const rejected = (state.board.driveRejections ?? []).find((receipt) => receipt.drive === r.marker);
+      if (!committed && !rejected) {
         const done = await api("/api/ideas/change", { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ ops: op.ops, note: typeof op.note === "string" ? op.note : undefined, as: "agent", drive: r.marker }) });
         if (!done.ok && done.status === 400 && done.rejected === true && done.drive === r.marker) {
           state.driveRejected = { marker: r.marker, status: "rejected", error: done.error ?? "Invalid change" };
           state.driveWhy = `The agent's change needs correction: ${state.driveRejected.error}. Nothing from this batch was saved.`;
+          await load();
+          if (!(state.board.driveRejections ?? []).some((receipt) => receipt.drive === r.marker)) {
+            state.driveWhy = "The agent's rejection confirmation couldn't be read yet. The delivery stays pending and will be retried.";
+            draw(); return;
+          }
         } else if (!done.ok || done.drive !== r.marker) {
           state.driveWhy = `The agent's change hasn't saved: ${done.error ?? "the board didn't confirm it"}. It will be retried.`;
           draw(); return;
@@ -315,6 +321,10 @@ async function pollOnce() {
           state.driveRejected = null; state.driveWhy = "";
           await load();
         }
+      }
+      if (rejected) {
+        state.driveRejected = { marker: r.marker, status: "rejected", error: rejected.error };
+        state.driveWhy = `The agent's change needs correction: ${rejected.error}. Nothing from this batch was saved.`;
       }
       if (committed) { state.driveRejected = null; state.driveWhy = ""; }
     } else if (!baseline && gen > applied) {

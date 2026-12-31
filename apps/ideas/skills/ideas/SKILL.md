@@ -34,10 +34,12 @@ applies it, as yours: `rig studio drive ideas '{"op":"change","ops":[...],"note"
 - **If it hasn't landed in about ten seconds, its cause is still unknown.** The page might be closed, reading may have failed, or a
   change may have been refused. Without a confirmed rejection, say "Your change hasn't saved yet. Open Ideas to see its status." Keep the same delivery pending;
   don't send another change over it. The page retries an uncertain write and the provider deduplicates it after commit.
-- **A confirmed validation rejection can be corrected.** Read `rig studio context ideas`: `view.delivery` with `status: "rejected"`,
-  your exact `marker`, and an `error` means the provider confirmed that none of that batch committed. The page says the change needs
-  correction and stops retrying it. Reconcile that rejected attempt, fix its ops, then send a new delivery; later work can follow its
-  matching success receipt. A missing receipt, timeout or transport error is not proof of rejection: keep that delivery pending.
+- **A confirmed validation rejection can be corrected.** Read `GET /api/ideas/board`: a `driveRejections` entry with your exact
+  `drive` marker and its `error` confirms that none of that batch's ops committed. That record is saved with the board and survives
+  reloads or another app replacing focus. Reconcile that rejected attempt, fix its ops, then send a new delivery; later work follows
+  its matching success receipt. Context's `view.delivery` can explain the page's status, but focus is replaceable and is not the proof.
+  A missing receipt, timeout or transport error is not proof of rejection: keep that delivery pending.
+
 
 What the person has open: `rig studio context ideas` (the picked card is `selection[0]`, `{ kind: "idea", id, title }`). A message they
 send you from the drawer also says which card they're on ("…Apps › Ideas › <card title> open").

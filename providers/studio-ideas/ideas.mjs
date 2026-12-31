@@ -151,7 +151,8 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
     },
     change: (ops, by, note, drive) =>
       serial(() => {
-        const b = read();
+        const stored = read();
+        const b = structuredClone(stored);
         // The provider, rather than any one page, decides whether this delivery already committed.
         const delivery = typeof drive === "string" && drive ? drive.slice(0, 120) : null;
         const receipt = delivery && (b.driveReceipts ?? []).find((r) => r.drive === delivery);
@@ -164,13 +165,32 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
             marker: marker(b),
           };
         // A matching validation refusal proves the whole batch was rejected before the atomic commit.
-        const reject = (error, extra = {}) => ({
-          ok: false,
-          status: 400,
-          error,
-          ...extra,
-          ...(delivery ? { rejected: true, drive: delivery } : {}),
-        });
+        const reject = (error, extra = {}) => {
+          if (delivery) {
+            const prior = (stored.driveRejections ?? []).find((r) => r.drive === delivery);
+            if (!prior) {
+              // Keep proof beside the data, independently of a page's last focus publication. Never write partially applied ops.
+              stored.rev += 1;
+              (stored.driveRejections ??= []).push({
+                drive: delivery,
+                error,
+                at: extra.at ?? null,
+                rejectedAt: new Date(now()).toISOString(),
+              });
+              write(stored);
+            }
+          }
+          return {
+            ok: false,
+            status: 400,
+            error,
+            ...extra,
+            ...(delivery ? { rejected: true, drive: delivery } : {}),
+          };
+        };
+        const refused =
+          delivery && (stored.driveRejections ?? []).find((r) => r.drive === delivery);
+        if (refused) return reject(refused.error, { at: refused.at });
         if (!Array.isArray(ops) || !ops.length)
           return reject("Send { ops: [...] }: nothing to change.");
         if (ops.length > MAX_OPS) return reject(`At most ${MAX_OPS} ops at once.`);
