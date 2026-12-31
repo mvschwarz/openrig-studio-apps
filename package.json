@@ -34,7 +34,8 @@
       "rig-architect",
       "observatory",
       "context-architect",
-      "ideas"
+      "ideas",
+      "contacts"
     ]
   },
   "devDependencies": {
@@ -53,6 +54,7 @@
     "apps/observatory/",
     "apps/context-architect/",
     "apps/ideas/",
+    "apps/contacts/",
     "providers/lib/",
     "providers/studio-rig-architect/",
     "providers/studio-host/",
@@ -63,6 +65,7 @@
     "providers/studio-observatory/",
     "providers/studio-context-architect/",
     "providers/studio-ideas/",
+    "providers/studio-contacts/",
     "!**/test/",
     "!**/*.test.mjs",
     "!**/fixtures/",

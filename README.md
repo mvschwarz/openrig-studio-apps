@@ -19,6 +19,7 @@ providers. The shell itself, and the launcher that runs everything, are the Stud
 | **Rig Architect** | Design a team of agents from OpenRig's public rigs on a canvas, then start it on this machine and watch each seat come up. An agent beside the app can draw and change the team for you; starting it is your click. | `studio-rig-architect` |
 | **Terminal** | A terminal on your machine, as your own user, inside the Studio. | none |
 | **Ideas** | Capture words as spoken or typed, then work beside an agent to turn them into cards and connect related ideas. | `studio-ideas` |
+| **Contacts** | Keep track of people, record conversations and remembered facts, and work beside an agent on a useful follow-up. | `studio-contacts` |
 | **Writing** | Posts, scripts and other writing on their way out, as Markdown pieces in a Files folder named `writing`: search and filters, each piece's versions and what changed in words, feedback and decisions in the piece, and an editor that shows Markdown as it will read while the file stays exactly as typed. | `studio-host` |
 
 ### What the npm package carries
@@ -35,6 +36,8 @@ it on with `"observatory"` in both lists, until an OpenRig release turns it on b
 Sign-ins runs a small Python helper, so it needs `python3`; Terminal needs `ttyd`.
 
 The package also carries **Ideas** and `studio-ideas`. Add `"ideas"` to both `apps` and `profileKeep` in `studio.json` to enable it; shipping its files does not change the Studio's default apps.
+
+The package also carries **Contacts** and `studio-contacts`. Add `"contacts"` to both `apps` and `profileKeep` in `studio.json` to enable it; shipping its files does not change the Studio's default apps.
 
 `studio-host` also writes the live state of your OpenRig rig (its seats and open work) for the Studio's own pages. With
 no rig running, or no `rig` command installed, they say so instead of showing an empty team.

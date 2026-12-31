@@ -1,0 +1,8 @@
+{
+  "name": "@openrig/studio-contacts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Contacts' provider: the people who matter to you, when you last talked, and what to remember, kept as plain files on this machine."
+}
