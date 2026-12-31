@@ -7,8 +7,8 @@
 //   Exits 0 printing JSON once the open suggestion asks for other words ({ "reword": { ...suggestion } }) or, with --since, once the
 //   list's marker moved ({ "changed": true, "marker": ... }). Exits 2 after --max minutes (default 60) with { "quiet": true }: run it
 //   again. Exits 1 when Studio can't be found.
-// The Studio's address comes from --studio, else $OPENRIG_STUDIO_URL, else `rig ui open --json` (which opens nothing), asked again each
-// time, because Studio's port can change.
+// The Studio's address comes from --studio, else $OPENRIG_STUDIO_URL, else `rig ui open --json` (which opens nothing), discovered once and asked again
+// after a connection fails, because Studio's port can change.
 import { execFile } from "node:child_process";
 
 const arg = (name, dflt) => {
@@ -32,8 +32,9 @@ const rigUrl = () =>
       }
     });
   });
-const studio = async () =>
-  (arg("studio", "") || process.env.OPENRIG_STUDIO_URL || (await rigUrl())).replace(/\/$/, "");
+const fixed = (arg("studio", "") || process.env.OPENRIG_STUDIO_URL || "").replace(/\/$/, "");
+let found = "";
+const studio = async () => fixed || found || (found = await rigUrl());
 const get = async (base, path) => {
   try {
     const r = await fetch(`${base}${path}`, { cache: "no-store" });
@@ -61,6 +62,7 @@ for (;;) {
     if (l?.ok && l.suggestion?.reword) out(0, { studio: base, reword: l.suggestion });
     if (l?.ok && since && l.marker !== since)
       out(0, { studio: base, changed: true, marker: l.marker });
+    if (!l && !fixed) found = "";
     misses = l ? 0 : misses + 1;
     if (misses >= 5)
       out(1, { error: `Contacts didn't answer at ${base}: is the app installed and on?` });

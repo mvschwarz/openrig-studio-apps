@@ -216,3 +216,48 @@ body {
 .ct-notice-words {
   color: var(--or-text);
 }
+
+/* Manual entries stay outside the refreshing list, so a read never replaces someone's draft. */
+.ct-entry {
+  margin: var(--or-space-3) 0;
+}
+.ct-entry summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.ct-form {
+  display: grid;
+  gap: var(--or-space-3);
+  max-width: 560px;
+  padding: var(--or-space-3) 0;
+}
+.ct-form label {
+  display: grid;
+  gap: var(--or-space-2);
+}
+.ct-form input,
+.ct-form textarea,
+.ct-form select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.ct-form button {
+  justify-self: start;
+  min-height: 44px;
+}
+.ct-help {
+  font-size: var(--or-caption-size);
+  line-height: var(--or-caption-lh);
+  color: var(--or-muted);
+  margin: var(--or-space-2) 0 var(--or-space-4);
+}
+.ct-person-actions {
+  padding: var(--or-space-4) 0;
+  border-bottom: 1px solid var(--or-line);
+}
+.ct-person-actions h2 {
+  font-size: var(--or-body-size);
+  margin: 0;
+}

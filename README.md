@@ -18,6 +18,7 @@ providers. The shell itself, and the launcher that runs everything, are the Stud
 | **Context Architect** | See what each agent of a team was told, piece by piece, and where each piece came from: its startup files, its skills and the team's context. A check finds what doesn't resolve (a path that isn't there, a skill or context ref that doesn't exist, a sample task that wouldn't reach the right skill) and offers each repair as a one-line diff that waits in Needs you; the person's Accept there applies it. It reads through the `rig` command (OpenRig 0.8.5 or later) and never changes a file itself; an agent beside the app can open an agent, a piece or a finding, or run the check. | `studio-context-architect` |
 | **Rig Architect** | Design a team of agents from OpenRig's public rigs on a canvas, then start it on this machine and watch each seat come up. An agent beside the app can draw and change the team for you; starting it is your click. | `studio-rig-architect` |
 | **Terminal** | A terminal on your machine, as your own user, inside the Studio. | none |
+| **Contacts** | Keep track of people, record conversations and remembered facts, and work beside an agent on a useful follow-up. | `studio-contacts` |
 | **Writing** | Posts, scripts and other writing on their way out, as Markdown pieces in a Files folder named `writing`: search and filters, each piece's versions and what changed in words, feedback and decisions in the piece, and an editor that shows Markdown as it will read while the file stays exactly as typed. | `studio-host` |
 
 ### What the npm package carries
@@ -32,6 +33,8 @@ a separate change in OpenRig itself. Until a release has it, a Studio turns Rig 
 `apps` and `profileKeep` lists in `studio.json`. **Observatory** and its provider `studio-observatory` ride the same way: a Studio turns
 it on with `"observatory"` in both lists, until an OpenRig release turns it on by default. **Context Architect** (`studio-context-architect`) rides the same way, with `"context-architect"` in both lists.
 Sign-ins runs a small Python helper, so it needs `python3`; Terminal needs `ttyd`.
+
+The package also carries **Contacts** and `studio-contacts`. Add `"contacts"` to both `apps` and `profileKeep` in `studio.json` to enable it; shipping its files does not change the Studio's default apps.
 
 `studio-host` also writes the live state of your OpenRig rig (its seats and open work) for the Studio's own pages. With
 no rig running, or no `rig` command installed, they say so instead of showing an empty team.

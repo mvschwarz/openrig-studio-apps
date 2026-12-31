@@ -95,7 +95,7 @@ test("a person: added, updated, talked to (lastTalked only moves forward), remem
   );
 });
 
-test("the suggestion: the agent's only, at most one a day, a redo for the same person allowed; copied, reworded or dismissed", async () => {
+test("the suggestion: the agent's only, at most one a day, a requested reword for the same suggestion allowed; copied, reworded or dismissed", async () => {
   const s = store();
   await s.change(
     [
@@ -126,7 +126,7 @@ test("the suggestion: the agent's only, at most one a day, a redo for the same p
   assert.equal(
     (
       await s.change(
-        [{ ...say, draft: "Still on for Saturday? I'll be there.", again: true }],
+        [{ ...say, draft: "Still on for Saturday? I'll be there.", rewordOf: sid }],
         "agent",
       )
     ).ok,
@@ -224,4 +224,100 @@ test("routes: the marker (changed: false when nothing moved), who wrote (the pag
   } finally {
     server.close();
   }
+});
+
+test("rewording requires and consumes the person's request for that exact suggestion", async (t) => {
+  const root = fresh();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const s = store(root),
+    suggestion = {
+      op: "suggest",
+      person: "maya",
+      ask: "Call today?",
+      draft: "Would you like a catch-up?",
+    };
+  await s.change([{ op: "add-person", id: "maya", name: "Maya" }], "person");
+  assert.equal((await s.change([suggestion], "agent")).ok, true);
+  const original = s.list().suggestion.id;
+  assert.equal((await s.change([{ ...suggestion, again: true }], "agent")).ok, false);
+  assert.equal((await s.change([{ ...suggestion, rewordOf: original }], "agent")).ok, false);
+  await s.change([{ op: "answer-suggestion", id: original, outcome: "reworded" }], "person");
+  assert.equal(
+    (await s.change([{ ...suggestion, rewordOf: original, draft: "Free for a call?" }], "agent"))
+      .ok,
+    true,
+  );
+  const replacement = s.list().suggestion;
+  assert.notEqual(replacement.id, original);
+  assert.equal(
+    (await s.change([{ ...suggestion, rewordOf: original, draft: "A late answer" }], "agent")).ok,
+    false,
+  );
+  assert.equal(s.list().suggestion.draft, "Free for a call?");
+  assert.equal((await s.change([{ ...suggestion, again: true }], "agent")).ok, false);
+});
+
+test("a repeated delivery does not duplicate remembered words or conversations after a person changes the list", async (t) => {
+  const root = fresh();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const s = store(root);
+  await s.change([{ op: "add-person", id: "maya", name: "Maya" }], "person");
+  const ops = [
+    { op: "remember", id: "maya", text: "Send the garden plan" },
+    { op: "talked", id: "maya", said: "Walked by the river" },
+  ];
+  await Promise.all([s.change(ops, "agent", "", "boot.1"), s.change(ops, "agent", "", "boot.1")]);
+  await s.change([{ op: "remember", id: "maya", text: "The latest person note" }], "person");
+  await s.change([{ op: "remember", id: "maya", text: "A later delivery" }], "agent", "", "boot.2");
+  const before = s.list().marker;
+  const repeat = await s.change(ops, "agent", "", "boot.1");
+  assert.equal(repeat.already, true);
+  assert.equal(repeat.drive, "boot.1");
+  assert.equal(s.list().marker, before);
+  assert.equal(s.list().people[0].talks.length, 1);
+  assert.equal(s.list().people[0].notes.length, 3);
+});
+
+test("new notes never silently discard an old unresolved fact", async (t) => {
+  const root = fresh();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const s = store(root);
+  await s.change([{ op: "add-person", id: "maya", name: "Maya" }], "person");
+  await s.change(
+    Array.from({ length: 120 }, (_, i) => ({ op: "remember", id: "maya", text: `Fact ${i}` })),
+    "person",
+  );
+  assert.equal(s.list().people[0].notes.length, 120);
+  assert.equal(s.list().people[0].notes[0].text, "Fact 0");
+});
+
+test("HTTP validation identifies a whole rejected delivery and a correction can follow", async (t) => {
+  const root = fresh();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const s = store(root),
+    server = createServer({ store: s });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const send = (ops, drive) =>
+    fetch(`http://127.0.0.1:${server.address().port}/api/contacts/change`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-openrig-studio-page": "1" },
+      body: JSON.stringify({ ops, drive, as: "agent" }),
+    });
+  const rejected = await send(
+    [{ op: "add-person", id: "maya", name: "Maya" }, { op: "unknown" }],
+    "boot.7",
+  );
+  assert.equal(rejected.status, 400);
+  const body = await rejected.json();
+  assert.equal(body.rejected, true);
+  assert.equal(body.drive, "boot.7");
+  const evidence = await (
+    await fetch(`http://127.0.0.1:${server.address().port}/api/contacts/list`)
+  ).json();
+  assert.equal(evidence.driveRejections?.[0]?.drive, "boot.7");
+  assert.equal(s.list().people.length, 0);
+  const corrected = await send([{ op: "add-person", id: "maya", name: "Maya" }], "boot.8");
+  assert.equal(corrected.status, 200);
+  assert.equal((await corrected.json()).drive, "boot.8");
 });

@@ -87,28 +87,61 @@ export function createStore({ root = contactsRoot(), now = () => Date.now() } = 
     },
     change: (ops, by, note, drive) =>
       serial(() => {
+        const stored = read();
+        const l = structuredClone(stored);
+        const delivery = typeof drive === "string" && drive ? drive.slice(0, 120) : null;
+        const receipt = delivery && (l.driveReceipts ?? []).find((r) => r.drive === delivery);
+        if (receipt)
+          return {
+            ok: true,
+            already: true,
+            done: receipt.done,
+            drive: delivery,
+            marker: marker(l),
+          };
+        const reject = (error, extra = {}) => {
+          if (delivery) {
+            const prior = (stored.driveRejections ?? []).find((r) => r.drive === delivery);
+            if (!prior) {
+              // Keep proof beside the data, independently of a page's last focus publication. Never write partially applied ops.
+              stored.rev += 1;
+              (stored.driveRejections ??= []).push({
+                drive: delivery,
+                error,
+                at: extra.at ?? null,
+                rejectedAt: new Date(now()).toISOString(),
+              });
+              write(stored);
+            }
+          }
+          return {
+            ok: false,
+            status: 400,
+            error,
+            ...extra,
+            ...(delivery ? { rejected: true, drive: delivery } : {}),
+          };
+        };
+        const refused =
+          delivery && (stored.driveRejections ?? []).find((r) => r.drive === delivery);
+        if (refused) return reject(refused.error, { at: refused.at });
         if (!Array.isArray(ops) || !ops.length)
-          return { ok: false, status: 400, error: "Send { ops: [...] }: nothing to change." };
-        if (ops.length > MAX_OPS)
-          return { ok: false, status: 400, error: `At most ${MAX_OPS} ops at once.` };
-        const l = read();
+          return reject("Send { ops: [...] }: nothing to change.");
+        if (ops.length > MAX_OPS) return reject(`At most ${MAX_OPS} ops at once.`);
         const done = [];
         for (const [i, op] of ops.entries()) {
           const r = apply(l, op, { by, now: now() });
-          if (!r.ok)
-            return {
-              ok: false,
-              status: 400,
-              error: `Op ${i + 1} (${String(op?.op ?? "?")}): ${r.error}`,
-              at: i,
-            };
+          if (!r.ok) return reject(`Op ${i + 1} (${String(op?.op ?? "?")}): ${r.error}`, { at: i });
           done.push(r.result);
         }
         l.rev += 1;
         if (note) l.note = { text: text(note, 300), by, at: new Date(now()).toISOString() };
-        if (typeof drive === "string" && drive) l.driveApplied = drive.slice(0, 120);
+        if (delivery) {
+          l.driveApplied = delivery;
+          (l.driveReceipts ??= []).push({ drive: delivery, done, marker: marker(l) });
+        }
         write(l);
-        return { ok: true, done, marker: marker(l) };
+        return { ok: true, done, marker: marker(l), ...(delivery ? { drive: delivery } : {}) };
       }),
   };
 }
@@ -179,7 +212,7 @@ export function apply(l, op, { by, now }) {
         at: new Date(now).toISOString(),
         ...(op.on ? { on: when(op.on, now) } : {}),
       };
-      p.notes = [...(p.notes ?? []), n].slice(-100);
+      p.notes = [...(p.notes ?? []), n];
       return { ok: true, result: { id: n.id } };
     }
     case "forget": {
@@ -207,7 +240,16 @@ export function apply(l, op, { by, now }) {
         draft = longText(op.draft, 600),
         why = text(op.why, 300);
       if (!ask || !draft) return { ok: false, error: "a suggestion needs an ask and a draft" };
-      const redo = l.suggestion && l.suggestion.person === p.id && op.again === true;
+      const redo =
+        typeof op.rewordOf === "string" &&
+        l.suggestion?.id === op.rewordOf &&
+        l.suggestion.person === p.id &&
+        l.suggestion.reword === true;
+      if ((op.rewordOf !== undefined || op.again === true) && !redo)
+        return {
+          ok: false,
+          error: "rewording needs the outstanding request's suggestion id in rewordOf",
+        };
       if (!redo && l.lastSuggestedAt && now - Date.parse(l.lastSuggestedAt) < SUGGEST_EVERY_MS)
         return {
           ok: false,
@@ -297,7 +339,14 @@ export function createServer({ store = createStore() } = {}) {
         return send(
           res,
           r.ok ? 200 : (r.status ?? 400),
-          r.ok ? r : { ok: false, error: r.error, at: r.at },
+          r.ok
+            ? r
+            : {
+                ok: false,
+                error: r.error,
+                at: r.at,
+                ...(r.rejected ? { rejected: true, drive: r.drive } : {}),
+              },
         );
       }
       return send(res, url.pathname.startsWith("/api/contacts/") ? 405 : 404, {

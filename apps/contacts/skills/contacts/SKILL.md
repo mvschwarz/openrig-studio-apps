@@ -12,7 +12,7 @@ one thing they could say. They decide, and they send it themselves: **nothing is
 
 ## Where things are
 
-Studio's address: `rig ui open --json` (`url`; it opens nothing). Ask again each time: the port can change.
+Studio's address: `rig ui open --json` (`url`; it opens nothing). Reuse it until a connection fails, then ask again: the port can change.
 
 | read | what it gives |
 |---|---|
@@ -30,8 +30,21 @@ again; after an hour of quiet it exits 2: just run it again.
 
 **Change the list through the page.** Studio takes writes only from its own page, so send your change to the open Contacts page and it
 applies it as yours: `rig studio drive contacts '{"op":"change","ops":[...],"note":"..."}'`. The ops apply in order, all or none. One
-change at a time: send one, wait until the list's `marker` moves, then the next. Studio's answer doesn't mean it landed; the list does.
-When Contacts isn't open, your change waits and lands when they next open it; say so ("It'll be there when you open Contacts").
+change at a time: keep the returned drive `marker` and wait until that exact marker is `driveApplied` or is in the list's
+`driveReceipts` before sending another. An unrelated person write also moves the list marker; that proves nothing about your delivery.
+Studio's answer does not mean it landed. If its outcome is unknown, keep the same delivery pending; the page retries it and the provider
+reuses its committed receipt. A delay or absent receipt is not proof that the page is closed or that a write failed.
+
+For a confirmed whole-batch validation rejection, read `GET /api/contacts/list`: a `driveRejections` entry with your exact `drive`
+marker and its `error` confirms that none of those ops committed. The record is saved with the list and survives reloads or another
+app replacing focus. Reconcile that rejection, correct its ops, and send a new delivery. Context's `view.delivery` explains page status
+but is replaceable, so use the persisted record as proof. Transport errors remain uncertain and must keep their delivery.
+
+
+The person can add someone and record conversations or facts directly in the page without an agent. Respect those entries as their words.
+Remembered facts remain until explicitly forgotten; recent conversation history is a rolling sample of the last 50 entries used to learn
+rhythm. Keep lasting promises and dates in `notes`, not only in that sample.
+
 
 ## When they tell you about someone
 
@@ -59,7 +72,7 @@ remembered date is coming up within a few days, you may suggest **one** thing:
 - The **draft** is in their voice: short, warm, specific to what they told you, ready to paste. No greeting cards.
 - The **why** is one sentence they'd recognise, from a note or a talk.
 - The list refuses a second suggestion within a day. When they press **Say it differently**, the suggestion reads `reword: true`: send
-  a new draft for the same person with `"again": true`.
+  a new draft for that same person with `"rewordOf": "<that suggestion id>"`. The provider requires that outstanding request and consumes it once; a stale reply cannot replace a newer suggestion.
 - **Copy it** means they'll send it themselves. Don't ask whether they did; when they tell you, note the talk.
 
 ## Never

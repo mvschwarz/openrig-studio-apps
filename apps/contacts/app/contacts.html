@@ -8,7 +8,7 @@
      The people who matter to you: who's going quiet, the one thing worth knowing about each, and how long it's been. The agent beside the
      app remembers what you tell it and suggests one thing a day at most, as words you copy; nothing is ever sent from here. -->
 <link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
-<link rel="stylesheet" href="/vendor/contacts/contacts.css?v=bf1cd063433f5adbd1426577946238d3b56a9e70c06af716142ac125c42c3b6d">
+<link rel="stylesheet" href="/vendor/contacts/contacts.css?v=3790be0a454a32ea691f557943ecde2fcfcf39d463fb7b520fbbaa4bf6d6aa21">
 </head>
 <body class="or-app">
 <main class="ct">
@@ -20,8 +20,26 @@
       <button class="or-btn small" type="button" data-view="all" aria-pressed="false">Everyone</button>
     </div>
   </div>
+  <details class="ct-entry" id="person-entry"><summary class="or-btn quiet">Add a person</summary>
+    <form id="add-person" class="ct-form">
+      <label>Name <input class="or-input" id="person-name" autocomplete="off" required></label>
+      <label>Who they are to you <input class="or-input" id="person-who" autocomplete="off"></label>
+      <label>Keep in touch every (days, optional) <input class="or-input" id="person-gap" type="number" min="1" max="3650"></label>
+      <button class="or-btn" id="person-save" type="submit">Add person</button>
+    </form>
+  </details>
+  <p class="ct-help">Add people here, then pick someone to note a conversation or remember something. An agent can help turn your notes into suggestions.</p>
   <p class="ct-notice" id="notice" role="status" hidden></p>
   <section class="ct-sug" id="sug" aria-label="Today's suggestion" hidden></section>
+  <section id="person-actions" class="ct-person-actions" hidden>
+    <h2 id="record-person"></h2>
+    <form id="record" class="ct-form">
+      <label>What to note <select class="or-input" id="record-kind"><option value="talked">We talked</option><option value="remember">Remember something</option></select></label>
+      <label>Your words <textarea class="or-input" id="record-text" rows="3"></textarea></label>
+      <label>Date (optional) <input class="or-input" id="record-date" type="date"></label>
+      <button class="or-btn" id="record-save" type="submit">Save note</button>
+    </form>
+  </section>
   <ul class="ct-list" id="list" aria-label="People"></ul>
 </main>
 <script type="module">
@@ -30,7 +48,7 @@ import { rowsOf, countLine, barOf, sinceWords, lineOf, initials } from "/vendor/
 const SURFACE = "contacts";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const state = { list: null, marker: null, view: "quiet", selected: null, why: "", flash: null, busy: false };
+const state = { list: null, marker: null, view: "quiet", selected: null, why: "", driveWhy: "", driveRejected: null, flash: null, busy: false };
 // A short message after something the person (or the agent) did: it outlives the reload that follows the change, and goes after a while.
 // With words, they're shown and selected, so the person can copy them with the keyboard when the page can't.
 function flash(text, words) {
@@ -60,7 +78,7 @@ function tell() {
     lastHeader = header;
     try { window.parent.postMessage(JSON.parse(header), location.origin); } catch { /* no shell around this page */ }
   }
-  const focus = JSON.stringify({ surface: SURFACE, selection: p ? [{ kind: "person", id: p.id, title: p.name }] : [], view: { mode: state.view }, by: SURFACE });
+  const focus = JSON.stringify({ surface: SURFACE, selection: p ? [{ kind: "person", id: p.id, title: p.name }] : [], view: { mode: state.view, ...(state.driveRejected ? { delivery: state.driveRejected } : {}) }, by: SURFACE });
   if (focus !== lastFocus) {
     lastFocus = focus;
     fetch("/api/focus", { method: "POST", headers: { "content-type": "application/json" }, body: focus }).catch(() => {});
@@ -91,10 +109,12 @@ function draw() {
   for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
   const rows = l ? rowsOf(l, state.view, now) : [];
   $("list").innerHTML = !l ? "" : rows.length ? rows.map((p) => row(p, now)).join("")
-    : `<li class="ct-empty">${l.people.length ? "No one's going quiet. Everyone you keep up with is in Everyone." : "No one yet. Tell the agent beside this app about the people who matter to you: “June runs the pottery studio; we talk every few weeks.”"}</li>`;
+    : `<li class="ct-empty">${l.people.length ? "No one's going quiet. Everyone you keep up with is in Everyone." : "No one yet. Add a person above, or tell the agent beside this app about someone who matters to you."}</li>`;
   const sug = sugCard();
   $("sug").innerHTML = sug; $("sug").hidden = !sug;
-  const note = $("notice"), msg = state.why || state.flash?.text || "";
+  const selected = personOf(state.selected);
+  $("person-actions").hidden = !selected; $("record-person").textContent = selected ? `A note about ${selected.name}` : "";
+  const note = $("notice"), msg = [state.why, state.driveWhy, state.flash?.text].filter(Boolean).join(" ");
   note.textContent = msg; note.hidden = !msg;
   if (!state.why && state.flash?.words) {
     const w = document.createElement("span");
@@ -115,10 +135,13 @@ async function load() {
     if (r.changed !== false) { state.list = r; if (state.selected && !personOf(state.selected)) state.selected = null; }
     state.marker = r.marker ?? state.marker;
   }
-  const key = `${state.marker}|${state.why}`;
+  // Age, warmth and the next relevant fact can change without a file write. Compare their displayed values, not the polling clock.
+  const now = Date.now(), time = (state.list?.people ?? []).map((p) => [sinceWords(p, now), barOf(p, now), lineOf(p, now)]);
+  const key = JSON.stringify([state.marker, state.why, state.driveWhy, state.flash, time, countLine(state.list, now)]);
   if (key !== state.drawn) { state.drawn = key; draw(); }
 }
 async function watch() { await load(); setTimeout(watch, document.hidden ? 5000 : 1500); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) return load(); });
 
 // ---- the person: pick a row, switch views, and answer the suggestion (copy the words; ask for others; not now)
 async function answer(id, outcome) {
@@ -131,50 +154,109 @@ async function copy(words) {
 }
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-view],[data-person],[data-copy],[data-reword],[data-dismiss]");
-  if (!t) return;
+  if (!t || state.busy) return;
   if (t.dataset.view) { state.view = t.dataset.view; return draw(); }
   if (t.dataset.copy) {
     const s = state.list?.suggestion;
     const copied = s ? await copy(s.draft) : false;
     if (copied) flash("Copied. Send it the way you usually talk to them.");
-    else flash("This page couldn't copy. The words are selected: copy them with your keyboard, then send them the way you usually talk to them.", s?.draft);
+    else { flash("This page couldn't copy. The draft stays here: copy the selected words with your keyboard, then send them yourself.", s?.draft); draw(); return; }
     return answer(t.dataset.copy, "copied");
   }
   if (t.dataset.reword) return answer(t.dataset.reword, "reworded");
   if (t.dataset.dismiss) return answer(t.dataset.dismiss, "dismissed");
-  if (t.dataset.person) { state.selected = state.selected === t.dataset.person ? null : t.dataset.person; draw(); }
+  if (t.dataset.person) pickPerson(t.dataset.person);
 });
 document.addEventListener("keydown", (e) => {
   const t = e.target.closest?.("[data-person]");
+  if (e.target.closest?.("button,input,textarea,select,a")) return;
   if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); t.click(); }
+});
+
+// ---- manual notes remain usable without an agent. Drafts stay with their person while someone looks at another row.
+const drafts = new Map();
+function pickPerson(id, toggle = true) {
+  if (state.busy) return;
+  if (state.selected) drafts.set(state.selected, { text: $("record-text").value, kind: $("record-kind").value, date: $("record-date").value });
+  state.selected = toggle && state.selected === id ? null : id;
+  const draft = drafts.get(state.selected);
+  $("record-text").value = draft?.text ?? ""; $("record-kind").value = draft?.kind ?? "talked"; $("record-date").value = draft?.date ?? "";
+  draw();
+  if (toggle && state.selected) $("record-text").focus();
+}
+const controls = ["person-name", "person-who", "person-gap", "person-save", "record-kind", "record-text", "record-date", "record-save"];
+function busy(value) { state.busy = value; for (const id of controls) $(id).disabled = value; }
+$("add-person").addEventListener("submit", async (e) => {
+  e.preventDefault(); if (state.busy) return;
+  const name = $("person-name").value.trim(), who = $("person-who").value.trim(), gap = Number($("person-gap").value);
+  if (!name || name.length > 120 || who.length > 160) { flash(!name ? "Give this person a name." : "Keep the name under 120 characters and who they are under 160. Your words are still here."); draw(); return; }
+  busy(true);
+  try {
+    const r = await change([{ op: "add-person", name, ...(who ? { who } : {}), ...(gap > 0 ? { cadenceDays: gap } : {}) }]);
+    if (!r.ok) { flash(r.error ?? "That person didn't save. Your words are still here."); draw(); return; }
+    if (state.selected) drafts.set(state.selected, { text: $("record-text").value, kind: $("record-kind").value, date: $("record-date").value });
+    state.selected = r.done?.[0]?.id ?? null; state.view = "all";
+    $("record-text").value = ""; $("record-kind").value = "talked"; $("record-date").value = "";
+    for (const id of ["person-name", "person-who", "person-gap"]) $(id).value = "";
+    $("person-entry").open = false; await load();
+  } finally { busy(false); }
+});
+$("record").addEventListener("submit", async (e) => {
+  e.preventDefault(); if (state.busy || !state.selected) return;
+  const owner = state.selected, text = $("record-text").value.trim(), kind = $("record-kind").value, date = $("record-date").value;
+  const limit = kind === "remember" ? 2000 : 400;
+  if (text.length > limit || (kind === "remember" && !text)) { flash(text ? `Keep this ${kind === "remember" ? "note" : "conversation summary"} under ${limit.toLocaleString("en-US")} characters. Your words are still here.` : "Write what you'd like to remember."); draw(); return; }
+  const op = kind === "remember" ? { op: "remember", id: owner, text, ...(date ? { on: date } : {}) }
+    : { op: "talked", id: owner, ...(text ? { said: text } : {}), ...(date ? { at: date } : {}) };
+  busy(true);
+  try {
+    const r = await change([op]);
+    if (!r.ok) { flash(r.error ?? "That note didn't save. Your words are still here."); draw(); return; }
+    drafts.delete(owner); $("record-text").value = ""; $("record-date").value = ""; await load();
+  } finally { busy(false); }
 });
 
 // ---- the agent beside the app: the SDK's drive channel (newest op wins). A change is carried by this page, marked as the agent's (Studio
 // takes writes only from its page); the list remembers the last one it applied, so one sent while the page was closed lands once.
 let driveMarker = null, applied = 0, baseline = true, pollWait = 1000;
 async function pollOnce() {
+  if (!state.list) { await load(); if (!state.list) return; }
   const q = new URLSearchParams({ surface: SURFACE, ...(driveMarker ? { since: driveMarker } : {}), ...(applied ? { applied: String(applied) } : {}) });
   const r = await api(`/api/drive?${q}`);
   if (r.ok && r.changed !== false && r.op) {
-    const gen = Number(r.op.gen) || 0;
-    const pendingChange = r.op.op === "change" && state.list && r.marker && state.list.driveApplied !== r.marker;
-    if ((!baseline && gen > applied) || (baseline && pendingChange)) {
-      const op = r.op;
+    const gen = Number(r.op.gen) || 0, op = r.op;
+    if (op.op === "change") {
+      const committed = state.list.driveApplied === r.marker || (state.list.driveReceipts ?? []).some((receipt) => receipt.drive === r.marker);
+      const rejected = (state.list.driveRejections ?? []).find((receipt) => receipt.drive === r.marker);
+      if (!committed && !rejected) {
+        const done = await change(op.ops, { note: typeof op.note === "string" ? op.note : undefined, as: "agent", drive: r.marker });
+        if (!done.ok && done.status === 400 && done.rejected === true && done.drive === r.marker) {
+          state.driveRejected = { marker: r.marker, status: "rejected", error: done.error ?? "Invalid change" };
+          state.driveWhy = `The agent's change needs correction: ${state.driveRejected.error}. Nothing from this batch was saved.`;
+          await load();
+          if (!(state.list.driveRejections ?? []).some((receipt) => receipt.drive === r.marker)) {
+            state.driveWhy = "The agent's rejection confirmation couldn't be read yet. The delivery stays pending and will be retried.";
+            draw(); return;
+          }
+        } else if (!done.ok || done.drive !== r.marker) {
+          state.driveWhy = `The agent's change hasn't saved: ${done.error ?? "the list didn't confirm it"}. It will be retried.`;
+          draw(); return;
+        } else { state.driveRejected = null; state.driveWhy = ""; await load(); }
+      }
+      if (rejected) {
+        state.driveRejected = { marker: r.marker, status: "rejected", error: rejected.error };
+        state.driveWhy = `The agent's change needs correction: ${rejected.error}. Nothing from this batch was saved.`;
+      }
+      if (committed) { state.driveRejected = null; state.driveWhy = ""; }
+    } else if (!baseline && gen > applied) {
       if (op.op === "select") {
-        state.selected = personOf(op.person) ? op.person : null;
-        // the agent pointed at someone this view doesn't show: show everyone, so the person sees who it means
-        if (state.selected && state.list && !rowsOf(state.list, state.view, Date.now()).some((p) => p.id === state.selected)) state.view = "all";
+        pickPerson(personOf(op.person) ? op.person : null, false);
+        if (state.selected && !rowsOf(state.list, state.view, Date.now()).some((p) => p.id === state.selected)) state.view = "all";
       }
       if (op.op === "view" && (op.view === "quiet" || op.view === "all")) state.view = op.view;
       if (op.op === "refresh") await load();
-      if (op.op === "change" && Array.isArray(op.ops)) {
-        const done = await change(op.ops, { note: typeof op.note === "string" ? op.note : undefined, as: "agent", drive: r.marker });
-        if (!done.ok) flash(`The agent's change didn't apply: ${done.error ?? "try again"}`);
-        await load();
-      }
-      draw();
     }
-    applied = Math.max(applied, gen);
+    applied = Math.max(applied, gen); draw();
   }
   if (r.ok) { driveMarker = r.marker ?? driveMarker; baseline = false; }
   pollWait = r.status === 404 || r.status === 0 ? 5000 : 1000;
