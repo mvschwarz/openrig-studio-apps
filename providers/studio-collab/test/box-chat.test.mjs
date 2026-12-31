@@ -2465,3 +2465,46 @@ test("held attribution waits for confirmed delivery, then binds one stable turn 
   entries[0].cancelled = true;
   assert.ok(markOwnSends(messages(), entries, "c1").every(m => !m.by), "Cancel invalidates attribution");
 });
+
+
+test("conversation reads reconcile their held receipt and persist a stable delayed attribution", async () => {
+  for (const state of ["retained", "retired", "delivered", "unreadable", "another-node"]) {
+    const log = createSendLog(), now = Date.now(), heldId = "guard-send-delayed0000";
+    const f = fixture(null, { boxChat: { sendLog: log }, extraApi: (p, u, nodes) => {
+      if (!p.startsWith("/api/seat/held-messages/")) return undefined;
+      if (state === "unreadable") return new Response("{}", { status: 503 });
+      const n = nodes[1];
+      return { entry: { outboxId: heldId, destinationSession: n.canonicalSessionName, guardBinding: { nodeId: state === "another-node" ? "someone-else" : n.nodeId }, body: "Later", deliveryState: state, deliveredAt: new Date(now - 2000).toISOString() } };
+    } });
+    const n = f.nodes[1], roster = (await f.api.handle(f.req, "roster"))[1], a = roster.groups[0].agents.find(a => a.seat === n.canonicalSessionName);
+    log.record(a.seat, { by: "ann@team", conv: a.conversation, text: "Later", at: new Date(now - 61 * 60000).toISOString(), heldId });
+    const row = (uuid, at) => ({ type: "user", uuid, timestamp: new Date(at).toISOString(), message: { role: "user", content: "Later" } });
+    f.records[a.seat] = JSON.stringify(row("delayed-turn", now - 1000)) + "\n";
+    const [status, out] = await f.read(a);
+    assert.equal(status, 200);
+    const turn = out.messages.find(m => m.text === "Later"); assert.ok(turn, state);
+    assert.equal(turn.by, state === "delivered" ? "ann@team" : undefined, state);
+    if (state === "delivered") {
+      assert.equal(log.list(a.seat)[0].messageId, turn.id);
+      f.records[a.seat] += JSON.stringify(row("later-identical", now)) + "\n";
+      const next = (await f.read(a))[1].messages;
+      assert.equal(next.length, 2); assert.notEqual(next.at(-1).id, turn.id);
+      assert.equal(next.at(-1).by, undefined, "a later identical input cannot inherit the old sender");
+    }
+    if (state === "retired") assert.equal(log.list(a.seat)[0].cancelled, true);
+  }
+});
+
+test("pending and settled held metadata survives a send-log reload without storing the message text", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-sends-"));
+  try {
+    const log = createSendLog(dir), at = new Date().toISOString();
+    log.record("s@r", { by: "ann@team", conv: "c", text: "Private message", at, heldId: "guard-send-delayed0000" });
+    const entries = createSendLog(dir).list("s@r"); assert.equal(entries[0].heldId, "guard-send-delayed0000");
+    entries[0].deliveredAt = at; entries[0].messageId = "native-turn"; log.record("s@r", { by: "bo@team", conv: "c", text: "New message during receipt read", at });
+    log.settle("s@r", entries);
+    const again = createSendLog(dir).list("s@r"); assert.equal(again.length, 2, "settling an older snapshot preserves concurrent new sends"); assert.equal(again[0].messageId, "native-turn");
+    assert.equal(again[0].deliveredAt, at);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), "utf8"), /Private message/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
