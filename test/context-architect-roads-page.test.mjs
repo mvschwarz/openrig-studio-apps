@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import {
   placeNames,
@@ -28,6 +29,65 @@ import {
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const V = path.join(ROOT, "apps/context-architect/vendor/context-architect");
+
+test("late Add failures and zero-write answers belong only to the submitting review", async (t) => {
+  const page = fs.readFileSync(path.join(V, "roads-view.mjs"), "utf8");
+  const start = page.indexOf("async function writeRoads");
+  const body = page.slice(start, page.indexOf("\n/**\n * The agent beside the app", start));
+  for (const answer of [
+    { ok: false, detail: "The save failed." },
+    { ok: true, written: [], refused: [{ id: "p1", detail: "Changed since." }] },
+  ]) {
+    for (const change of ["current", "switch agent", "Not now", "another review"]) {
+      await t.test(`${answer.ok ? "zero writes" : "failure"}: ${change}`, async () => {
+        let finish;
+        const reply = new Promise((resolve) => (finish = resolve));
+        const add = { disabled: false, isConnected: true };
+        const said = { textContent: "Original review", isConnected: true };
+        let current = { "road-many": {}, "many-add": add, "many-said": said };
+        const context = vm.createContext({
+          $: (id) => current[id] ?? null,
+          st: { agent: "builder@acme", summary: null },
+          many: { by: "agent", from: null, roads: [{ id: "p1", file: "README.md" }] },
+          reviewGen: 1,
+          API: "/api/context-architect",
+          postJson: () => reply,
+          W: ROAD_WORDS,
+          shortName,
+          say: (r) => r.detail,
+        });
+        vm.runInContext(`${body}\nglobalThis.submit = writeRoads;`, context);
+        const pending = context.submit(["p1"]);
+        assert.equal(add.disabled, true);
+        if (change !== "current") {
+          add.isConnected = said.isConnected = false;
+          if (change === "Not now") current = {};
+          else {
+            context.reviewGen++;
+            if (change === "switch agent") context.st.agent = "reviewer@acme";
+            current = {
+              "many-add": { disabled: true, isConnected: true },
+              "many-said": { textContent: "New review", isConnected: true },
+            };
+          }
+        }
+        finish(answer);
+        await assert.doesNotReject(pending, "a dismissed review has no status element to update");
+        if (change === "current") {
+          assert.equal(add.disabled, answer.ok);
+          assert.match(said.textContent, answer.ok ? /Nothing was written/ : /The save failed/);
+        } else {
+          assert.equal(add.disabled, true, "a late answer never changes the detached Add");
+          assert.equal(said.textContent, "Original review");
+          if (change !== "Not now") {
+            assert.equal(current["many-add"].disabled, true, "the newer Add stays in flight");
+            assert.equal(current["many-said"].textContent, "New review");
+          }
+        }
+      });
+    }
+  }
+});
 
 test("a road that doesn't arrive stops at the reached file nearest the answer", () => {
   const dots = [
@@ -138,7 +198,7 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
   // that review; a list read late doesn't open over another agent or another review.
   assert.match(
     page,
-    /const review = \{ by: many\.by, from: many\.from, roads: many\.roads, gen: reviewGen \};\s*const a = await postJson\(`\$\{API\}\/road\/apply-many`/,
+    /const review = \{\s*by: many\.by,\s*from: many\.from,\s*roads: many\.roads,\s*gen: reviewGen,\s*add,\s*said,?\s*\};\s*const a = await postJson\(`\$\{API\}\/road\/apply-many`/,
   );
   assert.match(page, /if \(review\.by === "architect"\) architectListDone\(review\.from\);/);
   assert.match(page, /const road = review\.roads\.find/);
@@ -610,7 +670,7 @@ test("the review list: earlier results stay, late answers are dropped, a failed 
   // A failed Add leaves the list as it was, and Add can be pressed again.
   assert.match(
     page,
-    /if \(!a\.ok\) \{\s*const again = [^;]*\$\("many-add"\)\);\s*if \(again\) again\.disabled = false;/,
+    /if \(!a\.ok\) \{\s*if \(review\.gen === reviewGen && review\.add\.isConnected && review\.said\.isConnected\) \{\s*review\.add\.disabled = false;/,
   );
   // Where a road goes: null is the end, 0 the top.
   assert.equal(ROAD_WORDS.manyEnd("SPEC.md", null), "SPEC.md, at the end");

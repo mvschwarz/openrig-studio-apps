@@ -717,29 +717,35 @@ async function proposeRoads(roads, by, ticks = [], from = null) {
 async function writeRoads(ids) {
   if (!ids.length) return;
   const el = $("road-many");
-  /** @type {HTMLButtonElement} */ ($("many-add")).disabled = true;
+  const add = /** @type {HTMLButtonElement} */ ($("many-add"));
+  const said = /** @type {HTMLElement} */ ($("many-said"));
+  add.disabled = true;
   const reachedNow = () =>
     new Set((st.summary?.dots ?? []).filter((d) => d.step !== null).map((d) => d.file));
   const before = reachedNow();
   // The review this Add is for, as it is now: another may open while the write is on its way, and this one's result is its own.
-  const review = { by: many.by, from: many.from, roads: many.roads, gen: reviewGen };
+  const review = { by: many.by, from: many.from, roads: many.roads, gen: reviewGen, add, said };
   const a = await postJson(`${API}/road/apply-many`, { ids });
   // Nothing was written: the list stays as it was, and Add can be pressed again.
   if (!a.ok) {
-    const again = /** @type {HTMLButtonElement | null} */ ($("many-add"));
-    if (again) again.disabled = false;
-    return ($("many-said").textContent = say(a));
+    if (review.gen === reviewGen && review.add.isConnected && review.said.isConnected) {
+      review.add.disabled = false;
+      review.said.textContent = say(a);
+    }
+    return;
   }
   // Nothing was written (every file changed since, or couldn't be written): the list stays, saved and on screen, with why. Checking it
   // again (Review, or Build me the roads) proposes it against the files as they are now.
   if (!a.written.length) {
-    $("many-said").textContent = [
-      W.manyNoneWritten,
-      ...a.refused.map((r) => {
-        const road = review.roads.find((x) => x.id === r.id);
-        return W.manyRefused(shortName(road?.file ?? ""), r.detail);
-      }),
-    ].join(" ");
+    if (review.gen === reviewGen && review.add.isConnected && review.said.isConnected) {
+      review.said.textContent = [
+        W.manyNoneWritten,
+        ...a.refused.map((r) => {
+          const road = review.roads.find((x) => x.id === r.id);
+          return W.manyRefused(shortName(road?.file ?? ""), r.detail);
+        }),
+      ].join(" ");
+    }
     return;
   }
   if (review.by === "architect") architectListDone(review.from);
