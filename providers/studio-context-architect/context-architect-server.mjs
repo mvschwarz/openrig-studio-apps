@@ -281,8 +281,11 @@ const server = http.createServer(async (req, res) => {
       case "/api/context-architect/architect/list": {
         if (!get) return send(res, 405, { ok: false, error: "GET only" });
         if (url.pathname.endsWith("/list")) {
-          const l = architect.list();
-          return send(res, 200, { ok: true, list: l });
+          // One agent's list: the one the person opens, with the id its review finishes by.
+          return send(res, 200, {
+            ok: true,
+            list: architect.list(url.searchParams.get("session")),
+          });
         }
         const { status, ...out } = await architect.state();
         return send(res, out.ok ? 200 : (status ?? 503), out);
@@ -300,12 +303,12 @@ const server = http.createServer(async (req, res) => {
           const { status = r.ok ? 200 : 400, ...out } = r;
           return send(res, status, out);
         }
-        if (end === "list/done") {
-          const { status, ...out } = architect.clearList();
-          return send(res, status, out);
-        }
         const b = await bodyOf(req, end === "roads" ? 65536 : 4096);
         if (!b) return send(res, 400, { ok: false, why: "Send JSON." });
+        if (end === "list/done") {
+          const { status, ...out } = architect.doneList(b);
+          return send(res, status, out);
+        }
         if (end === "report") {
           const { status, ...out } = architect.report(b);
           return send(res, status, out);
@@ -322,7 +325,12 @@ const server = http.createServer(async (req, res) => {
         const m = v.ok ? proposals.proposeMany(v, kept.list.roads) : v;
         return send(res, 200, {
           ok: true,
-          list: { session: kept.list.session, roads: kept.list.roads.length, at: kept.list.at },
+          list: {
+            session: kept.list.session,
+            id: kept.list.id,
+            roads: kept.list.roads.length,
+            at: kept.list.at,
+          },
           checked: m.ok
             ? m.roads.map((r) => ({
                 ok: !!r.ok,

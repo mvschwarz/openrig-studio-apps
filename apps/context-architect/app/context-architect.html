@@ -62,13 +62,13 @@
   </form>
 </dialog>
 <script type="module">
-  import { start } from "/vendor/context-architect/roads-view.mjs?v=e1eeb2afbe0dd489a734aaff266cea3b55fe28dd23ef67c6eeb76ec1b3657afc";
+  import { start } from "/vendor/context-architect/roads-view.mjs?v=502992dc97a52002352d8944444c1a4a8b1cc8979cabd63ca89ed312c6809edc";
   const tabs = [["tab-roads", "roads"], ["tab-told", "told"]];
   for (const [t, p] of tabs) document.getElementById(t).addEventListener("click", () => {
     for (const [t2, p2] of tabs) { document.getElementById(t2).setAttribute("aria-selected", String(t2 === t)); document.getElementById(p2).hidden = p2 !== p; }
   });
   start();
 </script>
-<script type="module" src="/vendor/context-architect/context-architect.mjs?v=8cc1574c14713cf7c332fb0329524885d30fe2755e8271eb8c61653ee71e7b9a"></script>
+<script type="module" src="/vendor/context-architect/context-architect.mjs?v=af9d7b6df9e0f4b0fd82657ca83010597f597f0659a634060a30c9c68bcfb124"></script>
 </body>
 </html>

@@ -3,6 +3,7 @@
 // map, and asked by any agent on the team where something is or whether a road is broken. It changes a file only through a list of
 // roads the person accepts in the app (the same check and Add as "Build me the roads").
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -73,29 +74,57 @@ export function cleanReport(body, at) {
 /** The most roads one list from the architect carries (as "Build me the roads"). */
 export const LIST_MAX = 60;
 
+/** The most agents the architect keeps a list for at once: past it, the oldest list goes. */
+export const LISTS_MAX = 50;
+
 /**
- * The architect's list: the roads it proposes for one agent, kept as it sent them (never as checked proposals: those don't outlive the
- * provider). The page checks them again when the person opens the list, and Add checks once more. The newest list replaces the last.
+ * The architect's lists, one per agent: the roads it proposes for that agent, kept as it sent them (never as checked proposals: those
+ * don't outlive the provider). The page checks them again when the person opens one, and Add checks once more. A new list for an agent
+ * replaces only that agent's; every other agent's list stays until the person is done with it. Each list has its own id, so finishing
+ * a review clears only the list that was reviewed, never a newer one sent meanwhile.
  */
-export function architectList(dir) {
-  const file = path.join(dir, "list.json");
+export function architectLists(dir) {
+  const file = path.join(dir, "lists.json");
+  const read = () => {
+    try {
+      const all = JSON.parse(fs.readFileSync(file, "utf8"));
+      return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+    } catch {
+      return {};
+    }
+  };
+  const write = (all) => {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  };
+  const newest = (all) =>
+    Object.values(all).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   return {
-    get() {
-      try {
-        return JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch {
-        return null;
-      }
-    },
+    /** Every agent's list, newest first. */
+    all: () => newest(read()),
+    /** @param {string} session */
+    get: (session) => read()[session] ?? null,
     set(list) {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(list), { mode: 0o600 });
-      fs.renameSync(tmp, file);
+      const all = read();
+      all[list.session] = list;
+      write(
+        Object.fromEntries(
+          newest(all)
+            .slice(0, LISTS_MAX)
+            .map((l) => [l.session, l]),
+        ),
+      );
       return list;
     },
-    clear() {
-      fs.rmSync(file, { force: true });
+    /** The person is done with the list they reviewed: it goes only if it's still that one. @param {string} session @param {string} id */
+    done(session, id) {
+      const all = read();
+      if (!all[session] || all[session].id !== id) return { cleared: false, kept: !!all[session] };
+      delete all[session];
+      write(all);
+      return { cleared: true };
     },
   };
 }
@@ -154,27 +183,24 @@ export function createArchitect({
     ...(start ? { start } : {}),
     ...(team ? { team } : {}),
   });
-  const list = architectList(dir);
+  const lists = architectLists(dir);
+  const summary = (l) => ({
+    session: l.session,
+    id: l.id,
+    roads: l.roads.length,
+    at: l.at,
+    ...(l.for ? { for: l.for } : {}),
+  });
   return {
     ...runtime,
-    // The page's card: whether it runs, its seat, its last report, and the list it left for the person (its agent and how many roads).
+    // The page's card: whether it runs, its seat, its last report, and the lists it left for the person (each agent's, newest first).
     state: async () => {
       const s = await runtime.state();
       if (!s.ok) return s;
-      const l = list.get();
-      return {
-        ...s,
-        list: l
-          ? {
-              session: l.session,
-              roads: l.roads.length,
-              at: l.at,
-              ...(l.for ? { for: l.for } : {}),
-            }
-          : null,
-      };
+      return { ...s, lists: lists.all().map(summary) };
     },
-    list: () => list.get(),
+    /** @param {string} session */
+    list: (session) => (SESSION.test(String(session ?? "")) ? lists.get(String(session)) : null),
     setList: (body) => {
       const l = cleanList(body, new Date(now()).toISOString());
       if (!l)
@@ -183,11 +209,23 @@ export function createArchitect({
           status: 400,
           why: `Send { session, roads: [{ file, afterLine or replaceLine, text, why }] }, at most ${LIST_MAX} roads.`,
         };
-      return { ok: true, status: 200, list: list.set(l) };
+      return {
+        ok: true,
+        status: 200,
+        list: lists.set({ ...l, id: crypto.randomBytes(6).toString("hex") }),
+      };
     },
-    clearList: () => {
-      list.clear();
-      return { ok: true, status: 200 };
+    // The person is done with one agent's list (added, or Not now): the one they reviewed, by its id. A newer list for that agent stays.
+    doneList: (body) => {
+      const session = typeof body?.session === "string" ? body.session : "";
+      const id = typeof body?.id === "string" ? body.id : "";
+      if (!SESSION.test(session) || !id)
+        return {
+          ok: false,
+          status: 400,
+          why: "Send { session, id } of the list that was reviewed.",
+        };
+      return { ok: true, status: 200, ...lists.done(session, id) };
     },
   };
 }

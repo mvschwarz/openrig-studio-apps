@@ -126,7 +126,7 @@ test("the provider: absent until the person starts it; Start needs this Studio's
   const s = await a.state();
   assert.equal(s.state, "absent");
   assert.equal(s.seat, ARCHITECT_SEAT);
-  assert.equal(s.list, null);
+  assert.deepEqual(s.lists, []);
   assert.match((await a.start("evil.example")).why, /from the Context Architect page/);
   const r = await a.start("127.0.0.1:7434");
   assert.equal(r.ok, false);
@@ -263,7 +263,7 @@ test("the architect's report and list: kept as sent, checked for shape, and show
     ],
   });
   assert.equal(set.ok, true);
-  assert.deepEqual(a.list().roads, [
+  assert.deepEqual(a.list("dev-impl@acme").roads, [
     {
       file: "/p/SPEC.md",
       afterLine: null,
@@ -280,19 +280,44 @@ test("the architect's report and list: kept as sent, checked for shape, and show
     },
   ]);
   const card = await a.state();
-  assert.deepEqual(card.list, {
-    session: "dev-impl@acme",
-    roads: 2,
-    at: new Date(NOW).toISOString(),
-    for: "dev-qa@acme",
-  });
+  assert.deepEqual(card.lists, [
+    {
+      session: "dev-impl@acme",
+      id: set.list.id,
+      roads: 2,
+      at: new Date(NOW).toISOString(),
+      for: "dev-qa@acme",
+    },
+  ]);
   assert.equal(card.last.line, "Every road I checked still leads where it says.");
-  // The newest list replaces the last; done clears it.
-  a.setList({ session: "dev-lee@acme", roads: [{ file: "/p/x.md", text: "y" }] });
-  assert.equal(a.list().session, "dev-lee@acme");
-  a.clearList();
-  assert.equal(a.list(), null);
-  assert.equal((await a.state()).list, null);
+  // A walk leaves a list for every agent it fixes: a second agent's list keeps the first one's (red before: it replaced it).
+  const lee = a.setList({ session: "dev-lee@acme", roads: [{ file: "/p/x.md", text: "y" }] });
+  assert.equal(a.list("dev-impl@acme").id, set.list.id);
+  assert.equal(a.list("dev-lee@acme").id, lee.list.id);
+  assert.deepEqual((await a.state()).lists.map((l) => l.session).sort(), [
+    "dev-impl@acme",
+    "dev-lee@acme",
+  ]);
+  // A newer list for the same agent replaces only that agent's.
+  const lee2 = a.setList({ session: "dev-lee@acme", roads: [{ file: "/p/x.md", text: "z" }] });
+  assert.notEqual(lee2.list.id, lee.list.id);
+  assert.equal(a.list("dev-lee@acme").roads[0].text, "z");
+  // Finishing the review of the older list (Not now or Add) leaves the newer one (red before: done deleted whatever was on disk).
+  assert.deepEqual(a.doneList({ session: "dev-lee@acme", id: lee.list.id }), {
+    ok: true,
+    status: 200,
+    cleared: false,
+    kept: true,
+  });
+  assert.equal(a.list("dev-lee@acme").id, lee2.list.id);
+  // Finishing the one on disk clears it, and only that agent's.
+  assert.equal(a.doneList({ session: "dev-lee@acme", id: lee2.list.id }).cleared, true);
+  assert.equal(a.list("dev-lee@acme"), null);
+  assert.equal(a.list("dev-impl@acme").id, set.list.id);
+  assert.equal(a.doneList({ session: "dev-impl@acme" }).status, 400);
+  assert.equal(a.doneList({ session: "dev-impl@acme", id: set.list.id }).cleared, true);
+  assert.deepEqual((await a.state()).lists, []);
+  assert.equal(a.list("not a seat"), null);
   assert.equal(
     cleanList({ session: "dev-impl@acme", roads: [{ file: "a", text: "b" }], for: "nobody" }, "T")
       .for,

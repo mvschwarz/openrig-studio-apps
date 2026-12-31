@@ -128,8 +128,18 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
     page.indexOf("async function architectListDone"),
   );
   assert.doesNotMatch(card, /apply|undo/);
-  assert.match(card, /proposeRoads\(g\.list\.roads, "architect"\)/);
-  assert.match(page, /if \(many\.by === "architect"\) architectListDone\(\);/);
+  // The review is of one agent's saved list, and finishing it names that list, so a newer one sent meanwhile stays.
+  assert.match(card, /architect\/list\?session=\$\{encodeURIComponent\(agent\)\}/);
+  assert.match(
+    card,
+    /proposeRoads\(g\.list\.roads, "architect", \[\], \{ session: g\.list\.session, id: g\.list\.id \}\)/,
+  );
+  assert.match(page, /if \(many\.by === "architect"\) architectListDone\(many\.from\);/);
+  assert.match(page, /Object\.assign\(many, \{ roads: m\.roads, by, from \}\)/);
+  assert.match(
+    page,
+    /postJson\(`\$\{API\}\/architect\/list\/done`, \{ session: from\.session, id: from\.id \}\)/,
+  );
   assert.match(page, /fetch\("\/api\/focus"/);
   assert.doesNotMatch(page, /repair/);
   // The verdicts are short, and "broken" is said only with a sign.
@@ -483,7 +493,7 @@ test("Build me the roads: each box is named by where it goes and its line; an Un
   assert.match(page, /\$\("many-next"\)\?\.remove\(\);\s*focus\(\);/);
   assert.match(
     page,
-    /\$\("many-not"\)\.addEventListener\("click", \(\) => \{\s*setReview\(""\);\s*if \(by === "architect"\) architectListDone\(\);\s*showHeld\(\);/,
+    /\$\("many-not"\)\.addEventListener\("click", \(\) => \{\s*setReview\(""\);\s*if \(by === "architect"\) architectListDone\(from\);\s*showHeld\(\);/,
   );
   assert.equal([...page.matchAll(/\$\{heldButton\(\)\}/g)].length, 2, "after Add and after Undo");
   assert.equal(

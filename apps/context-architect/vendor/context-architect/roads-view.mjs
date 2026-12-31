@@ -492,12 +492,21 @@ function drawArchitect() {
       : a.state === "starting"
         ? `<p class="muted">${esc(W.archStarting)}</p>`
         : `<p>${esc(a.failed ? W.archFailed(a.failed.why) : a.state === "stopped" ? W.archStopped : W.archAbsent)}</p><p><button class="ca-go" id="arch-start" type="button">${esc(W.archStart)}</button> ${said}</p>`;
-  const l = a.list;
-  const list = !l
-    ? ""
-    : l.session === st.agent
-      ? `<p>${esc(W.archList(l.roads))} <button class="ca-go" id="arch-review" type="button">${esc(W.archReview)}</button></p>`
-      : `<p class="muted">${esc(W.archListFor(l.roads, String(l.session).split("@")[0]))} <button class="ca-btn" id="arch-open" type="button">${esc(W.archOpen)}</button></p>`;
+  // Its lists, one per agent: this agent's to review here, and the others' (up to five) to open.
+  const lists = Array.isArray(a.lists) ? a.lists : [];
+  const mine = lists.find((l) => l.session === st.agent);
+  const list =
+    (mine
+      ? `<p>${esc(W.archList(mine.roads))} <button class="ca-go" id="arch-review" type="button">${esc(W.archReview)}</button></p>`
+      : "") +
+    lists
+      .filter((l) => l.session !== st.agent)
+      .slice(0, 5)
+      .map(
+        (l) =>
+          `<p class="muted">${esc(W.archListFor(l.roads, String(l.session).split("@")[0]))} <button class="ca-btn arch-open" data-session="${esc(l.session)}" type="button">${esc(W.archOpen)}</button></p>`,
+      )
+      .join("");
   el.innerHTML = head + list;
   $("arch-start")?.addEventListener("click", async () => {
     /** @type {HTMLButtonElement} */ ($("arch-start")).disabled = true;
@@ -514,26 +523,32 @@ function drawArchitect() {
     $("arch-said").textContent = !r.ok ? say(r) : r.already ? W.archAlready : W.archAsked;
   });
   // The architect's list opens in the same review as any list: checked again now, and written only by the person's Add.
+  // The review remembers which list it opened, so finishing it never clears a newer one sent meanwhile.
   $("arch-review")?.addEventListener("click", async () => {
-    const g = await getJson(`${API}/architect/list`);
-    if (g.ok && g.list?.session === st.agent) proposeRoads(g.list.roads, "architect");
+    const agent = st.agent;
+    const g = await getJson(`${API}/architect/list?session=${encodeURIComponent(agent)}`);
+    if (g.ok && g.list?.session === agent)
+      proposeRoads(g.list.roads, "architect", [], { session: g.list.session, id: g.list.id });
   });
-  $("arch-open")?.addEventListener("click", async () => {
-    await pick(l.session);
-    drawArchitect();
-  });
+  for (const b of el.querySelectorAll(".arch-open"))
+    b.addEventListener("click", async () => {
+      await pick(/** @type {HTMLElement} */ (b).dataset.session);
+      drawArchitect();
+    });
 }
 
-/** The person is done with the architect's list (added, or Not now): it leaves the card. */
-async function architectListDone() {
-  await postJson(`${API}/architect/list/done`, {});
+/** The person is done with the architect's list they reviewed (added, or Not now): that list leaves the card, and a newer one for the
+ *  same agent stays. @param {{ session: string, id: string } | null} from */
+async function architectListDone(from) {
+  if (from) await postJson(`${API}/architect/list/done`, { session: from.session, id: from.id });
   readArchitect();
 }
 
 // ---------------------------------------------------------------- "Build me the roads"
 
-/** The road list on screen: each road as checked, and who proposed it (this app, or the agent beside it). */
-const many = { roads: /** @type {any[]} */ ([]), by: "app" };
+/** The road list on screen: each road as checked, who proposed it (this app, the agent beside it, or the architect), and for the
+ *  architect's, which of its saved lists it is. */
+const many = { roads: /** @type {any[]} */ ([]), by: "app", from: /** @type {any} */ (null) };
 
 /** An agent's list sent while the person reviews another: kept, said on the open list, and shown once they close it or after Add. */
 let held = /** @type {any} */ (null);
@@ -608,7 +623,7 @@ async function buildRoads() {
 }
 
 /** Check a list of roads and show it for review: every good one ticked, a refused one unticked with why. */
-async function proposeRoads(roads, by, ticks = []) {
+async function proposeRoads(roads, by, ticks = [], from = null) {
   const el = $("road-many");
   const gen = ++reviewGen,
     agent = st.agent;
@@ -619,7 +634,7 @@ async function proposeRoads(roads, by, ticks = []) {
     setReview(`<p>${esc(say(m))}</p>`);
     return m;
   }
-  Object.assign(many, { roads: m.roads, by });
+  Object.assign(many, { roads: m.roads, by, from });
   const item = (r, i) => {
     const where = r.replaceLine
       ? W.manyAt(shortName(r.file), r.replaceLine)
@@ -678,7 +693,7 @@ async function proposeRoads(roads, by, ticks = []) {
   if (!allTicked) weigh();
   $("many-not").addEventListener("click", () => {
     setReview("");
-    if (by === "architect") architectListDone();
+    if (by === "architect") architectListDone(from);
     showHeld();
   });
   add.addEventListener("click", () => writeRoads(ticked()));
@@ -700,7 +715,7 @@ async function writeRoads(ids) {
     if (again) again.disabled = false;
     return ($("many-said").textContent = say(a));
   }
-  if (many.by === "architect") architectListDone();
+  if (many.by === "architect") architectListDone(many.from);
   const refused = a.refused.map((r) => {
     const road = many.roads.find((x) => x.id === r.id);
     return `<li>${esc(W.manyRefused(shortName(road?.file ?? ""), r.detail))}</li>`;

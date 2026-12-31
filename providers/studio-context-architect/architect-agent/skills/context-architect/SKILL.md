@@ -53,8 +53,9 @@ show them the way (section 1).
   `- Before a release: read \`docs/release-checklist.md\`.`
 - Every road is checked as the app checks it (inside the project, one plain line, leading to a file on the map), and the list comes
   back with each road's result. A refused road says why: fix it or drop it.
-- The list waits in the app until the person opens it. They untick any and press Add once, and one Undo takes them all back. Your newest
-  list replaces your earlier one, so send the whole list each time.
+- The list waits in the app until the person opens it. They untick any and press Add once, and one Undo takes them all back.
+- Each agent has its own list. Your newest list for an agent replaces your earlier one for that agent, so send that agent's whole list
+  each time. Lists for other agents stay until the person is done with them, so a walk can leave a list for every agent it fixes.
 
 You never call `road/apply`, `road/apply-many` or any undo: only the person's Add writes.
 
