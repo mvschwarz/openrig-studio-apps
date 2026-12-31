@@ -1,5 +1,5 @@
-// Writing's replies: the words on every card are an edit box. Approve approves the words ON SCREEN (a phone has no ⌘Enter, and on 12-24
-// a phone's Approve approved the original and dropped the edit). Save keeps them without deciding, so the person's words show against the
+// Writing's replies: the words on every card are an edit box. Approve approves the words ON SCREEN (a phone has no ⌘Enter, and a phone's
+// Approve once approved the original and dropped the edit). Save keeps them without deciding, so the person's words show against the
 // agent's; Later sets one aside with a note; Rewrite tells the agent to do it now; a reply with a blank to fill is held, with one tap to
 // send it back. The shipped functions, with their I/O as fixtures.
 import { test } from "node:test";
@@ -193,7 +193,7 @@ test("a reply's words saved from the piece view go the way Replies saves them: t
   );
 });
 
-// The first walk of the replies round (12-26): the phone bar, the held notice, Send back's words, and the end of a batch.
+// The phone bar, the held notice, Send back's words, and the end of a batch.
 test("on a phone the action bar wraps to a second row when Undo or Send back joins it, never wider than the screen", () => {
   const rule = html.match(/main\.replies \.rqbar \{ position:sticky;[^}]*\}/)[0];
   assert.match(rule, /flex-wrap:wrap/);

@@ -1445,7 +1445,7 @@ function rqKey(k, r) {
   }
 }
 const rqSaid = (t, bad) => { const el = $("rqsaid"); if (el) el.innerHTML = `<p class="notice${bad ? " bad" : ""}">${esc(t)}</p>`; };
-// The line a Rewrite sends: an instruction the agent acts on without replying first (12-24 walk: a plain "sent back" line got "Do you want
+// The line a Rewrite sends: an instruction the agent acts on without replying first (a plain "sent back" line got "Do you want
 // me to make these edits now?"), naming the file and quoting the person's note.
 const rewriteLine = (r, me, note, carried = false) => `${me} sent a reply back for a rewrite. Rewrite the reply in ${r.path} now from the note below, save the file with status: needs_approval, and don't ask first: no need to confirm.${
   carried ? ` Its Reply section now has ${me}'s own edits (your earlier words are in Proposed): start from those, and when you save, delete the Proposed section and the saved-edit line.` : ""}\n${me}'s note: "${note}"`;

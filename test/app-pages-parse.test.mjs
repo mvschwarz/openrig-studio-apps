@@ -1,5 +1,5 @@
 // Every app page's inline module scripts parse as whole modules. The other tests lift parts of a page into a vm, so a page that can't
-// load at all (a name declared twice at the top of one module, as Writing's diffHtml was in its replies round) passed them.
+// load at all (a name declared twice at the top of one module, as Writing's diffHtml once was) passed them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

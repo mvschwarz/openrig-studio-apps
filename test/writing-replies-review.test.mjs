@@ -1,4 +1,4 @@
-// The whole review of the replies round (12-26): what a person approves, and who's told, must be exactly what happened. The shipped
+// Replies: what a person approves, and who's told, must be exactly what happened. The shipped
 // functions, with their I/O as fixtures. (Its browser probes ran against the page too.)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -297,7 +297,7 @@ test("an undo brings its reply back as the card, keeps the person's saved words 
   );
 });
 
-test("the first walk of round 3: a failure's reason said once; the rewrite line names the person's saved words; Undo warns a rewrite may still land", () => {
+test("a failure's reason said once; the rewrite line names the person's saved words; Undo warns a rewrite may still land", () => {
   const notSaved = new Function(
     `${between("const notSaved = ", "const saveCard = ")}; return notSaved;`,
   )();
