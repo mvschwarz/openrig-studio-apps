@@ -2450,10 +2450,10 @@ test("held attribution waits for confirmed delivery, then binds one stable turn 
   log.record("s@r", { by: "ann@team", conv: "c1", text: "Yes", at: at(0), heldId: "guard-send-delayed0000" });
   let entries = log.list("s@r");
   const messages = () => [
-    { id: "before", from: "user", text: "Yes", at: at(-1) },
-    { id: "while-held", from: "user", text: "Yes", at: at(10) },
-    { id: "delivered", from: "user", text: "Yes", at: at(61) },
-    { id: "later", from: "user", text: "Yes", at: at(62) },
+    { id: "before", native: { messageId: "before" }, from: "user", text: "Yes", at: at(-1) },
+    { id: "while-held", native: { messageId: "while-held" }, from: "user", text: "Yes", at: at(10) },
+    { id: "delivered", native: { messageId: "delivered" }, from: "user", text: "Yes", at: at(61) },
+    { id: "later", native: { messageId: "later" }, from: "user", text: "Yes", at: at(62) },
   ];
   assert.ok(markOwnSends(messages(), entries, "c1").every(m => !m.by), "pending input owns no native turn");
   entries[0].deliveredAt = at(60);
@@ -2468,24 +2468,24 @@ test("held attribution waits for confirmed delivery, then binds one stable turn 
 
 
 test("conversation reads reconcile their held receipt and persist a stable delayed attribution", async () => {
-  for (const state of ["retained", "retired", "delivered", "unreadable", "another-node"]) {
+  for (const state of ["retained", "retired", "delivered", "unreadable", "another-node", "no-native-id"]) {
     const log = createSendLog(), now = Date.now(), heldId = "guard-send-delayed0000";
     const f = fixture(null, { boxChat: { sendLog: log }, extraApi: (p, u, nodes) => {
       if (!p.startsWith("/api/seat/held-messages/")) return undefined;
       if (state === "unreadable") return new Response("{}", { status: 503 });
       const n = nodes[1];
-      return { entry: { outboxId: heldId, destinationSession: n.canonicalSessionName, guardBinding: { nodeId: state === "another-node" ? "someone-else" : n.nodeId }, body: "Later", deliveryState: state, deliveredAt: new Date(now - 2000).toISOString() } };
+      return { entry: { outboxId: heldId, destinationSession: n.canonicalSessionName, guardBinding: { nodeId: state === "another-node" ? "someone-else" : n.nodeId }, body: "Later", deliveryState: state === "no-native-id" ? "delivered" : state, deliveredAt: new Date(now - 2000).toISOString() } };
     } });
     const n = f.nodes[1], roster = (await f.api.handle(f.req, "roster"))[1], a = roster.groups[0].agents.find(a => a.seat === n.canonicalSessionName);
     log.record(a.seat, { by: "ann@team", conv: a.conversation, text: "Later", at: new Date(now - 61 * 60000).toISOString(), heldId });
-    const row = (uuid, at) => ({ type: "user", uuid, timestamp: new Date(at).toISOString(), message: { role: "user", content: "Later" } });
+    const row = (uuid, at) => ({ type: "user", uuid, ...(state === "no-native-id" ? {} : { sessionId: n.resumeToken }), timestamp: new Date(at).toISOString(), message: { role: "user", content: "Later" } });
     f.records[a.seat] = JSON.stringify(row("delayed-turn", now - 1000)) + "\n";
     const [status, out] = await f.read(a);
     assert.equal(status, 200);
     const turn = out.messages.find(m => m.text === "Later"); assert.ok(turn, state);
     assert.equal(turn.by, state === "delivered" ? "ann@team" : undefined, state);
     if (state === "delivered") {
-      assert.equal(log.list(a.seat)[0].messageId, turn.id);
+      assert.equal(log.list(a.seat)[0].messageId, turn.native.messageId);
       f.records[a.seat] += JSON.stringify(row("later-identical", now)) + "\n";
       const next = (await f.read(a))[1].messages;
       assert.equal(next.length, 2); assert.notEqual(next.at(-1).id, turn.id);

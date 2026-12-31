@@ -491,13 +491,13 @@ export function markOwnSends(messages, sends, conversation, windowMs = OWN_SEND_
     const i = open.findIndex(
       (e) =>
         (e.sha === sha || e.sha === bare) &&
-        (e.messageId ? m.id === e.messageId :
-          (!e.heldId || typeof m.id === "string") && Date.parse(e.deliveredAt ?? e.at) <= t &&
+        (e.messageId ? m.native?.messageId === e.messageId :
+          (!e.heldId || typeof m.native?.messageId === "string") && Date.parse(e.deliveredAt ?? e.at) <= t &&
           t - Date.parse(e.deliveredAt ?? e.at) <= windowMs),
     );
     if (i >= 0) {
       m.by = open[i].by;
-      if (open[i].heldId && !open[i].messageId) open[i].messageId = m.id;
+      if (open[i].heldId && !open[i].messageId) open[i].messageId = m.native.messageId;
       open.splice(i, 1);
     }
   }
