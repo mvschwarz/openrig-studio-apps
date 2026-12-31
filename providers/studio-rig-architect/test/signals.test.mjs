@@ -8,6 +8,7 @@ import {
   queueSignals,
   seatAddress,
   SEAT_LIMIT,
+  coveredDays,
 } from "../../lib/run-signals.mjs";
 import { createRigArchitect } from "../architect.mjs";
 
@@ -105,6 +106,7 @@ test("per seat: how long work waited for it, was blocked and was held, with the 
     count: 1,
     totalMs: 3 * HOUR,
     longest: [{ qitemId: "qitem-f", ms: 3 * HOUR, on: PERSON }],
+    inWindowMs: 3 * HOUR,
     on: [PERSON],
     onTeam: 0,
   });
@@ -165,7 +167,12 @@ test("for the team: handoff latency, open depth and what waits on a person, matc
   assert.equal(shapeQueueSignals(read({ people: null }), "crew", NOW).team.waitingOnPerson, null);
   assert.deepEqual(shapeQueueSignals({}, "crew", NOW), {
     seats: [],
-    team: { open: 0, waitingOnPerson: null, handoffs: { count: 0, totalMs: 0, longest: [] } },
+    team: {
+      open: 0,
+      waitingOnPerson: null,
+      handoffs: { count: 0, totalMs: 0, longest: [] },
+      pairs: [],
+    },
   });
 });
 
@@ -637,4 +644,207 @@ test("the opening screen's read is shared: callers at once get one read, its ans
   t += 2_000;
   await a.running();
   assert.equal(reads, 3, "read again after 30 s");
+});
+
+test("who asks whom: directed pairs of seats from the rows each sent the other, in the window, never a seat with itself", async () => {
+  const { shapePairs, shapeQueueSignals } = await import("../../lib/run-signals.mjs");
+  const t0 = Date.parse("2027-01-07T00:00:00Z");
+  const row = (id, from, to, h, state = "done") => ({
+    qitemId: id,
+    sourceSession: from,
+    destinationSession: to,
+    tsCreated: new Date(t0 + h * 3_600_000).toISOString(),
+    state,
+  });
+  const rows = [
+    row("q1", "dev-lead@crew", "dev-qa@crew", 1),
+    row("q2", "dev-lead@crew", "dev-qa@crew", 2),
+    row("q3", "dev-qa@crew", "dev-lead@crew", 3, "pending"),
+    row("q4", "dev-qa@crew", "dev-qa@crew", 4),
+    row("q5", "dev-lead@crew", "dev-qa@crew", -5), // before the window
+    row("q1", "dev-lead@crew", "dev-qa@crew", 1), // the same row read twice
+  ];
+  const pairs = shapePairs(rows, { since: t0 });
+  assert.deepEqual(
+    pairs.map((p) => [p.from, p.to, p.count, p.rows]),
+    [
+      ["dev-lead@crew", "dev-qa@crew", 2, ["q1", "q2"]],
+      ["dev-qa@crew", "dev-lead@crew", 1, ["q3"]],
+    ],
+  );
+  assert.equal(pairs[0].at, new Date(t0 + 2 * 3_600_000).toISOString());
+  // Open states over a short window: who has open work with whom now.
+  assert.deepEqual(
+    shapePairs(rows, { since: t0, states: ["pending", "in-progress"] }).map((p) => p.rows),
+    [["q3"]],
+  );
+  assert.deepEqual(
+    shapePairs(rows, { since: t0, until: t0 + 1.5 * 3_600_000 }).map((p) => p.count),
+    [1],
+  );
+  // The team's signals carry the pairs between its own seats.
+  const s = shapeQueueSignals(
+    { seats: ["dev-lead@crew", "dev-qa@crew"], windowed: rows.slice(0, 4) },
+    "crew",
+    t0 + 10 * 3_600_000,
+    t0,
+  );
+  assert.deepEqual(
+    s.team.pairs.map((p) => [p.from, p.to, p.count]),
+    [
+      ["dev-lead@crew", "dev-qa@crew", 2],
+      ["dev-qa@crew", "dev-lead@crew", 1],
+    ],
+  );
+});
+
+test("OpenRig's own roster notice isn't work: no wait, no open row and no pair, however long it stays open (Core's own rule)", () => {
+  const notice = {
+    qitemId: "qitem-roster-ready-f555f09ac62e81dd446e",
+    sourceSession: "daemon@kernel",
+    destinationSession: "tester@crew",
+    state: "pending",
+    tsCreated: h(40),
+    tsUpdated: h(40),
+  };
+  const base = shapeQueueSignals(read(), "crew", NOW);
+  const withNotice = shapeQueueSignals(
+    read({ windowed: [...rows, notice], open: [...rows.filter((r) => OPEN.has(r.state)), notice] }),
+    "crew",
+    NOW,
+  );
+  assert.deepEqual(withNotice, base, "the notice changes nothing");
+  // A row from a seat that only looks like a notice is real work.
+  const lookalike = {
+    ...notice,
+    qitemId: "qitem-roster-ready-not-hex",
+    sourceSession: "daemon@kernel",
+  };
+  const counted = shapeQueueSignals(
+    read({
+      windowed: [...rows, lookalike],
+      open: [...rows.filter((r) => OPEN.has(r.state)), lookalike],
+    }),
+    "crew",
+    NOW,
+  );
+  assert.notDeepEqual(counted, base);
+});
+
+test("the days a window really covers: from the team's first sign of life when it's younger than the window, at least one day", () => {
+  const DAY = 86_400_000,
+    now = NOW,
+    sinceMs = NOW - 7 * DAY;
+  const at = (daysAgo) => new Date(now - daysAgo * DAY).toISOString();
+  assert.equal(
+    coveredDays({ sinceMs, now, starts: [at(2)], rows: [{ tsCreated: at(1.5) }] }),
+    2,
+    "a rig two days old covers two",
+  );
+  assert.equal(
+    coveredDays({ sinceMs, now, starts: [at(1)], rows: [{ tsCreated: at(30) }] }),
+    7,
+    "a row older than the window: the whole window",
+  );
+  assert.equal(
+    coveredDays({ sinceMs, now, starts: [at(0.1)], rows: [] }),
+    1,
+    "hours old: one day, never less",
+  );
+  assert.equal(coveredDays({ sinceMs, now }), 7, "nothing known: the window asked for");
+  assert.equal(coveredDays({ sinceMs, now, starts: [null, "not a time"], rows: [{}] }), 7);
+});
+
+test("who has open work with whom now: shapePairs by when a row last changed, open rows only, never the roster notice", async () => {
+  const { shapePairs } = await import("../../lib/run-signals.mjs");
+  const at = (m) => new Date(NOW - m * 60_000).toISOString();
+  const rows = [
+    {
+      qitemId: "a",
+      sourceSession: "x@crew",
+      destinationSession: "y@crew",
+      state: "in-progress",
+      tsCreated: at(600),
+      tsUpdated: at(5),
+    },
+    {
+      qitemId: "b",
+      sourceSession: "y@crew",
+      destinationSession: "x@crew",
+      state: "pending",
+      tsCreated: at(10),
+      tsUpdated: at(10),
+    },
+    {
+      qitemId: "c",
+      sourceSession: "x@crew",
+      destinationSession: "z@crew",
+      state: "in-progress",
+      tsCreated: at(5),
+      tsUpdated: at(30),
+    },
+    {
+      qitemId: "qitem-roster-ready-f555f09ac62e81dd446e",
+      sourceSession: "daemon@kernel",
+      destinationSession: "x@crew",
+      state: "pending",
+      tsCreated: at(1),
+      tsUpdated: at(1),
+    },
+  ];
+  const now15 = {
+    since: NOW - 15 * 60_000,
+    until: NOW + 1,
+    states: ["pending", "in-progress"],
+    by: "tsUpdated",
+  };
+  assert.deepEqual(
+    shapePairs(rows, now15).map((p) => [p.from, p.to, p.rows]),
+    [
+      ["x@crew", "y@crew", ["a"]],
+      ["y@crew", "x@crew", ["b"]],
+    ],
+  );
+  // By when it was made (the default), the old row a is out and c is in.
+  assert.deepEqual(
+    shapePairs(rows, { since: NOW - 15 * 60_000, until: NOW + 1 })
+      .map((p) => p.rows[0])
+      .sort(),
+    ["b", "c"],
+  );
+});
+
+test("How it's running: the provider reads the team's effort through its own rig command, Observatory's overhead read, and refuses a bad span", async () => {
+  const seen = [];
+  const a = createRigArchitect({
+    rig: async (args) => {
+      seen.push(args);
+      return {
+        ok: true,
+        value: { team: "crew", series: [], seats: [], observedAt: "2027-01-10T12:00:00Z" },
+      };
+    },
+    env: { HOME: "/nonexistent-home" },
+    now: () => NOW,
+  });
+  const r = await a.effort("crew", {
+    since: "2026-07-01T00:00:00.000Z",
+    until: "2027-01-01T00:00:00.000Z",
+    buckets: "26",
+  });
+  assert.equal(r.ok, true);
+  const args = seen.find((x) => x[0] === "telemetry");
+  assert.deepEqual(args.slice(0, 4), ["telemetry", "overhead", "--rig", "crew"]);
+  assert.ok(args.includes("--buckets") && args[args.indexOf("--buckets") + 1] === "26");
+  assert.equal((await a.effort("crew", { since: "last week" })).reason, "bad-request");
+  assert.equal((await a.effort("not a rig")).reason, "bad-request");
+});
+
+test("the earliest time of a very large team's rows, without spreading them into one call", () => {
+  const sinceMs = NOW - 7 * 86_400_000;
+  const rows = Array.from({ length: 300_000 }, (_, i) => ({
+    tsCreated: new Date(NOW - (i % 1000) * 60_000).toISOString(),
+  }));
+  rows.push({ tsCreated: new Date(NOW - 2 * 86_400_000).toISOString() });
+  assert.equal(coveredDays({ sinceMs, now: NOW, rows }), 2);
 });

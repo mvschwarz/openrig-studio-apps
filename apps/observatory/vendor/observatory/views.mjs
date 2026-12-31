@@ -19,7 +19,7 @@ import { lineChart } from "/vendor/charts/chart.mjs?v=9bb23e83d263c3da54400aef96
 import {
   barChart,
   seatsChart,
-} from "/vendor/charts/bars.mjs?v=0d8342651dd06ea3a48f26e0de0b3f36076f8dc29f7bee52fa30583ab235dc84";
+} from "/vendor/charts/bars.mjs?v=6242e7c565fd20ebf601aeb1866dc42a4e33ec6a59ae007e584442e80e7c47ce";
 
 // A view saved this recently, opened by the agent, is the one it just made for the person.
 const JUST_MADE_MS = 10 * 60_000;

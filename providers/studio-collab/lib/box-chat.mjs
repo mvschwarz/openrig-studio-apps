@@ -71,6 +71,10 @@ const recordError = (status) => [
         : "This machine can't confirm the original conversation with its current OpenRig. Existing work is kept.",
   },
 ];
+// Claude Code's own context, never something a person or an agent said: a meta row, and the summary it writes when a session runs out
+// of context and continues (isCompactSummary, recorded for the transcript only: isVisibleInTranscriptOnly). A reader shows none of them.
+const harnessContext = (row) =>
+  row?.isMeta === true || row?.isCompactSummary === true || row?.isVisibleInTranscriptOnly === true;
 function claudeTurns(records, sessionId) {
   const byId = new Map();
   for (const row of records)
@@ -107,7 +111,7 @@ function claudeTurns(records, sessionId) {
   return (row) => {
     const root = rootOf(row);
     return {
-      kind: row.isMeta === true ? "context" : row.type === "user" ? "input" : "message",
+      kind: harnessContext(row) ? "context" : row.type === "user" ? "input" : "message",
       ...(primary(row) ? { messageId: row.uuid } : {}),
       ...(root
         ? {

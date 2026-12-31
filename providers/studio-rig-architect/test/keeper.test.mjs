@@ -431,6 +431,15 @@ test("the provider: a second Look now within a few minutes isn't a second look",
   clock.now += 6 * 60_000;
   await a.lookNow();
   assert.equal(sent.length, 2, "a later one is asked again");
+  // A look that has reported is over: the next click asks again at once, not "already looking" for the rest of the 5 minutes.
+  clock.now += 60_000;
+  assert.equal(
+    a.reportLook({ looked: ["crew"], line: "Looked at crew. Nothing worth changing." }).ok,
+    true,
+  );
+  clock.now += 30_000;
+  assert.equal((await a.lookNow()).already, undefined);
+  assert.equal(sent.length, 3, "asked again after its report");
 });
 
 test("the provider: a Start whose rig up exited badly but came up reads as stopped after a stop, never as didn't start", async (t) => {
