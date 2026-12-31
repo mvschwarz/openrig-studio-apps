@@ -19,7 +19,7 @@ export const DAILY_SECONDS = 86_400;
 export const ASK_ROAD = (seat) =>
   `- Lost, or a road looks broken? Ask the architect: \`rig send ${seat} "<your question>"\`.`;
 export const WALK_MESSAGE =
-  "Walk the team's map, as your context-architect skill says: read each seat's gaps, propose only real fixes, and report once.";
+  "Walk the team's map, as your context-architect skill says: read each seat's gaps, propose only real fixes, and report once for this walk, even if you already reported earlier today. Finish this request with a fresh POST to /api/context-architect/architect/report.";
 /** The walk, with where Studio answers: a conversation that resumed remembers the address it was first told, and Studio's internal one
  *  changes when Studio restarts, so every walk says it again. */
 export const walkMessage = (studio) =>

@@ -33,8 +33,14 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { checked } from "../lib/admit.mjs";
+import {
+  appAgentRuntime,
+  endedOf as agentEndedOf,
+  startDetached as agentStartDetached,
+  UP_FLAGS,
+  START_HELD_MS,
+} from "../lib/app-agent.mjs";
 import { refuse } from "../lib/owner-check.mjs";
 import { rigJson } from "../lib/local-daemon.mjs";
 import {
@@ -59,12 +65,10 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   ARCHITECT_RIG,
   ARCHITECT_SEAT,
+  architectAgent,
   lookMessage,
   cleanReport,
-  prepare as prepareArchitect,
-  reports as architectReports,
   sharedDirOf,
-  studioOf,
 } from "./keeper.mjs";
 import {
   PROPOSAL_ID,
@@ -982,126 +986,38 @@ export function createRigArchitect({
 
   // ---- the architect: the app's own agent (keeper.mjs)
   const architectDir = path.join(teamsRoot(env), ".architect");
-  // Its start, from its start log: under way (no end written yet, and recent), or how it ended. As startTeam reads a team's.
-  const architectLog = path.join(architectDir, "start.log");
-  function architectStart() {
-    const ended = endedOf(architectLog);
-    if (ended) return { ended };
-    try {
-      return { starting: now() - fs.statSync(architectLog).mtimeMs < START_HELD_MS };
-    } catch {
-      return { starting: false }; // never started from here
-    }
-  }
-  // One Start at a time: set before the first await, so two clicks (or two tabs) never both reach rig up.
-  let architectStarting = false;
+  // The architect as the shared runtime runs it (../lib/app-agent.mjs): its state, one Start at a time, Look now and its reports, in
+  // Rig Architect's words. Its start log ends as a team's does (endedOf, below).
+  const architectRuntime = appAgentRuntime({
+    agent: architectAgent,
+    dir: architectDir,
+    sharedDir: async () => {
+      const lib = await readLibrary();
+      return lib.ok ? sharedDirOf(lib.parts.map((p) => p.dir)) : null;
+    },
+    lookMessage,
+    cleanReport,
+    rig,
+    env,
+    now,
+    start,
+    team: liveTeam,
+    ended: endedOf,
+    words: {
+      starting: "Architect is already starting.",
+      startHere: "Start Architect from the Rig Architect page in this Studio.",
+      noSpecs: "OpenRig's agent specs couldn't be found here, so Architect can't be made.",
+      noFiles: "Architect's files couldn't be written.",
+      notRunning: "Architect isn't running. Start it first.",
+      unreachable: "Architect couldn't be reached just now.",
+    },
+  });
+  // Its card also says which rigs it's watching after a change, and what work it moved from a gone owner to its backup.
   async function architectState() {
-    const ps = await rig(["ps", "--json"]);
-    if (!ps.ok) return { ok: false, status: 503, why: "OpenRig couldn't read the rigs just now." };
-    const row = (Array.isArray(ps.value) ? ps.value : []).find(
-      (x) => (x?.name ?? x?.rigName) === ARCHITECT_RIG && !x?.isArchived,
-    );
-    const up = !row
-      ? "absent"
-      : row.status === "running" || row.status === "partial"
-        ? "running"
-        : "stopped";
-    // Not running yet: a start under way says "starting"; one that ended without the rig up says why (a failed Start).
-    let started = null;
-    try {
-      started = JSON.parse(fs.readFileSync(path.join(architectDir, "started.json"), "utf8"));
-    } catch {
-      // Never started from here: no first-look time to say.
-    }
-    const startedAt = started?.at ?? null;
-    // Seen running since this Start: its rig up came up, whatever its exit said, so a later stop is a stop, never "didn't start".
-    if (up === "running" && started && !started.ran) {
-      try {
-        fs.writeFileSync(
-          path.join(architectDir, "started.json"),
-          JSON.stringify({ ...started, ran: true }),
-          { mode: 0o600 },
-        );
-      } catch {
-        // Not kept this time: the next read while it runs tries again.
-      }
-    }
-    const begun = up === "running" ? {} : architectStart();
-    const state = begun.starting ? "starting" : up;
-    const failed =
-      up !== "running" && !started?.ran && begun.ended && !begun.ended.ok
-        ? { why: begun.ended.why }
-        : null;
-    // Its seat as Agents reads it: a seat held at its start or stopped by its provider's sign-in error "Needs a sign-in" there, and one
-    // at any other prompt is "Waiting at a prompt". Then the card says so, never just "running" (it can't look while held).
-    let needs = null;
-    if (state === "running") {
-      const t = await liveTeam(ARCHITECT_RIG, { run: rig });
-      const s = t.ok
-        ? t.seats.find((x) => x.session === ARCHITECT_SEAT || x.logicalId === "architect.lead")
-        : null;
-      if (s?.state?.kind === "prompt") needs = s.state.signIn ? "sign-in" : "prompt";
-    }
-    return {
-      ok: true,
-      state,
-      ...(failed ? { failed } : {}),
-      needs,
-      seat: ARCHITECT_SEAT,
-      startedAt,
-      last: architectReports(architectDir).last(),
-      // Rigs it changed in the last 7 days: it looks at them first, and the card says so with what the numbers show so far.
-      watching: watchingNow(),
-      // Work it handed from a gone owner to its backup in the last day.
-      moves: recentMoves(),
-    };
+    const s = await architectRuntime.state();
+    return s.ok ? { ...s, watching: watchingNow(), moves: recentMoves() } : s;
   }
 
-  async function startArchitectOnce(host) {
-    const now0 = await architectState();
-    if (!now0.ok) return now0;
-    if (now0.state === "running") return { ok: true, status: 200, started: false, ...now0 };
-    // A start from an earlier answer still under way (its rig up hasn't ended): not a second one.
-    if (now0.state === "starting")
-      return { ok: false, status: 409, why: "Architect is already starting." };
-    const studio = studioOf(host, env.STUDIO_ALLOWED_ORIGINS);
-    if (!studio)
-      return {
-        ok: false,
-        status: 400,
-        why: "Start Architect from the Rig Architect page in this Studio.",
-      };
-    const lib = await readLibrary();
-    const shared = lib.ok ? sharedDirOf(lib.parts.map((p) => p.dir)) : null;
-    if (!shared)
-      return {
-        ok: false,
-        status: 503,
-        why: "OpenRig's agent specs couldn't be found here, so Architect can't be made.",
-      };
-    let spec;
-    try {
-      spec = prepareArchitect({ dir: architectDir, sharedDir: shared, studio });
-    } catch {
-      return { ok: false, status: 500, why: "Architect's files couldn't be written." };
-    }
-    // When it started: its first daily look is a full day later (the card says when).
-    fs.writeFileSync(
-      path.join(architectDir, "started.json"),
-      JSON.stringify({ at: new Date(now()).toISOString() }),
-      { mode: 0o600 },
-    );
-    start({
-      args:
-        now0.state === "stopped"
-          ? ["up", ARCHITECT_RIG, "--existing", ...UP_FLAGS]
-          : ["up", spec, ...UP_FLAGS],
-      log: architectLog,
-      cwd: architectDir,
-      env,
-    });
-    return { ok: true, status: 202, started: true, seat: ARCHITECT_SEAT };
-  }
   /**
    * The person's go, from Core's own record of what was sent to the architect (each registered person's send log): the LATEST message a
    * person sent it since `since` must be, as a whole, the words the architect quotes (ignoring case, spacing and end punctuation), so a
@@ -1139,54 +1055,16 @@ export function createRigArchitect({
     return { name: name.slice(0, 80), words: latest.body.trim().slice(0, 300) };
   }
 
-  // Look now's last ask, so a second click doesn't send a second look while the first is under way.
-  let lookedAskedAt = 0;
-  const LOOK_HELD_MS = 5 * 60_000;
-
   return {
     // The architect: whether it runs, its seat (the page opens its conversation beside the app), and what it last said it did.
     architect: () => architectState(),
     // Started only by the person's click: its rig is written under ~/.openrig/rig-architect/.architect/ and started with this machine's
     // own rig up, as Start does. `host` is the loopback Host the Studio forwarded the click with: where the architect calls the app.
-    startArchitect: async (host) => {
-      if (architectStarting)
-        return { ok: false, status: 409, why: "Architect is already starting." };
-      architectStarting = true;
-      try {
-        return await startArchitectOnce(host);
-      } finally {
-        architectStarting = false;
-      }
-    },
-    // Look now: the architect is asked at once, as its daily wake would (a message into its conversation).
-    lookNow: async () => {
-      const st = await architectState();
-      if (!st.ok) return st;
-      if (st.state !== "running")
-        return { ok: false, status: 409, why: "Architect isn't running. Start it first." };
-      // One look at a time: a second click within a few minutes of the last ask answers that it's already looking, but only
-      // while that look hasn't reported. Once it has, the person's next click asks again (else the page says "already looking"
-      // for minutes after the look ended, and nothing is asked).
-      const reportedAt = Date.parse(st.last?.at ?? "") || 0;
-      if (now() - lookedAskedAt < LOOK_HELD_MS && reportedAt < lookedAskedAt)
-        return { ok: true, status: 200, already: true, needs: st.needs };
-      const r = await rig(
-        ["send", ARCHITECT_SEAT, lookMessage(studioOf(null, env.STUDIO_ALLOWED_ORIGINS)), "--json"],
-        { timeout: 30_000 },
-      );
-      if (r.ok) lookedAskedAt = now();
-      // Sent either way (Core delivers it once the seat can take it), but the answer says when it can't look yet.
-      return r.ok
-        ? { ok: true, status: 200, needs: st.needs }
-        : { ok: false, status: 503, why: "Architect couldn't be reached just now." };
-    },
+    startArchitect: (host) => architectRuntime.start(host),
+    // Look now: the architect is asked at once, as its daily wake would (a message into its conversation), one look at a time.
+    lookNow: () => architectRuntime.look(),
     // The architect's report of a look: kept, and shown on the page.
-    reportLook: (body) => {
-      const r = cleanReport(body, new Date(now()).toISOString());
-      if (!r)
-        return { ok: false, status: 400, why: "A report says what was found, in one line (line)." };
-      return { ok: true, status: 200, report: architectReports(architectDir).add(r) };
-    },
+    reportLook: (body) => architectRuntime.report(body),
     readLibrary,
     check,
     startTeam,
@@ -1441,71 +1319,11 @@ function endedAt(logFile) {
   }
 }
 
-/** How the start process ended, from its log: null while it runs; { ok } or { ok: false, why } once `rig up` answered. */
-export function endedOf(logFile) {
-  let text;
-  try {
-    text = fs.readFileSync(logFile, "utf8");
-  } catch {
-    return null;
-  }
-  const done = text.match(/\nEXIT (\d+)\s*$/);
-  if (!done) return null;
-  const json = text.slice(0, done.index).trim();
-  let answer = null;
-  try {
-    answer = JSON.parse(json.slice(json.indexOf("{")));
-  } catch {
-    /* not JSON: the exit code says enough */
-  }
-  if (done[1] === "0" && (!answer || answer.status !== "failed")) return { ok: true };
-  // OpenRig's error is a sentence, or { fact, consequence, … } whose fact is the sentence.
-  const e = answer?.error;
-  const why =
-    (typeof e === "string" ? e : typeof e?.fact === "string" ? e.fact : null) ??
-    (answer?.errors ?? []).find((x) => typeof x === "string") ??
-    "OpenRig couldn't start this team.";
-  // partial: the rig is up and some seats wait on the person; it isn't a team that didn't start.
-  return {
-    ok: false,
-    ...(answer?.status === "partial" ? { partial: true } : {}),
-    why: why.slice(0, 300),
-  };
-}
+/** How a start ended, from its log (the shared reader, ../lib/app-agent.mjs): null while it runs; { ok } or { ok: false, why }. */
+export const endedOf = (logFile) => agentEndedOf(logFile, "OpenRig couldn't start this team.");
 
-// `rig up` waits 120 s by default and then stops waiting (the launch goes on): a bigger team can take longer, so it waits longer here.
-const UP_FLAGS = ["--yes", "--json", "--timeout", "600"];
-/** How long an unended start log still means "starting" (longer than rig up's own wait above). */
-const START_HELD_MS = 15 * 60_000;
-
-/** `rig <args>` (an up) as its own process (it outlives this provider), its answer and exit code appended to the log. */
-export function startDetached({ args, log, cwd, env }) {
-  const out = fs.openSync(log, "w", 0o600);
-  const child = spawn(
-    "/bin/sh",
-    ["-c", 'rig "$@"; printf "\\nEXIT %s\\n" "$?"', "rig-architect-start", ...args],
-    {
-      cwd,
-      env,
-      detached: true,
-      stdio: ["ignore", out, out],
-    },
-  );
-  // A launch that fails (no /bin/sh, too many open files) is an error event on the child: said in the log as a failed end, never
-  // an uncaught error that takes the provider down, nor a log left empty that reads as still starting.
-  child.on("error", (err) => {
-    try {
-      fs.appendFileSync(
-        log,
-        `${JSON.stringify({ status: "failed", errors: [`The start couldn't run: ${err?.code || err?.message || "an error"}.`] })}\nEXIT 127\n`,
-      );
-    } catch {
-      // The log can't be written either: the next Start tries again.
-    }
-  });
-  child.unref();
-  fs.closeSync(out);
-}
+/** `rig <args>` (an up) as its own process, its answer and exit code appended to the log (the shared starter). */
+export const startDetached = (o) => agentStartDetached({ label: "rig-architect-start", ...o });
 
 export function createServer(architect = createRigArchitect()) {
   return http.createServer(async (req, res) => {
