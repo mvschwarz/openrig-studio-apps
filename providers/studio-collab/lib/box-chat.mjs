@@ -137,7 +137,8 @@ const sendReasons = {
   caller_cancelled: "The caller cancelled the send.",
   delivery_identity_conflict: "The delivery identity does not match this target.",
   session_missing: "The target session was not found.",
-  draft_input_busy: "The target has unfinished input.",
+  draft_input_busy: "The target input is busy.",
+  draft_held_behind_earlier: "An earlier message to the target is still waiting.",
   draft_input_unknown: "The target's input could not be read.",
   draft_input_changed: "The target's input changed during the send check.",
   draft_hold_expired: "The input hold expired before delivery completed.",
@@ -197,7 +198,7 @@ const heldWaits = new Set([
 // it goes by itself.
 const waitSays = {
   draft_input_busy:
-    "It has a half-typed message in its terminal, so this is waiting. Nothing was typed yet; it goes once that's sent or cleared.",
+    "Its terminal input is busy, so this is waiting. Nothing was typed yet; it goes once the input is clear and activity settles.",
   draft_input_changed:
     "It has a half-typed message in its terminal, so this is waiting. Nothing was typed yet; it goes once that's sent or cleared.",
   draft_input_unknown:
@@ -431,20 +432,31 @@ export function createSendLog(
     const cutoff = now() - keepMs;
     return Array.isArray(v) ? v.filter((e) => Date.parse(e?.at) >= cutoff) : [];
   };
+  const save = (seat, list) => {
+    list = list.slice(-keep);
+    if (!dir) return void mem.set(seat, list);
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const t = `${file(seat)}.${process.pid}.tmp`;
+      writeFileSync(t, JSON.stringify(list), { mode: 0o600 });
+      renameSync(t, file(seat));
+    } catch {}
+  };
   return {
     list: load,
+    settle(seat, updates) {
+      // A send may have been recorded while receipt reads were in flight. Merge only settlement metadata into the latest log.
+      save(seat, load(seat).map(e => {
+        const u = e.heldId && updates.find(u => u.heldId === e.heldId && u.sha === e.sha && u.by === e.by && u.conv === e.conv);
+        return u ? { ...e, ...(u.deliveredAt ? { deliveredAt: e.deliveredAt ?? u.deliveredAt } : {}),
+          ...(u.messageId ? { messageId: e.messageId ?? u.messageId } : {}), ...(u.cancelled ? { cancelled: true } : {}) } : e;
+      }));
+    },
     record(seat, entry) {
-      const list = [
-        ...load(seat),
-        { by: entry.by, conv: entry.conv, sha: textSha(entry.text), at: entry.at },
-      ].slice(-keep);
-      if (!dir) return void mem.set(seat, list);
-      try {
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
-        const t = `${file(seat)}.${process.pid}.tmp`;
-        writeFileSync(t, JSON.stringify(list), { mode: 0o600 });
-        renameSync(t, file(seat));
-      } catch {}
+      const list = load(seat);
+      if (entry.heldId && list.some(e => e.heldId === entry.heldId)) return;
+      save(seat, [...list, { by: entry.by, conv: entry.conv, sha: textSha(entry.text), at: entry.at,
+        ...(entry.heldId ? { heldId: entry.heldId } : {}) }]);
     },
   };
 }
@@ -464,10 +476,12 @@ const unwrapPaste = (text) => String(text).replace(PASTE_TAG_LINE, "");
 /** Marks a user turn { by } when its exact (trimmed) text matches a send logged to THIS conversation and the turn was recorded at or after
  * the send began and within OWN_SEND_WINDOW_MS of it. Each send marks one turn at most, the earliest that fits. A turn typed before the
  * send, in another conversation, or without a time stays unattributed: no guessing. A first send, made before the agent had any
- * conversation (conv null), belongs to the conversation it started, under the same text, time and window rules. */
+ * conversation (conv null), belongs to the conversation it started, under the same text, time and window rules.
+ * Replayed holds require a confirmed delivery receipt and a known conversation; their window starts at deliveredAt, and their first
+ * matched stable message id is persisted. A turn timestamped before that receipt, or a first send with no conversation, stays unattributed. */
 export function markOwnSends(messages, sends, conversation, windowMs = OWN_SEND_WINDOW_MS) {
   const open = sends
-    .filter((e) => (e.conv === conversation || e.conv === null) && typeof e.by === "string")
+    .filter((e) => (e.conv === conversation || (!e.heldId && e.conv === null)) && typeof e.by === "string" && !e.cancelled && (!e.heldId || Number.isFinite(Date.parse(e.deliveredAt))))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   for (const m of messages) {
     if (m.from !== "user" || m.kind === "context" || typeof m.at !== "string") continue;
@@ -477,11 +491,13 @@ export function markOwnSends(messages, sends, conversation, windowMs = OWN_SEND_
     const i = open.findIndex(
       (e) =>
         (e.sha === sha || e.sha === bare) &&
-        Date.parse(e.at) <= t &&
-        t - Date.parse(e.at) <= windowMs,
+        (e.messageId ? m.id === e.messageId :
+          (!e.heldId || typeof m.id === "string") && Date.parse(e.deliveredAt ?? e.at) <= t &&
+          t - Date.parse(e.deliveredAt ?? e.at) <= windowMs),
     );
     if (i >= 0) {
       m.by = open[i].by;
+      if (open[i].heldId && !open[i].messageId) open[i].messageId = m.id;
       open.splice(i, 1);
     }
   }
@@ -1416,7 +1432,18 @@ export function createBoxChat({
           return recordError(409);
       }
       try {
-        markOwnSends(messages, sendLog.list(agent.seat), agent.conversation);
+        const sends = sendLog.list(agent.seat);
+        // Reconcile only this conversation's own replayed holds, during its existing read. No extra poller and at most five receipt reads.
+        // The receipt has no native message id: a turn timestamped before confirmation remains unattributed, even if it was this send.
+        await Promise.all(sends.filter(e => e.heldId && !e.cancelled && !e.deliveredAt && e.conv === agent.conversation && e.conv !== null).slice(-5).map(async e => {
+          const receipt = await call(`/api/seat/held-messages/${encodeURIComponent(agent.seat)}?id=${encodeURIComponent(e.heldId)}`, {}, 1500).catch(() => null);
+          const entry = receipt?.status === 200 ? receipt.body?.entry : null;
+          if (entry?.outboxId !== e.heldId || entry?.destinationSession !== agent.seat || entry?.guardBinding?.nodeId !== expectedIdentity.nodeId) return;
+          if (entry.deliveryState === "retired") e.cancelled = true;
+          else if (entry.deliveryState === "delivered" && textSha(entry.body) === e.sha && Date.parse(entry.deliveredAt) >= Date.parse(e.at)) e.deliveredAt = entry.deliveredAt;
+        }));
+        markOwnSends(messages, sends, agent.conversation);
+        sendLog.settle?.(agent.seat, sends);
       } catch {}
       return [
         200,
@@ -1551,13 +1578,16 @@ export function createBoxChat({
       !verified && typeof (viewer.email || viewer.human?.email) === "string"
         ? String(viewer.email || viewer.human.email).toLowerCase()
         : null;
-    if (!refusedOrHeld && (verified || unlinked))
+    const replayedId = sent.body?.ok === true && sent.body?.outcome === "retained" && heldWaits.has(response.facts.reasonCode)
+      && Array.isArray(sent.body.outboxIds) && /^guard-send-[A-Za-z0-9-]{8,80}$/.test(sent.body.outboxIds[0]) ? sent.body.outboxIds[0] : null;
+    if ((!refusedOrHeld || replayedId) && (verified || unlinked))
       try {
         sendLog.record(agent.seat, {
           by: verified ? author : unlinked,
           conv: agent.conversation,
           text: body.text,
           at: sendAt,
+          ...(replayedId ? { heldId: replayedId } : {}),
         });
       } catch {}
     if (
@@ -1602,7 +1632,7 @@ export function createBoxChat({
     // its own input), Core types it by itself once that clears (`waits`); for other reasons nothing replays it, and the person sends
     // again. The reason code and the held message's id go back too, so a Studio can say which and offer what Core allows.
     if (sent.body.outcome === "retained") {
-      const code = typeof sent.body.reason === "string" ? sent.body.reason : null;
+      const code = response.facts.reasonCode;
       const why = heldWhy[code] ?? "OpenRig couldn't confirm its input is free";
       const waits = heldWaits.has(code);
       const id = Array.isArray(sent.body.outboxIds) ? sent.body.outboxIds[0] : null;
