@@ -151,10 +151,6 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
     },
     change: (ops, by, note, drive) =>
       serial(() => {
-        if (!Array.isArray(ops) || !ops.length)
-          return { ok: false, status: 400, error: "Send { ops: [...] }: nothing to change." };
-        if (ops.length > MAX_OPS)
-          return { ok: false, status: 400, error: `At most ${MAX_OPS} ops at once.` };
         const b = read();
         // The provider, rather than any one page, decides whether this delivery already committed.
         const delivery = typeof drive === "string" && drive ? drive.slice(0, 120) : null;
@@ -167,16 +163,21 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
             drive: delivery,
             marker: marker(b),
           };
+        // A matching validation refusal proves the whole batch was rejected before the atomic commit.
+        const reject = (error, extra = {}) => ({
+          ok: false,
+          status: 400,
+          error,
+          ...extra,
+          ...(delivery ? { rejected: true, drive: delivery } : {}),
+        });
+        if (!Array.isArray(ops) || !ops.length)
+          return reject("Send { ops: [...] }: nothing to change.");
+        if (ops.length > MAX_OPS) return reject(`At most ${MAX_OPS} ops at once.`);
         const done = [];
         for (const [i, op] of ops.entries()) {
           const r = apply(b, op, { by, now: now(), sessions });
-          if (!r.ok)
-            return {
-              ok: false,
-              status: 400,
-              error: `Op ${i + 1} (${String(op?.op ?? "?")}): ${r.error}`,
-              at: i,
-            };
+          if (!r.ok) return reject(`Op ${i + 1} (${String(op?.op ?? "?")}): ${r.error}`, { at: i });
           done.push(r.result);
         }
         b.rev += 1;
@@ -469,7 +470,14 @@ export function createServer({ store = createStore() } = {}) {
         return send(
           res,
           r.ok ? 200 : (r.status ?? 400),
-          r.ok ? r : { ok: false, error: r.error, at: r.at },
+          r.ok
+            ? r
+            : {
+                ok: false,
+                error: r.error,
+                at: r.at,
+                ...(r.rejected ? { rejected: true, drive: r.drive } : {}),
+              },
         );
       }
       return send(res, url.pathname.startsWith("/api/ideas/") ? 405 : 404, {

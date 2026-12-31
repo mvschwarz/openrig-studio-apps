@@ -41,7 +41,7 @@ import { columnsOf, countLine, goesWith, saidWords, mapSvg, shown } from "/vendo
 const SURFACE = "ideas";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const state = { board: null, marker: null, view: "board", selected: null, why: "", driveWhy: "", captureWhy: "", pending: [], pendingWhy: "", talking: false, busy: false };
+const state = { board: null, marker: null, view: "board", selected: null, why: "", driveWhy: "", driveRejected: null, captureWhy: "", pending: [], pendingWhy: "", talking: false, busy: false };
 
 async function api(path, init) {
   try {
@@ -63,7 +63,7 @@ function tell() {
     lastHeader = header;
     try { window.parent.postMessage(JSON.parse(header), location.origin); } catch { /* no shell around this page */ }
   }
-  const focus = JSON.stringify({ surface: SURFACE, selection: idea ? [{ kind: "idea", id: idea.id, title: idea.title }] : [], view: { mode: state.view }, by: SURFACE });
+  const focus = JSON.stringify({ surface: SURFACE, selection: idea ? [{ kind: "idea", id: idea.id, title: idea.title }] : [], view: { mode: state.view, ...(state.driveRejected ? { delivery: state.driveRejected } : {}) }, by: SURFACE });
   if (focus !== lastFocus) {
     lastFocus = focus;
     fetch("/api/focus", { method: "POST", headers: { "content-type": "application/json" }, body: focus }).catch(() => {});
@@ -201,6 +201,7 @@ async function sendTalk(text) {
   state.busy = true;
   for (const id of ["saygo", "saycancel", "talk", "type", "said"]) $(id).disabled = true;
   const r = await api("/api/ideas/talk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+  if (r.ok) closeSay();
   state.busy = false;
   for (const id of ["saygo", "saycancel", "talk", "type", "said"]) $(id).disabled = false;
   if (!r.ok) { state.captureWhy = r.error ?? "What you said didn't save. Try again."; draw(); return false; }
@@ -218,7 +219,7 @@ function detachSpeech() {
   $("talk").disabled = false;
 }
 function typed(hint = "") {
-  const captured = live || heard || $("said").value;
+  const captured = state.talking && !$("say").hidden ? $("said").value : live || heard || $("said").value;
   detachSpeech();
   state.talking = true;
   $("listen").hidden = true; $("say").hidden = false;
@@ -253,8 +254,8 @@ function openSay() {
       if (!finishing) return typed("Speech stopped. Your words are kept here; type to continue.");
       const text = (live || heard).trim();
       detachSpeech();
-      if (!text || await sendTalk(text)) closeSay();
-      else typed("Your words haven't saved. You can edit them here and try Add again.");
+      if (!text) closeSay();
+      else if (!await sendTalk(text)) typed("Your words haven't saved. You can edit them here and try Add again.");
     };
     speech.start();
   } catch { return typed("Speech couldn't start. Type instead."); }
@@ -280,7 +281,7 @@ $("type").addEventListener("click", () => {
 $("saycancel").addEventListener("click", closeSay);
 $("say").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (await sendTalk($("said").value.trim())) closeSay();
+  await sendTalk($("said").value.trim());
 });
 
 // ---- the agent beside the app: the SDK's drive channel (newest op wins). Select, view and refresh from before the page loaded are skipped;
@@ -301,16 +302,21 @@ async function pollOnce() {
     const op = r.op;
     if (op.op === "change") {
       const committed = state.board.driveApplied === r.marker || (state.board.driveReceipts ?? []).some((receipt) => receipt.drive === r.marker);
-      if (!committed) {
+      if (!committed && state.driveRejected?.marker !== r.marker) {
         const done = await api("/api/ideas/change", { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ ops: op.ops, note: typeof op.note === "string" ? op.note : undefined, as: "agent", drive: r.marker }) });
-        if (!done.ok || done.drive !== r.marker) {
+        if (!done.ok && done.status === 400 && done.rejected === true && done.drive === r.marker) {
+          state.driveRejected = { marker: r.marker, status: "rejected", error: done.error ?? "Invalid change" };
+          state.driveWhy = `The agent's change needs correction: ${state.driveRejected.error}. Nothing from this batch was saved.`;
+        } else if (!done.ok || done.drive !== r.marker) {
           state.driveWhy = `The agent's change hasn't saved: ${done.error ?? "the board didn't confirm it"}. It will be retried.`;
           draw(); return;
+        } else {
+          state.driveRejected = null; state.driveWhy = "";
+          await load();
         }
-        await load();
       }
-      state.driveWhy = "";
+      if (committed) { state.driveRejected = null; state.driveWhy = ""; }
     } else if (!baseline && gen > applied) {
       if (op.op === "select") state.selected = shown(state.board).some((i) => i.id === op.idea) ? op.idea : null;
       if (op.op === "view" && (state.board.views ?? ["board"]).includes(op.view)) state.view = op.view;

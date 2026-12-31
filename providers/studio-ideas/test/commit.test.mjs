@@ -127,3 +127,51 @@ test("oversized talk is refused intact, never silently shortened", async (t) => 
   assert.equal(result.status, 413);
   assert.equal(store.waiting().length, 0);
 });
+
+test("validation rejects an entire marked batch explicitly, and a corrected delivery can commit", async (t) => {
+  const { store } = fresh(t);
+  const result = await store.change(
+    [{ op: "add-idea", id: "herbs", title: "Plant herbs" }, { op: "unknown" }],
+    "agent",
+    "",
+    "boot.7",
+  );
+  assert.equal(result.status, 400);
+  assert.equal(result.rejected, true);
+  assert.equal(result.drive, "boot.7");
+  assert.equal(store.board().ideas.length, 0);
+  assert.equal((store.board().driveReceipts ?? []).length, 0);
+  assert.equal(
+    (
+      await store.change(
+        [{ op: "add-idea", id: "herbs", title: "Plant herbs" }],
+        "agent",
+        "",
+        "boot.8",
+      )
+    ).ok,
+    true,
+  );
+  assert.equal(store.board().ideas.length, 1);
+});
+
+test("the page receives a rejection tied to its delivery before sending a correction", async (t) => {
+  const { store } = fresh(t),
+    server = createServer({ store });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const send = (ops, drive) =>
+    fetch(`http://127.0.0.1:${server.address().port}/api/ideas/change`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-openrig-studio-page": "1" },
+      body: JSON.stringify({ ops, drive, as: "agent" }),
+    });
+  const rejected = await send([{ op: "unknown" }], "boot.7");
+  assert.equal(rejected.status, 400);
+  const body = await rejected.json();
+  assert.equal(body.rejected, true);
+  assert.equal(body.drive, "boot.7");
+  const corrected = await send([{ op: "add-idea", id: "herbs", title: "Plant herbs" }], "boot.8");
+  assert.equal(corrected.status, 200);
+  assert.equal((await corrected.json()).drive, "boot.8");
+});

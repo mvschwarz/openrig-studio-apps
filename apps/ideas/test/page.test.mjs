@@ -41,6 +41,8 @@ function page() {
     connections: [],
     views: ["board"],
   };
+  let boardWait = null,
+    rejectDrive = false;
   let readFails = false,
     postFails = false,
     drive = null,
@@ -79,9 +81,10 @@ function page() {
     fetch: async (url, init) => {
       calls.push({ url, init });
       let body;
-      if (url.startsWith("/api/ideas/board"))
+      if (url.startsWith("/api/ideas/board")) {
+        if (boardWait) await boardWait;
         body = readFails ? { ok: false, error: "temporarily unreadable" } : structuredClone(board);
-      else if (url.startsWith("/api/ideas/talk") && !init?.method)
+      } else if (url.startsWith("/api/ideas/talk") && !init?.method)
         body = { ok: true, waiting: structuredClone(waiting) };
       else if (url === "/api/ideas/talk") {
         const text = JSON.parse(init.body).text;
@@ -90,19 +93,25 @@ function page() {
       } else if (url === "/api/ideas/change") {
         posts++;
         const input = JSON.parse(init.body);
-        body = postFails
-          ? { ok: false, error: "write unavailable" }
-          : { ok: true, drive: input.drive, marker: "r1" };
-        if (!postFails) {
+        body = rejectDrive
+          ? { ok: false, rejected: true, drive: input.drive, error: "Unknown op" }
+          : postFails
+            ? { ok: false, error: "write unavailable" }
+            : { ok: true, drive: input.drive, marker: "r1" };
+        if (!postFails && !rejectDrive) {
           board.marker = "r1";
           board.driveApplied = input.drive;
         }
       } else if (url.startsWith("/api/drive"))
         body = drive
-          ? { ok: true, changed: true, marker: "boot.7", op: { gen: 7, ...drive } }
+          ? { ok: true, changed: true, marker: `boot.${drive.gen ?? 7}`, op: { gen: 7, ...drive } }
           : { ok: true, changed: false };
       else body = { ok: true };
-      return { ok: body.ok, status: body.ok ? 200 : 503, json: async () => body };
+      return {
+        ok: body.ok,
+        status: body.ok ? 200 : rejectDrive && url === "/api/ideas/change" ? 400 : 503,
+        json: async () => body,
+      };
     },
   });
   const html = fs.readFileSync(new URL("../app/ideas.html", import.meta.url), "utf8");
@@ -121,6 +130,12 @@ function page() {
     calls,
     board,
     timers,
+    set boardWait(v) {
+      boardWait = v;
+    },
+    set rejectDrive(v) {
+      rejectDrive = v;
+    },
     set readFails(v) {
       readFails = v;
     },
@@ -248,4 +263,71 @@ test("saved input stays visible without an agent and is restored from the pendin
   reloaded.waiting = p.waiting;
   await reloaded.app.load();
   assert.match(reloaded.element("pending").innerHTML, /A lending shelf for seeds/);
+});
+
+test("Type focuses the edited draft without restoring stale speech", async () => {
+  const p = page();
+  await p.app.load();
+  p.app.openSay();
+  p.app.rec.onresult({
+    results: [Object.assign([{ transcript: "Plant herbs" }], { isFinal: true })],
+  });
+  p.app.rec.onerror({ error: "network" });
+  p.element("said").value = "Plant herbs by the kitchen";
+  p.element("type").click();
+  assert.equal(p.element("said").value, "Plant herbs by the kitchen");
+});
+
+test("a successful save's delayed refresh cannot close a newly edited capture", async () => {
+  const p = page();
+  await p.app.load();
+  p.element("type").click();
+  p.element("said").value = "First thought";
+  let release;
+  p.boardWait = new Promise((r) => {
+    release = r;
+  });
+  const saving = p.element("say").submit({ preventDefault() {} });
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+  if (p.element("type").disabled) {
+    assert.equal(
+      p.element("said").disabled,
+      true,
+      "editing stays unavailable until this submission closes",
+    );
+    release();
+    await saving;
+  } else {
+    p.element("type").click();
+    p.element("said").value = "A newer thought";
+    release();
+    await saving;
+    assert.equal(p.element("say").hidden, false);
+    assert.equal(p.app.state.talking, true);
+    assert.equal(p.element("said").value, "A newer thought");
+  }
+});
+
+test("a confirmed whole-batch rejection is reconciled so a corrected delivery can follow", async () => {
+  const p = page();
+  await p.app.load();
+  p.drive = { op: "change", ops: [{ op: "unknown" }] };
+  p.rejectDrive = true;
+  await p.app.pollOnce();
+  await p.app.pollOnce();
+  assert.equal(p.posts, 1, "a definitive rejection is not retried forever");
+  assert.match(p.element("notice").textContent, /needs correction/i);
+  const focus = p.calls.filter((c) => c.url === "/api/focus").at(-1);
+  assert.deepEqual(JSON.parse(focus.init.body).view.delivery, {
+    marker: "boot.7",
+    status: "rejected",
+    error: "Unknown op",
+  });
+  p.rejectDrive = false;
+  p.drive = { op: "change", gen: 8, ops: [{ op: "suggest", text: "A corrected suggestion" }] };
+  await p.app.pollOnce();
+  await p.app.pollOnce();
+  assert.equal(p.posts, 2);
+  assert.equal(p.app.state.driveWhy, "");
+  assert.ok(p.calls.some((c) => c.url.includes("applied=8")));
 });
