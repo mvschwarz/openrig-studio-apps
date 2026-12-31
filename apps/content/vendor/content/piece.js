@@ -293,15 +293,89 @@ const oneLine = (s) =>
     .replace(/[\r\n]+/g, " ")
     .trim();
 
+// The text with "## Proposed" (the reply's current words) just before Reply, and Reply set to `reply`.
+/**
+ * The mark of a person's saved words (`saved-edit: <mark>`): a short hash of the words, ignoring line endings and the ends' whitespace.
+ * Not a secret: it only says which Reply the person saved, so their authorship holds while Reply is still exactly those words.
+ */
+export function wordsMark(text) {
+  let h = 0x811c9dc5;
+  for (const ch of String(text ?? "")
+    .replace(/\r\n/g, "\n")
+    .trim()) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `w${h.toString(16).padStart(8, "0")}`;
+}
+/**
+ * The person's saved words still hold: a Proposed (the agent's words) and a saved-edit mark that matches the Reply as it is now. A writer
+ * that replaced Reply (a rewrite) and left Proposed and saved-edit behind makes this false, so its words read as the agent's again, never
+ * as the person's edit. (A plain `saved-edit: true`, from before marks, holds.)
+ */
+export function savedWordsHold(piece) {
+  const v = piece?.header?.["saved-edit"],
+    reply = section(piece, "reply");
+  if (!reply || !section(piece, "proposed") || v == null || v === false || v === "false")
+    return false;
+  return v === true || v === "true" || (typeof v === "string" && v === wordsMark(reply.text));
+}
+
+function withProposed(text, reply) {
+  const t = removeSection(text, "proposed");
+  const q = parsePiece(t),
+    r = section(q, "reply"),
+    ls = lines(t),
+    cr = ls[r.line].endsWith("\r") ? "\r" : "";
+  ls.splice(r.line, 0, `## Proposed${cr}`, `${r.text.split("\n").join(`${cr}\n`)}${cr}`, cr);
+  return setSection(ls.join("\n"), "reply", reply);
+}
+
+/**
+ * The person's own words saved into a reply without deciding it (no decision, no log line). The agent's words move to "## Proposed" on
+ * the first save of the round, and later saves keep them there, so Writing can show the person's words against the agent's.
+ * `saved-edit: true` tells an undo of a later approval to keep these words. A save on an approved reply changes what was approved, so it
+ * waits again at once (status needs_approval, its decision cleared). Words back to the agent's own drop Proposed and saved-edit (it's the
+ * agent's reply again, approvable as written). Refused once a send has started.
+ */
+export function saveReply(text, words) {
+  const p = parsePiece(text);
+  if (p.kind !== "reply") throw new Error("not a reply");
+  const current = section(p, "reply");
+  if (!current) throw new Error("the reply has no Reply section");
+  if (p.header.send) throw new Error("its send has started, so it can't be changed here");
+  const w = String(words ?? "");
+  if (!w.trim()) throw new Error("the reply is empty");
+  const proposed = section(p, "proposed"),
+    norm = (x) => String(x).replace(/\r\n/g, "\n").trim();
+  if (norm(w) === norm(current.text)) return text;
+  const reopen =
+    p.header.status === "approved"
+      ? { status: "needs_approval", decision: null, "decision-id": null, "decision-revision": null }
+      : {};
+  // A Proposed whose saved words no longer hold (the writer has replaced Reply since) is stale: the Reply now is the agent's, stashed afresh.
+  const kept = proposed && savedWordsHold(p) ? proposed : null;
+  if (kept && norm(w) === norm(kept.text))
+    return setHeader(removeSection(setSection(text, "reply", kept.text), "proposed"), {
+      "saved-edit": null,
+      ...reopen,
+    });
+  const t = kept ? setSection(text, "reply", w) : withProposed(text, w);
+  return setHeader(t, { "saved-edit": wordsMark(w), ...reopen });
+}
+
 /**
  * A reply decided in the queue, as one change of its text (one save, so one version authored by the Studio's person). That authorship
  * is an accident guard only: anything on the machine that can run git can write an author. What lets a reply go out is the person's
  * answer to the batch's Needs-you card, which lists the decision ids and revisions it approves. Every decision has a fresh id.
  *   approved: as written.            edited: with the new reply; "## Proposed" keeps this round's proposal (just before Reply).
  *   rewrite: sent back with a note (in Feedback); its decision and Proposed are cleared (the writer's next reply is the next proposal).
- *   deferred: skipped for this batch (deferred-in), still waiting.   undone: the last decision (undoes) superseded; an edit's proposal
- *   goes back into Reply.
- * approved and edited name the approval revision of the reply as decided. Each adds a line to "## Decisions".
+ *   deferred: skipped for this batch (deferred-in), still waiting.   undone: the last decision (undoes) superseded; a one-step edit's
+ *   proposal goes back into Reply, while after a saved edit (saved-edit, saveReply) only the decision goes: the person's saved words stay.
+ *   later: set aside with an optional note (in Feedback): `later: <at>`, which outlasts any batch, and deferred-in for this batch so the
+ *   batch can close without it. Not a decision.   back: brought back from Later (later and deferred-in cleared). Not a decision.
+ * approved and edited name the approval revision of the reply as decided. edited keeps a Proposed already there (the agent's words, from a
+ * save before it). Each adds a line to "## Decisions" (later and back too; the rate counts only decisions).
  */
 export function decideReply(
   text,
@@ -329,13 +403,16 @@ export function decideReply(
       throw new Error("a decision names the exact revision it approves");
     let t = text;
     if (decision === "edited") {
-      t = removeSection(t, "proposed");
-      const q = parsePiece(t),
-        r = section(q, "reply"),
-        ls = lines(t),
-        cr = ls[r.line].endsWith("\r") ? "\r" : "";
-      ls.splice(r.line, 0, `## Proposed${cr}`, `${r.text.split("\n").join(`${cr}\n`)}${cr}`, cr);
-      t = setSection(ls.join("\n"), "reply", reply ?? "");
+      // A Proposed kept by the person's save before this decision is the agent's words: it stays (never the person's own). A stale one (its
+      // saved words replaced since) gives way to the Reply as it is now.
+      // The approved words are the person's now: the mark moves to them, so an undo of this decision keeps them (for any caller).
+      t =
+        section(p, "proposed") && savedWordsHold(p)
+          ? setHeader(setSection(t, "reply", reply ?? ""), { "saved-edit": wordsMark(reply ?? "") })
+          : withProposed(t, reply ?? "");
+    } else if (section(p, "proposed") && !savedWordsHold(p)) {
+      // Approved as written, with a stale Proposed left by a writer: it's the agent's words now, so the leftovers go.
+      t = setHeader(removeSection(t, "proposed"), { "saved-edit": null });
     }
     return log(
       setHeader(t, {
@@ -348,11 +425,15 @@ export function decideReply(
     );
   }
   if (decision === "rewrite") {
-    const t = setHeader(removeSection(text, "proposed"), {
+    // The person's saved words and the agent's in Proposed stay as they are (an undo of this rewrite then comes back to exactly them, and
+    // their approval stays theirs); the agent, rewriting, replaces Reply and drops Proposed and saved-edit itself (FORMAT.md says so).
+    const t = setHeader(text, {
       status: "draft",
       decision: "rewrite",
       "decision-id": null,
       "decision-revision": null,
+      later: null,
+      "deferred-in": null,
     });
     return log(addFeedback(t, { at, who, on: "Reply", note }));
   }
@@ -360,11 +441,21 @@ export function decideReply(
     if (!batch) throw new Error("a deferral names its batch");
     return log(setHeader(text, { "deferred-in": batch }), ` ${oneLine(batch)}`);
   }
+  if (decision === "later") {
+    const t = setHeader(text, { later: oneLine(at), ...(batch ? { "deferred-in": batch } : {}) });
+    return log(
+      typeof note === "string" && note.trim() ? addFeedback(t, { at, who, on: "Later", note }) : t,
+      batch ? ` ${oneLine(batch)}` : "",
+    );
+  }
+  if (decision === "back") return log(setHeader(text, { later: null, "deferred-in": null }));
   if (decision === "undone") {
     if (p.header.send) throw new Error("its send has started, so it can't be undone here");
     let t = text;
     const proposed = section(p, "proposed");
-    if (proposed) t = removeSection(setSection(t, "reply", proposed.text), "proposed");
+    // After a saved edit, the step before this decision is the person's saved words (with the agent's in Proposed): those stay.
+    if (proposed && !savedWordsHold(p))
+      t = removeSection(setSection(t, "reply", proposed.text), "proposed");
     t = setHeader(t, {
       status: "needs_approval",
       decision: null,

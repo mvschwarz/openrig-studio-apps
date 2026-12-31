@@ -69,6 +69,25 @@
   .notice { padding:8px 10px; border-radius:6px; background:var(--c-panel); margin:8px 0; }
   .notice.bad { box-shadow:inset 3px 0 0 var(--c-bad); }
   .media img, .media video { max-width:100%; max-height:360px; border-radius:6px; display:block; margin:6px 0; }
+  /* A media piece: its rounds (each version its own files), the player, Compare with the round before, and notes at a time. */
+  .mview { margin:12px 0 16px; }
+  .mview .mbar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+  .mview .mbar .meta { margin-right:auto; }
+  .mview .stage { display:grid; gap:10px; grid-template-columns:1fr; }
+  .mview .stage.two { grid-template-columns:1fr 1fr; }
+  .mview figure { margin:0; } .mview figcaption { font-size:12px; color:var(--c-muted); margin-bottom:4px; }
+  .mview video, .mview img { width:100%; max-height:60vh; background:#000; border-radius:6px; display:block; object-fit:contain; }
+  .mview audio { width:100%; }
+  /* An album: every photo of the round as a grid; one opened large, with the photo before and after, and Compare with the same photo in
+     the round before. */
+  .mview .album { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .mview .album button { padding:0; border:1px solid var(--c-line); border-radius:6px; background:#000; cursor:pointer; overflow:hidden; position:relative; }
+  .mview .album button:hover, .mview .album button:focus-visible { border-color:var(--c-muted); }
+  .mview .album img { width:100%; height:140px; max-height:none; object-fit:cover; border-radius:0; }
+  .mview .album .pn { position:absolute; left:6px; bottom:6px; font-size:11px; padding:0 6px; border-radius:999px; background:rgba(0,0,0,.7); color:#fff; }
+  .pchip { font:inherit; font-size:12px; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:999px; padding:0 8px; cursor:pointer; margin:0 2px; }
+  .tchip { font:inherit; font-size:12px; font-variant-numeric:tabular-nums; color:var(--c-text); background:var(--c-panel); border:1px solid var(--c-line); border-radius:999px; padding:0 8px; cursor:pointer; margin:0 2px; }
+  .tchip:hover { border-color:var(--c-muted); }
   .day { margin:12px 16px; } .day h3 { margin:0 0 6px; font-size:14px; }
   .confirm { padding:10px; border:1px solid var(--c-bad); border-radius:6px; margin:8px 0; }
   .filters { display:flex; gap:4px; flex-wrap:wrap; padding:8px 16px 4px; }
@@ -151,8 +170,16 @@
     .acts .btn, .acts a.btn { min-height:40px; }
     details.vers .acts label { flex-basis:100%; }
     .day { margin:12px 0; }
+    /* Replies on a phone: the card's actions pinned at the bottom (real taps, no scrolling to reach them; a second row when Undo or Send back
+       joins them, never a bar wider than the screen), and the sidebar's block one line. */
+    main.replies .rqbar { position:sticky; bottom:0; z-index:2; margin:12px -12px 0; padding:8px 12px calc(8px + env(safe-area-inset-bottom));
+      background:var(--c-base); box-shadow:inset 0 1px 0 var(--c-line); flex-wrap:wrap; gap:8px; }
+    main.replies .rqbar .btn { flex:1 1 auto; }
+    main.replies #side .rqmore, main.replies #side .rqtitle { display:none; }
+    main.replies #side .rqcount { margin:8px 0; }
   }
-  @media (hover: none) { .keys { display:none; } }
+  @media (hover: none), (pointer: coarse) { .keys { display:none; } }
+  #rqedit { width:100%; box-sizing:border-box; min-height:72px; }
 </style>
 </head>
 <body>
@@ -174,8 +201,8 @@
   <section id="detail" aria-live="polite"><p class="meta">Pick a piece to see its writing, what changed and where it stands.</p></section>
 </main>
 <script type="module">
-import * as C from "/vendor/content/content.js?v=aadc076568cbbbfbcbee7ba71c33309e0e67df3b60ad995b765cb788cc0bcfbb";
-import * as P from "/vendor/content/piece.js?v=7643f659ee52da6a40625b5ff265aca22f082facedd8ad7fbcecb0064c538862";
+import * as C from "/vendor/content/content.js?v=623461bf9977fa80cadba363ca23efacf0b21d0b9e270b5aa00c876f4cc8101c";
+import * as P from "/vendor/content/piece.js?v=8eeddb43a5d31b8d440e2b2a6f84a83807df89d25a923fe549df309f1faa42d0";
 import * as W from "/vendor/content/wordiff.js?v=0acf2e9dd672317f5654b66b177d778c619e06d42740cbf2cedf156d6410b803";
 // The editor (with CodeMirror, about half a megabyte) loads alongside, never before: the list and a piece's details draw at once, and a piece's
 // writing waits only for the editor, never the other way round. Should it not load, each part is a plain text box that saves the same way.
@@ -186,6 +213,30 @@ const plainEditor = (el, text, { readOnly, label }) => { const t = document.crea
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const api = async (p, opts) => { try { const r = await fetch(p, opts); return { status: r.status, ...(await r.json().catch(() => ({}))) }; } catch { return { status: 0, error: "this machine didn't answer" }; } };
+// The folder's reads: six at a time, and two at a time for the rest of the load once one answers "busy" (503, 504) or nothing, which
+// is tried again after a pause. A loaded machine answers one read in a few seconds but several at once past the Studio's time limit,
+// so there the list fills slowly rather than leaving folders and pieces out; an idle one fills it in a few seconds.
+const READS_AT_ONCE = 6, READS_WHEN_BUSY = 2, READ_PAUSES = [0, 1500, 4000];
+let readsAtOnce = READS_AT_ONCE, readsRunning = 0; const readsWaiting = [];
+// Who goes next: a read the person waits on (0), then the pieces' reads (1), then the earlier posts' (2), each kind in the order asked.
+function nextRead() {
+  if (readsRunning >= readsAtOnce || !readsWaiting.length) return;
+  let k = 0; for (let n = 1; n < readsWaiting.length; n++) if (readsWaiting[n].rank < readsWaiting[k].rank) k = n;
+  readsRunning++; readsWaiting.splice(k, 1)[0].go();
+}
+// first: a read the person is waiting on (the piece they opened, the one they just wrote) goes ahead of the list's reads. later: the
+// earlier posts' folder, read after the pieces so its walk never holds them up.
+async function folderRead(p, first = false, later = false) {
+  let t;
+  for (const pause of READ_PAUSES) {
+    if (pause) await new Promise((ok) => setTimeout(ok, pause));
+    await new Promise((ok) => { readsWaiting.push({ rank: first ? 0 : later ? 2 : 1, go: ok }); nextRead(); });
+    try { t = await api(p); } finally { readsRunning--; nextRead(); }
+    if (t.status !== 503 && t.status !== 504 && t.status !== 0) return t;
+    readsAtOnce = READS_WHEN_BUSY;
+  }
+  return t;
+}
 const TZ = new URLSearchParams(location.search).get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 // The time zone and "Read" lines: in the header on a wide screen; on a phone, one line at the foot of the list (the header stays one row).
 const footLine = () => { const t = [$("tzline").textContent, $("readline").textContent].filter(Boolean).join(" · "); for (const f of document.querySelectorAll(".wfoot")) f.textContent = t; };
@@ -200,13 +251,21 @@ $("tzline").textContent = `Times in ${TZ}`; footLine();
 // Where the posts are read from, with every path relative to the posts folder (the Files folder named "drafts", or ?root=<its name>).
 // The Studio's own Files bridge (/api/studio/files: read only) when it answers; else the Files provider (/api/files: read, search,
 // versions and the guarded write). Writing a decision or an edit happens only where the source can write.
-async function openSource(want, fallback = "drafts") {
+// Both folders (the pieces and the earlier posts) are found at once, from one ask per question per load: this Studio's folders, its
+// paired machines, and each machine's folders. The machine that had the writing last time is asked first (this browser remembers it).
+let probes = new Map();
+const probe = (key, ask) => { if (!probes.has(key)) probes.set(key, ask()); return probes.get(key); };
+const LAST_MACHINE = "writing.machine";
+async function openSource(want, fallback = "drafts", later = false) {
   const params = new URLSearchParams(location.search), host = params.get("host");
   let local = null;
-  const roots = (u) => api(u).then((b) => (b.status === 200 && Array.isArray(b.roots) ? b : null));
+  const roots = (u) => probe(u, () => api(u).then((b) => (b.status === 200 && Array.isArray(b.roots) ? b : null)));
+  const remember = `${LAST_MACHINE}.${want || fallback}`;   // each folder its own: the writing and the earlier posts can live apart
+  let prefer = null; try { const m = JSON.parse(localStorage.getItem(remember) || "null"); if (typeof m?.id === "string") prefer = { id: m.id, name: typeof m.name === "string" ? m.name : m.id }; } catch { /* no storage, or not ours */ }
   // This machine's posts folder, else another machine's this Studio reads (?host=, else the first paired machine sharing one).
-  const at = await C.findPostsFolder({ want, fallback, host, localRoots: async () => (local = await roots("/api/studio/files/roots")),
-    machines: async () => (await api("/api/places/machines/")).machines, rootsOn: (id) => roots(`/api/studio/files/roots?host=${encodeURIComponent(id)}`) });
+  const at = await C.findPostsFolder({ want, fallback, host, prefer, localRoots: async () => (local = await roots("/api/studio/files/roots")),
+    machines: async () => (await probe("machines", () => api("/api/places/machines/"))).machines, rootsOn: (id) => roots(`/api/studio/files/roots?host=${encodeURIComponent(id)}`) });
+  if (at?.machine && !host) { try { localStorage.setItem(remember, JSON.stringify(at.machine)); } catch { /* no storage */ } }
   if (at) {
     const r = at.root;
     const q = (rel) => `root=${encodeURIComponent(r.id)}&path=${encodeURIComponent(rel)}`;
@@ -214,8 +273,8 @@ async function openSource(want, fallback = "drafts") {
       write: (rel, content, baseMtime) => api("/api/studio/files/write", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ root: r.id, path: rel, content, baseMtime }) }),
       find: async () => { const s = await api(`/api/studio/files/search?root=${encodeURIComponent(r.id)}&q=STATUS.json`); return Array.isArray(s.hits) ? { paths: s.hits.filter((h) => h.name === "STATUS.json").map((h) => h.path), more: s.more === true } : null; },
       versions: async (rel) => { const v = await api(`/api/studio/files/versions?${q(rel)}`); return Array.isArray(v.versions) ? v.versions : []; },
-      list: async (rel) => { const t = await api(`/api/studio/files/tree?${q(rel)}`); return Array.isArray(t.entries) ? t.entries : null; },
-      read: async (rel) => { const t = await api(`/api/studio/files/read?${q(rel)}`); return typeof t.text === "string" && !t.truncated ? { text: t.text, mtime: t.mtime } : { why: t.truncated ? "it's too long to check here" : t.why || `answered ${t.status}` }; },
+      list: async (rel) => { const t = await folderRead(`/api/studio/files/tree?${q(rel)}`, false, later); return Array.isArray(t.entries) ? t.entries : null; },
+      read: async (rel, first = false) => { const t = await folderRead(`/api/studio/files/read?${q(rel)}`, first, later && !first); return typeof t.text === "string" && !t.truncated ? { text: t.text, mtime: t.mtime } : { why: t.truncated ? "it's too long to check here" : t.why || `answered ${t.status}` }; },
       readRev: async (rel, rev) => { const t = await api(`/api/studio/files/read?${q(rel)}&rev=${encodeURIComponent(rev)}`); return typeof t.text === "string" && !t.truncated ? t.text : null; },
       raw: (rel) => `/api/studio/files/raw?${q(rel)}` };
   }
@@ -262,11 +321,21 @@ let src = null, psrc = null, folders = [], pieces = [], view = "list", current =
 // The Studio's waiting mark (its kit's waiting(), the same markup): at once the dots, then what it's waiting on, then that it's still waiting.
 const waitingHtml = (what) => `<div class="or-wait" role="status" aria-live="polite"><span class="or-wait-mark" aria-hidden="true"><i></i><i></i><i></i></span>`
   + `<span class="or-wait-what">${esc(what)}</span><span class="or-wait-long">Still waiting. It may be slow, or out of reach right now.</span></div>`;
-let loadedOnce = false, shownKey = null;
-async function load({ listOnly = false } = {}) {
+let loadedOnce = false, shownKey = null, firstReading = false;   // firstReading: the first read is still filling the list
+// only: after a write, just that piece is read again (first in line), not the whole folder, so Saved and Note added are said in one read
+// (during the first read too: a note added to a piece already shown doesn't start a second whole read).
+async function load({ listOnly = false, only = null } = {}) {
+  if (only && (loadedOnce || firstReading) && psrc && !psrc.why && !psrc.none && pieces.some((x) => x.path === only)) {
+    const fresh = await readPiece(psrc, only, true);
+    const at = pieces.findIndex((x) => x.path === only);
+    if (at >= 0) pieces[at] = fresh;
+    render({ listOnly });
+    return;
+  }
   if (!loadedOnce) { side(waitingHtml("Reading the writing…")); $("detail").innerHTML = waitingHtml("Reading the writing…"); }
   const params = new URLSearchParams(location.search);
-  [src, psrc] = await Promise.all([openSource(params.get("root"), "drafts"), openSource(params.get("writing") || "writing", null)]);
+  probes = new Map(); readsAtOnce = READS_AT_ONCE;   // a whole read asks afresh, at full speed until a machine says it's busy
+  [src, psrc] = await Promise.all([openSource(params.get("root"), "drafts", true), openSource(params.get("writing") || "writing", null)]);
   const usable = (x) => x && !x.why && !x.none;
   if (!usable(src) && !usable(psrc)) {
     const why = src?.why || psrc?.why;
@@ -283,52 +352,84 @@ async function load({ listOnly = false } = {}) {
     : Promise.resolve({ folders: [], more: false });
   legacy.catch(() => {});   // its failure is answered below, where it's awaited
   let more = false;
-  if (usable(psrc)) { const [r] = await Promise.all([readPieces(psrc), readDoors(psrc)]); pieces = r.entries; more ||= r.more; } else pieces = [];
-  const firstRead = !loadedOnce;
+  const firstRead = !loadedOnce, pick1 = `<p class="meta">Pick a piece to see its writing, what changed and where it stands.</p>`;
+  // The first read draws the list as pieces arrive (at most once a second, with a line saying the rest is coming), so a slow machine
+  // shows its first pieces in seconds, not after the whole folder. Once something is drawn, the open piece is never redrawn by this read.
+  let drew = false, drawAt = 0, drawTimer = 0;
+  const drawSoFar = () => {
+    drawTimer = 0; drawAt = Date.now();
+    if (!drew && !current && view === "list") $("detail").innerHTML = pick1;
+    drew = true; render({ listOnly: true });
+    if (view !== "replies") $("wlist")?.insertAdjacentHTML("beforeend", `<p class="or-tree-note" role="status">Still reading the folder: ${pieces.length} read so far. The rest show as they're read.</p>`);
+  };
+  const onPiece = firstRead ? (e) => { pieces.push(e); if (!drawTimer) drawTimer = setTimeout(drawSoFar, Math.max(0, 1000 - (Date.now() - drawAt))); } : null;
+  if (usable(psrc)) {
+    if (firstRead) { pieces = []; firstReading = true; }
+    const [r] = await Promise.all([readPieces(psrc, onPiece), readDoors(psrc)]).finally(() => { if (firstRead) firstReading = false; });
+    if (drawTimer) clearTimeout(drawTimer);
+    // A piece re-read meanwhile (a note added while the list filled) keeps its newer read.
+    pieces = firstRead ? r.entries.map((e) => pieces.find((x) => x.path === e.path) ?? e) : r.entries; more ||= r.more;
+  } else pieces = [];
   loadedOnce = true;
-  if (!current && view === "list") $("detail").innerHTML = `<p class="meta">Pick a piece to see its writing, what changed and where it stands.</p>`;
-  if (firstRead && usable(src)) render({ listOnly });   // the pieces now; a later read keeps what's shown until everything is read
+  // A batch decided to its end while the first read was filling the list: checked now that every reply is in.
+  if (firstRead && sitting.pendingDone) { const { batch, me } = sitting.pendingDone; sitting.pendingDone = null; batchDone(batch, me).then((t) => { if (t) rqSaid(t.trim()); }); }
+  const keep = listOnly || (drew && view !== "replies");
+  if (!current && view === "list") $("detail").innerHTML = pick1;
+  if (firstRead && usable(src)) render({ listOnly: keep });   // the pieces now; a later read keeps what's shown until everything is read
   const l = await legacy.catch(() => ({ folders: [], more: true })); folders = l.folders; more ||= l.more;
-  firstRead && usable(src) ? render({ listOnly: true }) : render({ listOnly });
+  firstRead && usable(src) ? render({ listOnly: true }) : render({ listOnly: keep });
   say(`Read ${new Date().toLocaleTimeString([], { timeZone: TZ, hour: "numeric", minute: "2-digit" })}${more ? " · some folders weren't reached, so some may be missing" : ""}`);
 }
 
 // Pieces: each Markdown file directly in a kind's folder (x/, blog/, video/, website/, messages/, replies/, other/), at most 500.
 const KIND_DIRS = ["x", "blog", "video", "website", "messages", "replies", "other"];
+// video/ is read first, its pieces before the other folders' lists, so on a slow machine the videos are the first to show. Each piece is
+// handed to onPiece the moment it's read, so the list can fill while the rest is still being read.
+const READ_FIRST = "video";
 // A Markdown file saved at the folder's top level instead is listed too, plainly marked (C.looseNames, C.LOOSE).
-async function readPieces(ps) {
-  const [lists, top] = await Promise.all([Promise.all(KIND_DIRS.map((d) => ps.list(d))), ps.list("").catch(() => null)]);
-  const files = lists.flatMap((entries, n) => (entries || []).filter((e) => !e.dir && !e.name.startsWith(".") && /\.(md|markdown)$/i.test(e.name)).map((e) => join(KIND_DIRS[n], e.name)));
+async function readPieces(ps, onPiece = null) {
+  const mds = (dir, entries) => (entries || []).filter((e) => !e.dir && !e.name.startsWith(".") && /\.(md|markdown)$/i.test(e.name)).map((e) => join(dir, e.name));
+  let room = 500, over = false;
+  const each = (paths, mark = null) => Promise.all(paths.map((p) => readPiece(ps, p).then((e) => { mark?.(e); onPiece?.(e); return e; })));
+  const filed = (paths) => { const take = paths.slice(0, Math.max(0, room)); room -= take.length; over ||= take.length < paths.length; return each(take); };
+  const topList = ps.list("").catch(() => null);
+  const first = filed(mds(READ_FIRST, await ps.list(READ_FIRST)));
+  const rest = KIND_DIRS.filter((d) => d !== READ_FIRST), lists = await Promise.all(rest.map((d) => ps.list(d)));
+  const others = filed(rest.flatMap((d, n) => mds(d, lists[n])));
   // More than 50 loose files: the read is partial (and below, a top that couldn't be read).
-  const looseAll = C.looseNames(top), loose = looseAll.slice(0, 50);
-  const [filed, unfiled] = await Promise.all([Promise.all(files.slice(0, 500).map((p) => readPiece(ps, p))), Promise.all(loose.map((p) => readPiece(ps, p)))]);
-  for (const e of unfiled) {
+  const top = await topList, looseAll = C.looseNames(top), loose = looseAll.slice(0, 50);
+  const unfiled = each(loose, (e) => {
     e.loose = true;
     // One that couldn't be read keeps "Can't be read" and its why (in the loose group still); only a readable one is "not filed".
-    if (typeof e.text !== "string") continue;
+    if (typeof e.text !== "string") return;
     // With no header its title is its first heading, else its file name.
     if (!e.piece?.header?.title) e.title = /^#\s+(.+)$/m.exec(e.text)?.[1]?.trim().slice(0, 120) || e.title;
     e.standing = { label: C.LOOSE.label, why: C.LOOSE.why, tone: "warn" };
-  }
+  });
+  const [a, b, c] = await Promise.all([first, others, unfiled]);
   // The folder's own top answering nothing (null: its read failed; a source's list answers null rather than throwing) is a partial read.
-  return { entries: [...filed, ...unfiled], more: files.length > 500 || looseAll.length > 50 || top == null };
+  return { entries: [...a, ...b, ...c], more: over || looseAll.length > 50 || top == null };
 }
 // One piece: its entry (P.pieceEntry), its approval identity (P.approvalInput over the publishable writing, where it goes and its
 // media's bytes) and where it stands against its recorded approval.
-async function readPiece(ps, path) {
-  const f = await ps.read(path);
+async function readPiece(ps, path, first = false) {
+  const f = await ps.read(path, first);
   if (typeof f.text !== "string") return { key: `piece:${path}`, source: "piece", path, title: path.split("/").pop(), bad: `it couldn't be read (${f.why})`, kind: null, standing: { label: "Can't be read", tone: "bad" } };
   const e = P.pieceEntry({ path, text: f.text, mtime: f.mtime ?? null });
   e.text = f.text; e.src = ps; e.revision = null;
-  if (!e.bad) {
-    const media = [];
-    for (const m of e.media) { let h = null; try { const r = await fetch(ps.raw(m)); if (r.ok) h = await sha(await r.arrayBuffer()); } catch {} media.push({ path: m, sha256: h }); }
-    e.mediaHashes = media;   // its media's hashes, which an edited approval in Replies covers too
-    const input = media.every((m) => m.sha256) ? await P.approvalInput(e.piece, media, async (t) => sha(enc.encode(t))) : null;
-    e.revision = input == null ? null : await sha(enc.encode(input));
-  }
+  // Its media's bytes are read (hashed for its exact version) only where the list needs that version: an approved piece (does its
+  // approval still hold?) and a reply (Replies decides on it). Any other is hashed when it's opened, so a folder of videos lists fast.
+  if (!e.bad) { if (!e.media.length || e.state === "approved" || e.kind === "reply") await pieceRevision(e); else e.revisionLater = true; }
   e.standing = e.bad ? { label: "Can't be read", why: e.bad, tone: "bad" } : C.standing(e, e.revision);
   return e;
+}
+async function pieceRevision(e) {
+  const media = [];
+  for (const m of e.media) { let h = null; try { const r = await fetch(e.src.raw(m)); if (r.ok) h = await sha(await r.arrayBuffer()); } catch {} media.push({ path: m, sha256: h }); }
+  e.mediaHashes = media;   // its media's hashes, which an edited approval in Replies covers too
+  const input = media.every((m) => m.sha256) ? await P.approvalInput(e.piece, media, async (t) => sha(enc.encode(t))) : null;
+  e.revision = input == null ? null : await sha(enc.encode(input));
+  e.revisionLater = false; e.revisionReading = null;
 }
 
 // One opted-in folder: its STATUS.json, and each item's parts and exact revision.
@@ -374,7 +475,7 @@ function side(html) { $("side").innerHTML = html; }
 function render({ listOnly = false } = {}) {
   if (!listOnly) headerSave(null);
   const rb = document.querySelector('[data-view="replies"]'); if (rb) rb.hidden = !pieces.some((i) => i.kind === "reply");
-  if (view === "replies") return listOnly ? undefined : repliesView();
+  if (view === "replies") return listOnly ? undefined : repliesView({ sticky: true });
   $("main").className = view === "cal" ? "cal" : "";
   // Only the posting plan: an item its folder set aside (include_in_active_queue false, a rejected post among them) isn't listed.
   const every = allItems(), shown = every.filter((i) => i.bad || (i.source === "piece" ? i.active !== false || i.state === "rejected" : i.raw?.include_in_active_queue !== false));
@@ -389,15 +490,18 @@ function render({ listOnly = false } = {}) {
   const q = $("wq").value.trim().toLowerCase();
   const kindOf = (i) => (i.loose ? "loose" : i.kind && P.KINDS[i.kind] ? i.kind : "other");
   const hit = (i) => !q || [i.title, i.destination, i.owner, i.agent, i.path, i.piece?.header?.["source-author"]].some((x) => typeof x === "string" && x.toLowerCase().includes(q));
-  const byKind = (i) => filter === "all" || kindOf(i) === filter, byStatus = (i) => sfilter === "all" || STATUS[sfilter].has(rank(i));
+  // "media": every piece with media files (a video, a Short, a demo, a GIF or an image), whatever its kind.
+  const hasMedia = (i) => Array.isArray(i.media) && i.media.length > 0;
+  const byKind = (i) => filter === "all" || (filter === "media" ? hasMedia(i) : kindOf(i) === filter), byStatus = (i) => sfilter === "all" || STATUS[sfilter].has(rank(i));
   const items = shown.filter((i) => hit(i) && byKind(i) && byStatus(i));
   const kindsAll = GROUPS().filter((k) => shown.some((i) => kindOf(i) === k));
-  if (filter !== "all" && !kindsAll.includes(filter)) filter = "all";
+  if (filter !== "all" && filter !== "media" && !kindsAll.includes(filter)) filter = "all";
   const forKinds = shown.filter((i) => hit(i) && byStatus(i)), forStatus = shown.filter((i) => hit(i) && byKind(i));
   const chip = (attr, k, name, n, on) => `<button type="button" ${attr}="${esc(k)}" aria-pressed="${on}">${esc(name)}<span class="n">${n}</span></button>`;
   const statuses = Object.keys(STATUS).filter((s) => s === sfilter || forStatus.some((i) => STATUS[s].has(rank(i))));
-  $("wchips").innerHTML = (kindsAll.length > 1 ? `<div class="filters" role="group" aria-label="Kind">${chip("data-filter", "all", "All", forKinds.length, filter === "all")}${
-    kindsAll.map((k) => chip("data-filter", k, groupName(k), forKinds.filter((i) => kindOf(i) === k).length, filter === k)).join("")}</div>` : "")
+  $("wchips").innerHTML = (kindsAll.length > 1 || shown.some(hasMedia) ? `<div class="filters" role="group" aria-label="Kind">${chip("data-filter", "all", "All", forKinds.length, filter === "all")}${
+    kindsAll.map((k) => chip("data-filter", k, groupName(k), forKinds.filter((i) => kindOf(i) === k).length, filter === k)).join("")}${
+    forKinds.some(hasMedia) || filter === "media" ? chip("data-filter", "media", "Media", forKinds.filter(hasMedia).length, filter === "media") : ""}</div>` : "")
     + `<div class="filters" role="group" aria-label="Status">${chip("data-status", "all", "Any status", forStatus.length, sfilter === "all")}${
       statuses.map((s) => chip("data-status", s, STATUS_NAME[s], forStatus.filter((i) => STATUS[s].has(rank(i))).length, sfilter === s)).join("")}</div>`;
   for (const b of document.querySelectorAll("#wchips [data-filter]")) b.onclick = () => { filter = b.dataset.filter; render({ listOnly: true }); };
@@ -484,7 +588,20 @@ async function open(key) {
   for (const b of document.querySelectorAll("#side [data-key]")) { b.setAttribute("aria-current", String(b.dataset.key === key)); b.parentElement?.classList.toggle("selected", b.dataset.key === key); }
   const i = allItems().find((x) => keyOf(x) === key);
   if (!i) { $("detail").innerHTML = `<p class="meta">That piece isn't here any more. Pick another to see its writing.</p>`; shownKey = null; document.body.classList.remove("piece-open"); return; }
-  if (i.source === "piece") return openPiece(i);
+  if (i.source === "piece") {
+    // Read again when opened: a maker may have saved since the list was read (a new round copied in, the media: line grown). Only its
+    // text is read first; the whole piece (its media's hashes too) is read again only when that text changed.
+    const f = typeof i.src?.read === "function" && !i.bad ? await Promise.resolve(i.src.read(i.path, true)).catch(() => null) : null;
+    if (current !== key) return;
+    if (f && typeof f.text === "string" && f.text !== i.text) {
+      const fresh = await readPiece(i.src, i.path, true);
+      if (current !== key) return;
+      const at = pieces.findIndex((x) => x.key === i.key);
+      if (at >= 0) pieces[at] = fresh;
+      return openPiece(fresh);
+    }
+    return openPiece(i);
+  }
   if (i.bad) { $("detail").innerHTML = `<h2>${esc(i.title)}</h2><p class="notice bad">This post can't be read: ${esc(i.bad)}.</p>`; return; }
   const s = i.standing, snap = i.approval?.snapshot?.files || null;
   const parts = await Promise.all(i.parts.map(async (p, n) => {
@@ -549,6 +666,163 @@ function blocksHtml(text) {
   }
   return list ? `${html}</ul>` : html;
 }
+// ---- Media review: a piece's rounds (C.roundsOf: every version its own files, named -rN), the player, Compare with the round before,
+// and notes at a time. A note at a time is an ordinary Feedback note starting [m:ss], on that round, so it reaches the maker the way every
+// note does; its time is a chip that seeks the player.
+const mediaShown = new Map();   // piece key -> the round on screen (kept while the piece is redrawn)
+// A note's time plays its own round: the note's "(on Round N (file))" names it, so the chip steps there first.
+// A note on a photo starts [photo N]: a chip that opens that photo of its round's album.
+// The note's "(on Round N (file))" also names the photo's file, which the chip opens when the round still has it (a photo added or renamed
+// later moves the numbers; the file it was written about doesn't).
+// Only the note's first [photo N] (the one "Note on this photo" stamped) is that file; any other chip opens by its number.
+const photoChips = (text, round, file, first) => C.photosIn(text).map((y) => (y.photo != null ? `<button type="button" class="pchip" data-photo="${y.photo}"${round ? ` data-round="${round}"` : ""}${file && y.photo === first.n && !first.used && (first.used = true) ? ` data-file="${esc(file)}"` : ""} title="Open photo ${y.photo}${round ? ` of round ${round}` : ""}">photo ${y.photo}</button>` : esc(y.text))).join("");
+const noteHtml = (note) => { const on = /\(on Round (\d{1,4}) \(([^()\n]{1,200})\)\)/.exec(note), round = on?.[1] ?? /\(on Round (\d{1,4}) \(/.exec(note)?.[1] ?? "", file = on?.[2] ?? "";
+  const first = { n: C.photosIn(note).find((y) => y.photo != null)?.photo ?? null, used: false };
+  return C.timesIn(note).map((x) => (x.time != null ? `<button type="button" class="tchip" data-seek="${x.at}"${round ? ` data-round="${round}"` : ""} title="Play from ${esc(x.time)}${round ? ` in round ${round}` : ""}">${esc(x.time)}</button>` : photoChips(x.text, round, file, first))).join(""); };
+let mediaGo = null;   // the open piece's media block: mediaGo(round number) shows that round and answers its player
+let photoGo = null;   // and photoGo(round number, photo number from 1) opens that photo of the round's album
+function playerHtml(e, round, label) {
+  if (!round?.main) return `<p class="meta">This round has no file Writing can play.</p>`;
+  const url = e.src.raw(round.main), t = C.mediaType(round.main);
+  const cap = round.captions && t === "video" ? `<track kind="captions" srclang="en" label="Captions" default data-srt="${esc(e.src.raw(round.captions))}">` : "";
+  const body = t === "video" ? `<video controls playsinline preload="metadata" src="${esc(url)}"${round.cover ? ` poster="${esc(e.src.raw(round.cover))}"` : ""}>${cap}</video>`
+    : t === "audio" ? `<audio controls preload="metadata" src="${esc(url)}"></audio>` : `<img alt="${esc(round.main)}" src="${esc(url)}">`;
+  return `<figure><figcaption>${esc(label)} · ${esc(round.main.split("/").pop())}</figcaption>${body}</figure>`;
+}
+const isAlbum = (r) => (r?.photos?.length ?? 0) > 1;
+function albumHtml(e, r) {
+  return `<div class="album" role="list" aria-label="Round ${r.n}: ${r.photos.length} photos">${r.photos.map((p, i) => `<button type="button" role="listitem" data-mphoto="${i}" aria-label="Open photo ${i + 1}, ${esc(p.split("/").pop())}"><img loading="lazy" alt="" src="${esc(e.src.raw(p))}"><span class="pn">${i + 1}</span></button>`).join("")}</div>`;
+}
+const photoFigure = (e, path, label) => `<figure><figcaption>${esc(label)} · ${esc(path.split("/").pop())}</figcaption><img alt="${esc(path)}" src="${esc(e.src.raw(path))}"></figure>`;
+function mediaInto(e) {
+  mediaGo = null; photoGo = null;   // a piece without media must not reach the last piece's player
+  const el = $("media"); if (!el) return;
+  const rounds = C.roundsOf(e.media);
+  if (!rounds.length) { el.innerHTML = ""; return; }
+  const want = mediaShown.get(e.key), last = rounds.length - 1;
+  // A new round since the piece was last drawn: the newest, which is what the person came back to see.
+  const grew = want && want.count < rounds.length;
+  let at = !grew && Number.isInteger(want?.at) && want.at <= last ? want.at : last, compare = !grew && !!want?.compare && at > 0;
+  // An album's open photo (an index in the round's photos), or null for the grid.
+  let photo = !grew && Number.isInteger(want?.photo) && want.photo < (rounds[at].photos?.length ?? 0) ? want.photo : null;
+  const draw = () => {
+    mediaShown.set(e.key, { at, compare, count: rounds.length, photo });
+    const r = rounds[at], album = isAlbum(r);
+    if (album && photo == null) compare = false;   // an album compares one photo at a time
+    const prev = compare && at > 0 ? rounds[at - 1] : null;
+    const playable = r.main && C.mediaType(r.main) !== "image";
+    const shown = album && photo != null ? r.photos[photo] : null, before = shown && prev ? C.samePhoto(prev, shown, photo) : null;
+    const stage = !album ? `<div class="stage${prev ? " two" : ""}">${prev ? playerHtml(e, prev, `Round ${prev.n}`) : ""}${playerHtml(e, r, `Round ${r.n}`)}</div>`
+      : shown == null ? albumHtml(e, r)
+      : `<div class="stage${before ? " two" : ""}">${before ? photoFigure(e, before, `Round ${prev.n}, photo ${photo + 1}`) : prev ? `<p class="meta">Round ${prev.n} has no photo ${photo + 1}.</p>` : ""}${photoFigure(e, shown, `Round ${r.n}, photo ${photo + 1} of ${r.photos.length}`)}</div>`;
+    el.innerHTML = `<section class="mview" aria-label="Media">
+      <div class="mbar"><span class="meta">Round ${r.n} of ${rounds[last].n}${at === last ? " · the newest" : ""}</span>
+        <button type="button" class="or-btn btn" data-mstep="-1" ${at === 0 ? "disabled" : ""} aria-label="The round before">‹ Round before</button>
+        <button type="button" class="or-btn btn" data-mstep="1" ${at === last ? "disabled" : ""} aria-label="The round after">Round after ›</button>
+        ${at > 0 && (!album || shown) ? `<button type="button" class="or-btn btn" data-mcompare aria-pressed="${compare}">${compare ? "Just this round" : `Compare with round ${rounds[at - 1].n}`}</button>` : ""}
+        ${playable && e.src.canWrite ? `<button type="button" class="or-btn btn primary" data-mnote>Note at this time</button>` : ""}
+        ${shown && e.src.canWrite ? `<button type="button" class="or-btn btn primary" data-mpnote>Note on this photo</button>` : ""}</div>
+      ${album ? `<div class="mbar"><span class="meta">${shown ? `Photo ${photo + 1} of ${r.photos.length}` : `${r.photos.length} photos · pick one to see it large`}</span>${shown ? `
+        <button type="button" class="or-btn btn" data-mpstep="-1" ${photo === 0 ? "disabled" : ""} aria-label="The photo before">‹ Photo before</button>
+        <button type="button" class="or-btn btn" data-mpstep="1" ${photo === r.photos.length - 1 ? "disabled" : ""} aria-label="The photo after">Photo after ›</button>
+        <button type="button" class="or-btn btn" data-mpall>All photos</button>` : ""}</div>` : ""}
+      ${stage}
+      ${prev && playable ? `<div class="mbar"><button type="button" class="or-btn btn" data-mboth>Play both from the start</button></div>` : ""}</section>`;
+    captionsInto(el);
+    for (const v of el.querySelectorAll(".stage video, .stage audio")) v.addEventListener("error", () => loadAgain(v), { once: true });
+  };
+  el.onclick = (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    if (b.dataset.mstep) {
+      // Stepping rounds keeps the same photo open where the next round has it (by name, else its place), else the grid.
+      const was = isAlbum(rounds[at]) && photo != null ? rounds[at].photos[photo] : null;
+      at = Math.max(0, Math.min(last, at + Number(b.dataset.mstep))); if (at === 0) compare = false;
+      const next = was ? C.samePhoto(rounds[at], was, photo) : null; photo = next ? rounds[at].photos.indexOf(next) : null;
+      draw(); return;
+    }
+    if (b.dataset.mphoto) { photo = Number(b.dataset.mphoto); draw(); el.scrollIntoView({ block: "start", behavior: "smooth" }); return; }
+    if (b.dataset.mpstep) { photo = Math.max(0, Math.min(rounds[at].photos.length - 1, photo + Number(b.dataset.mpstep))); draw(); return; }
+    if (b.hasAttribute("data-mpall")) { photo = null; compare = false; draw(); return; }
+    if (b.hasAttribute("data-mpnote")) { noteOnPhoto(rounds[at], photo); return; }
+    if (b.hasAttribute("data-mcompare")) { compare = !compare; draw(); return; }
+    if (b.hasAttribute("data-mboth")) { for (const v of el.querySelectorAll("video, audio")) { v.currentTime = 0; v.play?.().catch(() => {}); } return; }
+    if (b.hasAttribute("data-mnote")) noteAtTime(e, rounds[at], el);
+    if (b.hasAttribute("data-mreload")) { const v = b.closest("figure")?.querySelector("video, audio"); if (v) { b.closest(".mload").textContent = ""; v.addEventListener("error", () => loadAgain(v), { once: true }); v.load(); } }
+  };
+  draw();
+  mediaGo = (n) => { const i = rounds.findIndex((r) => r.n === n); if (i >= 0 && i !== at) { at = i; compare = false; draw(); }
+    return el.querySelector(".stage figure:last-child video, .stage figure:last-child audio"); };
+  photoGo = (n, p, file = "") => { const i = n ? rounds.findIndex((r) => r.n === n) : at; if (i < 0 || !isAlbum(rounds[i])) return false;
+    // The file the note names, when the round still has it; else the number the note gives.
+    const named = file ? rounds[i].photos.findIndex((x) => x.split("/").pop() === file) : -1;
+    if (named < 0 && (p < 1 || p > rounds[i].photos.length)) return false;
+    at = i; photo = named >= 0 ? named : p - 1; compare = false; draw(); el.scrollIntoView({ block: "start", behavior: "smooth" }); return true; };
+}
+// A round whose file didn't load (a busy machine answered 503 or timed out): loaded once more by itself after a pause, and if that fails
+// too, it says so with a Try again, never a dead player.
+function loadAgain(v) {
+  if (!v.isConnected) return;
+  const fig = v.closest("figure"), say = (html) => { let n = fig?.querySelector(".mload"); if (!n && fig) { n = document.createElement("p"); n.className = "meta mload"; fig.append(n); } if (n) n.innerHTML = html; };
+  say("This round didn't load yet. Trying again…");
+  setTimeout(() => {
+    if (!v.isConnected) return;
+    v.addEventListener("error", () => say(`This round didn't load. <button type="button" class="or-btn btn" data-mreload>Try again</button>`), { once: true });
+    v.addEventListener("loadedmetadata", () => { say(""); v.addEventListener("error", () => loadAgain(v), { once: true }); }, { once: true });
+    v.load();
+  }, 2000);
+}
+// An .srt beside a video, as captions: read through the same Files bridge and given to the <track> as WebVTT.
+let captionUrls = [];
+function captionsInto(el) {
+  for (const u of captionUrls) URL.revokeObjectURL(u);   // the last draw's captions, let go
+  captionUrls = [];
+  for (const t of el.querySelectorAll("track[data-srt]")) {
+    fetch(t.dataset.srt).then((r) => (r.ok ? r.text() : null)).then((srt) => {
+      if (srt == null) return;
+      const u = URL.createObjectURL(new Blob([C.vttOf(srt)], { type: "text/vtt" })); captionUrls.push(u); t.src = u;
+    }).catch(() => {});
+  }
+}
+// "Note at this time": the player stops where it is, and the note box gets that time ([m:ss]) and that round, ready to type.
+function noteAtTime(e, round, el) {
+  const v = el.querySelector(".stage figure:last-child video, .stage figure:last-child audio");
+  if (v) v.pause();
+  const box = $("fbnote"), on = $("fbon"); if (!box) return;
+  const label = `Round ${round.n} (${round.main.split("/").pop()})`;
+  if (on) { if (![...on.options].some((o) => o.value === label)) on.add(new Option(label, label)); on.value = label; }
+  const stamp = `[${C.mmss(v?.currentTime ?? 0)}] `;
+  // Only a time this button put there is replaced; other words (even "[draft] …") stay.
+  box.value = /^\[\d{1,2}:\d{2}(?::\d{2})?\]\s*/.test(box.value) ? box.value.replace(/^\[\d{1,2}:\d{2}(?::\d{2})?\]\s*/, stamp) : stamp + box.value;
+  box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+  box.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+// "Note on this photo": the note box gets that photo ([photo N]) and that round, ready to type; its chip opens the photo again.
+function noteOnPhoto(round, index) {
+  const box = $("fbnote"), on = $("fbon"); if (!box || index == null) return;
+  const label = `Round ${round.n} (${round.photos[index].split("/").pop()})`;
+  if (on) { if (![...on.options].some((o) => o.value === label)) on.add(new Option(label, label)); on.value = label; }
+  const stamp = `[photo ${index + 1}] `;
+  // Only a reference this button put there is replaced; other words stay.
+  box.value = /^\[photo \d{1,3}\]\s*/.test(box.value) ? box.value.replace(/^\[photo \d{1,3}\]\s*/, stamp) : stamp + box.value;
+  box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+  box.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+// A photo in a note: its round's album opens on it.
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest?.("[data-photo]"); if (!b || !photoGo) return;
+  photoGo(b.dataset.round ? Number(b.dataset.round) : 0, Number(b.dataset.photo), b.dataset.file ?? "");
+});
+// A time in a note: its round's player (the one on screen when the note names none) plays from there.
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest?.("[data-seek]"); if (!b) return;
+  const v = (b.dataset.round && mediaGo ? mediaGo(Number(b.dataset.round)) : null)
+    ?? document.querySelector("#media .stage figure:last-child video, #media .stage figure:last-child audio");
+  if (!v) return;
+  const to = Number(b.dataset.seek) || 0;
+  const go = () => { v.currentTime = to; v.play?.().catch(() => {}); };
+  if (v.readyState >= 1) go(); else v.addEventListener("loadedmetadata", go, { once: true });   // a round just drawn: seek once it knows its length
+  v.scrollIntoView({ block: "center", behavior: "smooth" });
+});
 const NO_KIND = "Its header needs a writing: line naming one of Writing's kinds (x-post, blog, video-script, website, message, reply or other), and the other fields FORMAT.md in the Writing folder describes. Add them, and it shows here.";
 async function openPiece(e) {
   // A loose top-level file with no header: what it is, where it is, and its words as saved (read-only); nothing here moves it.
@@ -584,19 +858,29 @@ async function openPiece(e) {
     <div class="acts">${e.needsYou ? needsA(needsLink(e.piece, e.needsYou), "btn primary", "Open in Needs you") : ""}${
       e.owner ? `<button type="button" class="or-btn btn" data-act="talk">Talk to ${esc(P.agentName(e.owner))}</button>` : ""}</div>
     <div id="said" role="status"></div>
+    <div id="media"></div>
     <div id="vers"></div>
     ${r.summary ? part(r.summary) : ""}
     ${r.writing.map(part).join("")}
     ${r.context ? `<details class="ctx"${r.context.text.length <= 600 ? " open" : ""}><summary>Context</summary><div class="md">${blocksHtml(r.context.text)}</div></details>` : ""}
-    <div class="fb"><h3>Feedback</h3>${fb.length ? `<ul>${fb.map((x) => `<li>${esc(x.note)}${x.answers.map((a) => `<div class="ans">${esc(a)}</div>`).join("")}</li>`).join("")}</ul>` : `<p class="meta">No notes yet.</p>`}${
+    <div class="fb"><h3>Feedback</h3>${fb.length ? `<ul>${fb.map((x) => `<li>${noteHtml(x.note)}${x.answers.map((a) => `<div class="ans">${esc(a)}</div>`).join("")}</li>`).join("")}</ul>` : `<p class="meta">No notes yet.</p>`}${
       canWrite ? `<label class="meta" for="fbnote">A note${e.owner ? ` for ${esc(P.agentName(e.owner))}` : ""}</label><textarea id="fbnote"></textarea><div class="acts"><select id="fbon" aria-label="On"><option value="">On the whole piece</option>${on}</select><button type="button" class="btn" data-act="note">Add note</button></div>`
       : `<p class="meta">Notes are added where this piece is saved.</p>`}</div>
-    <p class="meta">Exact version for approval <code title="${esc(e.revision || "")}">${esc(short(e.revision) || "unknown")}</code>${e.needsYou ? "" : " · no Needs-you card yet"}. Approving happens in Needs you and names this exact version; it doesn't schedule or post anything. <span class="meta">${esc(e.path)}</span></p>`;
+    <p class="meta">Exact version for approval <code id="exactver" title="${esc(e.revision || "")}">${esc(short(e.revision) || (e.revisionLater ? "being read…" : "unknown"))}</code>${e.needsYou ? "" : " · no Needs-you card yet"}. Approving happens in Needs you and names this exact version; it doesn't schedule or post anything. <span class="meta">${esc(e.path)}</span></p>`;
   for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => actPiece(e, b.dataset.act);
+  // Its exact version, read after the piece is drawn: hashing its media (a video across machines) never holds up the page or the player.
+  // The line is the one this draw made: a newer draw of the piece (its text changed meanwhile) is never written over with this version.
+  if (e.revisionLater) {
+    const line = $("exactver");
+    (e.revisionReading ??= pieceRevision(e)).then(() => {
+      if (line?.isConnected) { line.textContent = short(e.revision) || "unknown"; line.title = e.revision || ""; }
+    }, () => { e.revisionReading = null; if (line?.isConnected) line.textContent = "unknown"; });   // the next open tries again
+  }
   headerSave(canWrite ? () => actPiece(e, "save") : null);
   // Each writing part in the editor that reads like the page (E.createEditor); read only where this Studio can't save, looking the same.
   editors.forEach((x) => x.destroy()); editors.clear(); editorsKey = null; editorsFrom = null;
   versionsInto(e);
+  mediaInto(e);
   const mine = ++mounts, E = await editorReady;
   if (mine !== mounts || current !== e.key) return;   // a later draw (another piece, or this one again) mounts its own
   keptDrafts.delete(e.key);   // put back (restore) or shown (stale) now; either way it's this draw's
@@ -620,6 +904,13 @@ async function savePiece(e) {
     if (cur && cur.text !== v.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "")) text = P.setSection(text, slug, v);
   }
   if (text === e.text) { said("Nothing had changed.", false, origin); return; }
+  // A reply's own words saved here go the way Replies saves them (P.saveReply): the agent's words kept in Proposed, and an approved reply
+  // waits again at once (never a stuck "Changed since approval").
+  const was = e.kind === "reply" ? P.section(P.parsePiece(e.text), "reply") : null, now = was ? P.section(P.parsePiece(text), "reply") : null;
+  if (was && now && was.text !== now.text) {
+    try { text = P.saveReply(P.setSection(text, "reply", was.text), now.text); }
+    catch (x) { said(`It couldn't be saved: ${x.message}.`, true, origin); return; }
+  }
   await afterWrite(e, await e.src.write(e.path, text, e.mtime), text, "Saved.", origin, from);
 }
 // A save of the open piece moves what its editors count as saved to what was written, so the words just saved never read as unsaved;
@@ -632,14 +923,14 @@ async function afterWrite(e, r, mine, words, origin = null, from = null) {
   if (r.status === 200) {
     if (Number.isFinite(r.mtime)) { e.text = mine; e.mtime = r.mtime; }
     savedFrom(e, mine, r.mtime, from);
-    await reloadKeep(words, origin); return true;
+    await reloadKeep(words, origin, e.source === "piece" ? e.path : null); return true;
   }
   const theirs = typeof r.text === "string" ? r.text : typeof r.content === "string" ? r.content : null;
   // A retried save whose first answer was lost (a slow link between machines) finds its own text already there: that's saved, not a conflict.
   if (r.status === 409 && theirs != null && r.truncated !== true && theirs.replace(/\r\n/g, "\n") === String(mine).replace(/\r\n/g, "\n")) {
     if (Number.isFinite(r.mtime)) { e.text = theirs; e.mtime = r.mtime; }
     savedFrom(e, theirs, r.mtime, from);
-    await reloadKeep(words, origin); return true;
+    await reloadKeep(words, origin, e.source === "piece" ? e.path : null); return true;
   }
   if (r.status === 409) {
     said("It changed while you edited it, so it wasn't saved. Your text is still in the boxes; what's there now (−) against yours (+) is below.", true, origin);
@@ -666,7 +957,7 @@ async function addNote(e) {
   const r = await e.src.write(e.path, text, e.mtime);
   if (r.status !== 200) return afterWrite(e, r, text, "", null, from);
   const told = e.owner ? await tellOwner(e, `${me} left a note on "${e.title}"${on ? ` (on ${on})` : ""}: ${note}\nIt's in the piece's Feedback section (${e.path}); answer with an indented "- done: ..." under it.`) : "";
-  await load({ listOnly: true });
+  await load({ listOnly: true, only: e.path });
   // With the editors now another piece's: words kept meanwhile at this same version (Calendar took the writing area) are newer than
   // those taken before the write, so they're the ones kept; else those.
   const prior = keptDrafts.get(e.key);
@@ -677,14 +968,30 @@ async function addNote(e) {
 }
 // A roster that lists agents but shows none of their addresses (this viewer isn't the signed-in owner): say that, not "isn't listed".
 const hidden = (roster) => { const all = (roster?.groups || []).flatMap((g) => g.agents || []); return all.length > 0 && all.every((x) => !x.seat && !x.session); };
+// A send names the agent's conversation as the roster shows it now (null when it has none yet): the agents' chat refuses a send that
+// names none, or an older one (409, "The agent's conversation changed"), so the text never lands in a conversation the sender didn't
+// see. Refused that way, the roster is read again and the send tried once more with the same request id; then it's said plainly.
 async function tellOwner(e, text, kept = "the note is in the piece") {
-  const roster = await api("/api/collab/chat/roster");
-  const a = (roster.groups || []).flatMap((g) => g.agents || []).find((x) => x.seat === e.owner || x.session === e.owner);
-  const who = P.agentName(e.owner);
-  if (!a) return hidden(roster) ? ` ${who} wasn't told: this Studio shows agents' addresses only to its signed-in owner; ${kept}.`
-    : ` ${who} isn't in this Studio's agent list, so it wasn't told; ${kept}.`;
-  const r = await api(`/api/collab/chat/${encodeURIComponent(a.key)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, request_id: crypto.randomUUID() }) });
-  return r.status >= 200 && r.status < 300 ? ` ${who} was told.` : ` ${who} couldn't be told just now; ${kept}.`;
+  const who = P.agentName(e.owner), request_id = crypto.randomUUID();
+  for (let attempt = 1; ; attempt++) {
+    const roster = await api("/api/collab/chat/roster");
+    // A Studio without the agents' chat (a computer's own Core Studio has no roster route): say so, never that the owner isn't listed.
+    if (roster.status === 404) return ` ${who} wasn't told: this Studio can't pass notes to its agents yet; ${kept}.`;
+    const a = (roster.groups || []).flatMap((g) => g.agents || []).find((x) => x.seat === e.owner || x.session === e.owner);
+    if (!a) return hidden(roster) ? ` ${who} wasn't told: this Studio shows agents' addresses only to its signed-in owner; ${kept}.`
+      : ` ${who} isn't in this Studio's agent list, so it wasn't told; ${kept}.`;
+    const r = await api(`/api/collab/chat/${encodeURIComponent(a.key)}`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, request_id, conversation: typeof a.conversation === "string" ? a.conversation : null }) });
+    if (r.status >= 200 && r.status < 300) return ` ${who} was told.`;
+    // Refused because the conversation changed: once more with the roster read again. Refused for anything else, its reason said plainly.
+    // An answer that it may have arrived (503, "unknown") isn't sent again and isn't called a failure.
+    const changed = r.status === 409 && /conversation changed/i.test(String(r.reason ?? ""));
+    if (changed && attempt < 2) continue;
+    if (changed) return ` ${who} couldn't be told: its conversation kept changing while this was sent; ${kept}.`;
+    if (r.status === 503 && r.result === "unknown") return ` ${who} may not have been told: the Studio couldn't confirm it arrived, and didn't send it again; ${kept}.`;
+    const why = String(r.reason ?? "").replace(/\s*(?:Your (?:text|draft) is kept|Nothing was sent|Existing work is kept)\.\s*/g, " ").trim().replace(/\.$/, "");
+    return why ? ` ${who} couldn't be told (${why}); ${kept}.` : ` ${who} couldn't be told just now; ${kept}.`;
+  }
 }
 // The changed words between two texts (W.wordDiff: paragraphs, then words; long unchanged runs folded unless full).
 function wordsHtml(a, b, full = false) {
@@ -838,9 +1145,9 @@ async function saveEdits(i) {
   const f = out.failed, el = $("said");
   if (f.conflict && f.theirs != null && el && ownsView(origin)) el.insertAdjacentHTML("beforeend", `<p class="meta">${esc(f.path)}: what's there now (−) against your text (+)</p>${diffHtml(f.theirs, edits[f.path])}`);
 }
-async function reloadKeep(words, origin = null) {
-  if (!origin) { await load(); if (current) await open(current); if (words) said(words); return; }
-  await load({ listOnly: true });
+async function reloadKeep(words, origin = null, only = null) {
+  if (!origin) { await load({ only }); if (current) await open(current); if (words) said(words); return; }
+  await load({ listOnly: true, only });
   let here = ownsView(origin);
   const newer = here && draftState() !== origin.draft;
   if (here && !newer) { await open(origin.key); here = view === "list" && current === origin.key; }
@@ -857,59 +1164,181 @@ async function talkTo(seat) {
     : `${P.agentName(seat)} isn't in this Studio's agent list, so its chat can't open here.`, true); return; }
   window.dispatchEvent(new CustomEvent("chat:open", { detail: { key: a.key } }));
 }
-// ---- The replies queue: one reply at a time, decided with a key (y approve, e fix and approve, r rewrite with a note, s skip for this
-// batch, u undo the last). Each decision is one save of the piece (P.decideReply): a version authored by the Studio's person, which is
-// an accident guard only. What lets replies go out is the person's answer to the batch's Needs-you card (on the network page), listing
-// the decision ids and revisions it approves. One batch at a time; a reply with no target or no reply text is held, never approvable;
-// once a send has started, Undo is off.
-const sitting = { batch: null, skipped: new Set(), last: null, editing: null, noting: false };
+// ---- The replies queue: one reply at a time. Its words are an edit box on every card: the person can fix them and Save without deciding
+// (P.saveReply: the agent's words kept in Proposed, shown against theirs), or decide with a key or a button: y approve (the words on
+// screen), l Later with a note (s too), r rewrite with a note (the agent is told to do it now), u undo the last; e goes to the box. Each
+// decision is one save of the piece (P.decideReply): a version authored by the Studio's person, which is an accident guard only. What lets
+// replies go out is the person's answer to the batch's Needs-you card (on the network page), listing the decision ids and revisions it
+// approves. One batch at a time; a reply with no target, no words or a blank to fill is held, never approvable, with one tap to send it
+// back; once a send has started, Undo is off.
+// stay: the batch just decided in, kept on screen when it empties. drafts: words typed in a card and not saved, per reply, with the saved
+// words they were typed against (from). drawn: the card on screen and the saved words it was drawn with. show: a reply to show next (an
+// undo brings it back). writing: a decision, save or undo is being written. doneSent: batches whose owner was told they're done.
+const sitting = { batch: null, last: null, noting: null, showLater: false, card: null, stay: null, drafts: new Map(), drawn: null, show: null,
+  writing: false, doneSent: new Set(), pendingDone: null, escAt: 0 };
 const nowUtc = () => `${new Date().toISOString().slice(0, 16)}Z`;
 const newId = () => `d-${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
 const batchOf = (r) => (typeof r.piece.header.batch === "string" ? r.piece.header.batch : "");
+// Set aside for Later: its own mark (later: <when>), which outlasts any batch.
+const isLater = (r) => typeof r.piece.header.later === "string" && !!r.piece.header.later;
 // Oldest first: by when its source was read, then by file.
 const readAt = (r) => (typeof r.piece.header["source-read-at"] === "string" ? r.piece.header["source-read-at"] : "");
 const waitingReplies = () => pieces.filter((r) => r.kind === "reply" && !r.bad && r.piece.header.status === "needs_approval")
   .sort((a, b) => (readAt(a) || "~").localeCompare(readAt(b) || "~") || a.path.localeCompare(b.path));
-const holdOf = (r) => !r.piece.header["target-url"] ? "No link to what it answers (target-url), so it can't be approved." : !P.section(r.piece, "reply")?.text ? "The reply is empty." : null;
-function repliesView() {
+// A blank left for the person to fill: "[X hours]", "[time]", "[about 30%]", "[your name]", "[link here]", "[$X]", "{name}", "<your link>":
+// a placeholder in brackets, braces or angle brackets. Never a Markdown link, a footnote number, a quoted "[sic]", an index (arr[n]), a
+// task box at a line's start ("[x] done") or a tag, URL or address in angle brackets. The first one found, as written, or null.
+const BLANK_WORD = /^(?:your\b.*|(?:add|insert|put|paste)\b.*|.*\bhere|about\b.*|x{1,3}\b.*|\$\s?x+\b.*|[ny]\b.*|tbd|todo|tk|time|date|day|number|name|first name|company|price|amount|cost|link|url|email|placeholder|\.\.\.|…)$/i;
+function blankOf(text) {
+  const t = String(text ?? "");
+  for (const m of t.matchAll(/\[([^\]\n]{1,40})\](?!\()/g)) {
+    if (/[\w\])]/.test(t[m.index - 1] ?? "")) continue;   // arr[n], f(x)[0]: an index
+    if (/^[xX ]?$/.test(m[1]) && /(^|\n)[ \t]*(?:[-*][ \t]+)?$/.test(t.slice(0, m.index))) continue;   // "[x] done", "- [ ] to do": a task box
+    if (BLANK_WORD.test(m[1].trim())) return `[${m[1]}]`;
+  }
+  for (const m of t.matchAll(/\{([^{}\n]{1,30})\}|<([^<>\n]{1,40})>/g)) {
+    const inner = (m[1] ?? m[2]).trim();
+    if (!/[/=:@"]/.test(inner) && BLANK_WORD.test(inner)) return m[0];
+  }
+  return null;
+}
+const holdOf = (r, words = P.section(r.piece, "reply")?.text) => !r.piece.header["target-url"] ? "No link to what it answers (its target-url), so it can't be approved."
+  : !String(words ?? "").trim() ? "The reply is empty." : null;
+const adviceOf = (words) => { const blank = blankOf(words); return blank ? `Check the possible blank ${blank} before approving.` : null; };
+const replyOf = (r) => P.section(r.piece, "reply")?.text ?? "";
+// The agent's words kept in Proposed by the person's save, only while that save still holds (saved-edit marks the Reply the person
+// saved): a writer that rewrote Reply and left Proposed and saved-edit behind has its words read as its own again, never as the person's.
+const savedEdit = (r) => P.savedWordsHold(r.piece);
+const proposedOf = (r) => (savedEdit(r) ? P.section(r.piece, "proposed")?.text ?? null : null);
+const sameWords = (a, b) => String(a ?? "").replace(/\r\n/g, "\n").trim() === String(b ?? "").replace(/\r\n/g, "\n").trim();
+// The latest Later note on a reply (its Feedback "(on Later)" line), or "".
+const laterNote = (r) => P.feedbackOf(P.section(r.piece, "feedback")?.text ?? "").map((x) => x.note).filter((n) => /\(on Later\)/.test(n)).at(-1) ?? "";
+// A reply's owner that can be told (an agent's address); a Rewrite or Send back needs one.
+const ownerOk = (r) => typeof r?.owner === "string" && /^[^@\s]+@[^@\s]+$/.test(r.owner);
+// The words in the card's box, kept as that reply's draft when they differ from the saved words it was drawn with; dropped when they
+// don't. A redraw then puts a draft back, never old words over newer ones, and never loses what was typed.
+function keepReplyDraft() {
+  const ed = $("rqedit"), at = sitting.drawn;
+  if (!ed || !at || ed.readOnly) return;
+  if (sameWords(ed.value, at.base)) sitting.drafts.delete(at.key); else sitting.drafts.set(at.key, { words: ed.value, from: at.from });
+}
+// The words typed and not saved in the card, saved into the reply for a decision that moves it on (Later, Rewrite, Send back), so they
+// go with it: the text to write from, or null when there's nothing unsaved. Throws when the reply can't take them.
+function carried(r) {
+  const ed = $("rqedit");
+  if (!ed || ed.readOnly || sitting.card?.key !== r.key || sameWords(ed.value, replyOf(r))) return null;
+  return P.saveReply(r.text, ed.value);
+}
+// One write at a time: a second key or tap while a decision, a save or an undo is written waits for it (its write would name the version
+// read before the first landed, and be refused as someone else's change).
+async function oneWrite(fn) {
+  if (sitting.writing) { rqSaid("Still saving the last one…"); return; }
+  sitting.writing = true;
+  for (const b of document.querySelectorAll("[data-rq]")) b.disabled = true;
+  try { return await fn(); } finally { sitting.writing = false; if (view === "replies") sitting.resync?.(); }
+}
+// A reply read again after a write. A read that fails just then keeps the reply as last known (with the words just written, when the write
+// landed), so it never drops out of the queue with what was typed in it.
+async function rereadReply(r, wrote = null) {
+  await load({ listOnly: true, only: r.path });
+  const at = pieces.findIndex((x) => x.path === r.path);
+  if (at < 0 || !pieces[at].bad || r.bad) return;
+  pieces[at] = wrote ? { ...r, text: wrote.text, piece: P.parsePiece(wrote.text), mtime: Number.isFinite(wrote.mtime) ? wrote.mtime : r.mtime } : r;
+}
+// sticky: a redraw nobody asked for (a refresh, the first read finishing): the card the person is in (typing, a note open, unsaved
+// words) stays while it still waits, with the focus and the selection where they were, so a typed letter never becomes a shortcut.
+function repliesView({ sticky = false } = {}) {
+  const shown = sitting.card, act = document.activeElement;
+  const focus = act && (act.id === "rqedit" || act.id === "rqnote") ? { id: act.id, start: act.selectionStart, end: act.selectionEnd } : null;
+  keepReplyDraft();
+  const noteTyped = $("rqnote")?.value;
   $("main").className = "replies";
   const all = pieces.filter((r) => r.kind === "reply" && !r.bad), waiting = waitingReplies();
-  const batches = [...new Set(waiting.map(batchOf))];
-  if (sitting.batch === null || !batches.includes(sitting.batch)) sitting.batch = batches[0] ?? "";
-  const inBatch = waiting.filter((r) => batchOf(r) === sitting.batch && r.piece.header["deferred-in"] !== sitting.batch);
-  const queue = inBatch.filter((r) => !sitting.skipped.has(r.key));
+  const later = waiting.filter(isLater), active = waiting.filter((r) => !isLater(r));
+  const batches = [...new Set(active.map(batchOf))];
+  // The batch of the reply just decided stays on screen when that was its last ("Nothing to review in this batch", with the next batch one
+  // tap away), so finishing a batch is seen; any other batch that's gone (moved, deleted) gives way to the first one waiting.
+  if (sitting.batch === null || (!batches.includes(sitting.batch) && sitting.batch !== sitting.stay)) sitting.batch = batches[0] ?? "";
+  const shownBatches = batches.includes(sitting.batch) ? batches : [sitting.batch, ...batches];
+  const nameOf = (b) => b || "Not in a batch", next = batches.find((b) => b !== sitting.batch);
+  const queue = active.filter((r) => batchOf(r) === sitting.batch && r.piece.header["deferred-in"] !== sitting.batch);
   const today = new Date().toISOString().slice(0, 10), week = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
   const pct = (x) => (x.asWritten == null ? "none yet" : `${Math.round(x.asWritten * 100)}% of ${x.decided}`);
   const rt = P.replyRate(all, { since: today }), rw = P.replyRate(all, { since: week });
-  const holder = inBatch.find((r) => r.needsYou), card = holder?.needsYou;
-  side(`<h2>Replies</h2><div style="padding:0 16px">
-    ${batches.length > 1 ? `<label class="meta">Batch <select id="rqbatch">${batches.map((b) => `<option value="${esc(b)}"${b === sitting.batch ? " selected" : ""}>${esc(b || "Not in a batch")}</option>`).join("")}</select></label>` : `<p class="meta">${esc(sitting.batch || "Not in a batch")}</p>`}
-    <p><b>${queue.length}</b> to review${sitting.skipped.size ? ` · ${sitting.skipped.size} skipped for now` : ""}</p>
-    <p class="meta">Approved as written: today ${esc(pct(rt))} · 7 days ${esc(pct(rw))}</p>
-    ${card ? `<p>${needsA(needsLink(holder.piece, card), "btn", "Open the batch in Needs you")}</p><p class="meta">Nothing goes out until you answer the batch's card there; it lists exactly what you approved here.</p>` : ""}
-    <p class="meta keys">Keys: <b>y</b> approve · <b>e</b> fix and approve · <b>r</b> rewrite with a note · <b>s</b> skip · <b>u</b> undo the last</p></div>`);
-  const sel = $("rqbatch"); if (sel) sel.onchange = () => { sitting.batch = sel.value; sitting.skipped.clear(); repliesView(); };
-  const r = queue[0];
-  sitting.card = r ?? null;   // the card on screen: a key acts on exactly this one, never on a record refreshed since it was drawn
-  $("detail").innerHTML = (r ? replyCard(r) : `<h2>Nothing to review in this batch</h2><p class="meta">${sitting.skipped.size ? "The ones you skipped stay waiting for a later batch." : "New replies show here when the writers ask."}</p>`)
+  const holder = waiting.find((r) => batchOf(r) === sitting.batch && r.needsYou), card = holder?.needsYou;
+  if (!later.length) sitting.showLater = false;
+  side(`<h2 class="rqtitle">Replies</h2><div style="padding:0 16px">
+    ${shownBatches.length > 1 ? `<label class="meta">Batch <select id="rqbatch">${shownBatches.map((b) => `<option value="${esc(b)}"${b === sitting.batch ? " selected" : ""}>${esc(nameOf(b))}</option>`).join("")}</select></label>` : `<p class="meta rqmore">${esc(nameOf(sitting.batch))}</p>`}
+    <p class="rqcount"><b>${queue.length}</b> to review${later.length ? ` · <button type="button" class="btn rqlaterbtn" data-rqlater aria-pressed="${sitting.showLater}">Later (${later.length})</button>` : ""}</p>
+    <p class="meta rqmore">Approved as written: today ${esc(pct(rt))} · 7 days ${esc(pct(rw))}</p>
+    ${card ? `<p>${needsA(needsLink(holder.piece, card), "btn", "Open the batch in Needs you")}</p><p class="meta rqmore">Nothing goes out until you answer the batch's card there; it lists exactly what you approved here.</p>` : ""}
+    <p class="meta keys">Keys: <b>y</b> approve · <b>e</b> edit · <b>l</b> later · <b>r</b> rewrite with a note · <b>u</b> undo the last · <b>⌘S</b> save</p></div>`);
+  const sel = $("rqbatch"); if (sel) sel.onchange = () => { sitting.batch = sel.value; sitting.stay = null; repliesView(); };
+  const lb = document.querySelector("[data-rqlater]"); if (lb) lb.onclick = () => { sitting.showLater = !sitting.showLater; sitting.noting = null; repliesView(); };
+  if (sitting.showLater) {
+    sitting.card = null;
+    $("detail").innerHTML = laterHtml(later) + `<div id="rqsaid" role="status"></div>`;
+    for (const b of document.querySelectorAll("[data-rqback]")) b.onclick = () => { const r = later.find((x) => x.key === b.dataset.rqback); if (r) decide(r, "back"); };
+    return;
+  }
+  // The card: one the person asked for (an undo brings its reply back); else, on a sticky redraw, the one they're in while it still waits;
+  // else the first waiting.
+  const wanted = sitting.show ? queue.find((x) => x.key === sitting.show) : null; sitting.show = null;
+  const inIt = sticky && shown && (focus || sitting.noting || sitting.drafts.has(shown.key)) ? queue.find((x) => x.key === shown.key) : null;
+  const r = wanted ?? inIt ?? queue[0];
+  if (r?.key !== shown?.key) sitting.noting = null;   // a note box belongs to its card
+  // A draft for this reply goes back in the box. If the saved reply changed under it (the writer corrected it meanwhile), both are shown.
+  const d = r ? sitting.drafts.get(r.key) : null, base = r ? replyOf(r) : "";
+  const under = d && !sameWords(base, d.from) ? base : null;
+  sitting.card = r ?? null;   // the card on screen: a key acts on exactly this one
+  sitting.drawn = r ? { key: r.key, base, from: d ? d.from : base } : null;
+  const nextN = next === undefined ? 0 : active.filter((x) => batchOf(x) === next && x.piece.header["deferred-in"] !== next).length;
+  $("detail").innerHTML = (r ? replyCard(r, under) : `<h2>Nothing to review in this batch</h2><p class="meta">${later.length ? `The ones you set aside wait under Later (${later.length}).` : "New replies show here when the writers ask; this checks for them every minute while it's open."}</p>`
+    + (next !== undefined && nextN ? `<p><button type="button" class="btn primary" data-rqnext>Next: ${esc(nameOf(next))} (${nextN} to review)</button></p>` : "")
+    + (sitting.last ? `<div class="acts rqbar"><button type="button" class="btn" data-rq="u">Undo the last</button></div>` : ""))
     + `<div id="rqsaid" role="status"></div>` + digestHtml(all, today);
+  const ed = $("rqedit"); if (d && ed && !ed.readOnly) ed.value = d.words;
+  if (r && r.key === shown?.key && typeof noteTyped === "string") { const t = $("rqnote"); if (t) t.value = noteTyped; }
+  const nb = document.querySelector("[data-rqnext]"); if (nb) nb.onclick = () => { sitting.batch = next; sitting.stay = null; repliesView(); };
   wireCard(r);
+  if (focus && r && r.key === shown?.key) { const t = $(focus.id); if (t) { t.focus(); try { t.setSelectionRange(focus.start, focus.end); } catch { /* not a text box */ } } }
 }
-function replyCard(r) {
-  const h = r.piece.header, sec = (slug) => P.section(r.piece, slug)?.text ?? "", hold = holdOf(r), send = h.send ? String(h.send) : "";
+function laterHtml(later) {
+  return `<h2>Set aside for later</h2><p class="meta">They wait here until you bring them back; they're not in any batch until then.</p>`
+    + later.map((r) => { const h = r.piece.header, note = laterNote(r).replace(/^.*?\(on Later\):\s*/, "");
+      return `<div class="part"><h3>${esc(h["source-author"] ? `${h["source-author"]} asked` : r.title)}</h3>
+        <p class="meta">${esc([P.platformName(h.platform), h.later ? `set aside ${fmt(h.later)}` : ""].filter(Boolean).join(" · "))}</p>
+        ${note ? `<p>${esc(note)}</p>` : ""}<div class="text rqreply">${esc(replyOf(r))}</div>
+        <div class="acts"><button type="button" class="btn" data-rqback="${esc(r.key)}">Bring back</button></div></div>`; }).join("");
+}
+function replyCard(r, under = null) {
+  const h = r.piece.header, sec = (slug) => P.section(r.piece, slug)?.text ?? "", hold = holdOf(r), advice = adviceOf(sec("reply")), send = h.send ? String(h.send) : "";
   const read = h["source-read-at"] && !Number.isNaN(Date.parse(h["source-read-at"])) ? `read ${fmt(h["source-read-at"])}` : "";
   const link = (u, t) => (typeof u === "string" && /^https:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : "");
+  const agent = esc(P.agentName(r.owner || "the writer")), locked = !!send;
+  const note = sitting.noting === "rewrite" ? `<label class="meta" for="rqnote">What to change (asks ${agent} to rewrite it)</label><textarea id="rqnote"></textarea><p class="meta">Enter sends it back · Esc cancels</p>`
+    : sitting.noting === "later" ? `<label class="meta" for="rqnote">Why later? (optional, kept with it)</label><textarea id="rqnote"></textarea><p class="meta">Enter sets it aside · Esc cancels</p>` : "";
   return `<h2>${esc(h["source-author"] ? `${h["source-author"]} asked` : r.title)}</h2>
     <p class="meta">${[esc([P.platformName(h.platform), h.account ? `as ${h.account}` : ""].filter(Boolean).join(" ")), read ? esc(read) : "", link(h["target-url"], "their comment"), link(h["container-url"], "where")].filter(Boolean).join(" · ")}</p>
     <div class="part"><h3>Their message</h3><div class="text">${esc(sec("their-message"))}</div></div>
     ${sec("where") ? `<p class="meta">${esc(sec("where"))}</p>` : ""}
     ${sec("thread") ? `<details class="ctx"><summary>Thread</summary><div class="text">${esc(sec("thread"))}</div></details>` : ""}
-    <div class="part"><h3>Suggested reply</h3>${sitting.editing === r.key ? `<textarea id="rqedit" aria-label="Your reply">${esc(sec("reply"))}</textarea><p class="meta">"Approve your edit" (or ⌘/Ctrl+Enter) approves your words · Esc cancels</p>`
-      : `<div class="text rqreply">${esc(sec("reply"))}</div>`}</div>
-    ${sitting.noting ? `<label class="meta" for="rqnote">What to change (goes to ${esc(P.agentName(r.owner || "the writer"))})</label><textarea id="rqnote"></textarea><p class="meta">Enter sends it back · Esc cancels</p>` : ""}
-    ${hold ? `<p class="notice bad">Held: ${esc(hold)}</p>` : ""}${send ? `<p class="notice">${esc(send === "sending" ? "Sending now." : send === "sent" ? "Sent." : `Send: ${send}.`)}</p>` : ""}
-    <div class="acts"><button type="button" class="btn primary" data-rq="y"${hold ? " disabled" : ""}>${sitting.editing === r.key ? "Approve your edit" : "Approve (y)"}</button><button type="button" class="btn" data-rq="e"${hold ? " disabled" : ""}>Fix and approve (e)</button>
-      <button type="button" class="btn" data-rq="r">Rewrite (r)</button><button type="button" class="btn" data-rq="s">Skip (s)</button>${sitting.last ? `<button type="button" class="btn" data-rq="u">Undo (u)</button>` : ""}</div>`;
+    <div class="part"><h3>${proposedOf(r) !== null ? "Your reply" : "Suggested reply"}</h3><textarea id="rqedit" aria-label="The reply"${locked ? " readonly" : ""}>${esc(sec("reply"))}</textarea>
+      <div id="rqdiff">${replyDiffHtml(r, sec("reply"))}</div>${savedEdit(r) ? `<p class="meta">Saved, not approved yet.</p>` : ""}</div>
+    ${under !== null ? `<div class="notice" id="rqunder"><p>${agent} changed this reply while you were editing. Your words stay in the box; theirs are now:</p><div class="text">${esc(under)}</div>
+      <p><button type="button" class="btn" data-rqtheirs>Use theirs</button> <button type="button" class="btn" data-rqmine>Keep mine</button></p></div>` : ""}
+    ${note}
+    ${hold ? `<p class="notice bad" id="rqhold">Held: ${esc(hold)}</p>` : ""}${send ? `<p class="notice">${esc(send === "sending" ? "Sending now." : send === "sent" ? "Sent." : `Send: ${send}.`)}</p>` : ""}
+    <p class="notice" id="rqadvice"${advice ? "" : " hidden"}>${esc(advice || "")}</p>
+    <div class="acts rqbar"><button type="button" class="btn primary" data-rq="y"${hold || locked ? " disabled" : ""}>Approve</button><button type="button" class="btn" data-rq="save" disabled>Save</button>
+      <button type="button" class="btn" data-rq="l"${locked ? " disabled" : ""}>Later</button><button type="button" class="btn" data-rq="r"${locked ? " disabled" : ""}>Rewrite</button>${(hold || advice) && !locked ? `<button type="button" class="btn" data-rq="b">Send back to ${agent}</button>` : ""}${sitting.last ? `<button type="button" class="btn" data-rq="u">Undo</button>` : ""}</div>`;
+}
+// The person's words against the agent's: the agent's are Proposed once a save kept them, else the reply as it was drawn. Nothing when
+// they're the same.
+function replyDiffHtml(r, words) {
+  const agentWords = proposedOf(r) ?? replyOf(r);
+  if (sameWords(agentWords, words)) return "";
+  return `<p class="meta">Your words against ${esc(P.agentName(r.owner || "the writer"))}'s:</p>${wordsHtml(agentWords, words)}`;
 }
 function digestHtml(all, today) {
   const rows = [];
@@ -922,75 +1351,193 @@ function digestHtml(all, today) {
   for (const r of all) for (const x of P.feedbackOf(P.section(r.piece, "feedback")?.text ?? "")) if (x.note.startsWith(today) && /\(on Reply\)/.test(x.note)) rows.push(`<p class="meta">${esc(r.title)}: ${esc(x.note)}</p>`);
   return rows.length ? `<details class="vers" open><summary>Your changes today <span class="meta">(for the writers' guidance)</span></summary>${rows.join("")}</details>` : "";
 }
+let diffTimer = null;
+// A note box that opens under the pinned bar (a card with edits, on a phone) is scrolled up clear of it, so what's typed is seen; again
+// once the words-against diff above it fills in (150 ms later), which pushes it down.
+const clearOfBar = (el) => { const bar = document.querySelector("main.replies .rqbar"); if (!el || !bar || document.activeElement !== el) return;
+  const under = el.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 8; if (under > 0) window.scrollBy(0, under); };
 function wireCard(r) {
   for (const b of document.querySelectorAll("[data-rq]")) b.onclick = () => rqKey(b.dataset.rq, r);
   const ed = $("rqedit"), nt = $("rqnote");
-  if (ed) { ed.focus(); ed.onkeydown = (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); approveEdit(r, ed.value); } else if (ev.key === "Escape") { sitting.editing = null; repliesView(); } }; }
-  if (nt) { nt.focus(); nt.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); if (nt.value.trim()) decide(r, "rewrite", { note: nt.value.trim() }); } else if (ev.key === "Escape") { sitting.noting = false; repliesView(); } }; }
+  if (ed && r) {
+    const sync = () => {
+      const changed = !sameWords(ed.value, replyOf(r)), save = document.querySelector('[data-rq="save"]'), ok = document.querySelector('[data-rq="y"]');
+      if (save) save.disabled = !changed || ed.readOnly;
+      const hold = holdOf(r, ed.value), h = $("rqhold");
+      if (ok) ok.disabled = !!hold || ed.readOnly;
+      if (h) { h.textContent = hold ? `Held: ${hold}` : ""; h.hidden = !hold; }
+      const advice = adviceOf(ed.value), a = $("rqadvice");
+      if (a) { a.textContent = advice || ""; a.hidden = !advice; }
+      clearTimeout(diffTimer); diffTimer = setTimeout(() => { const d = $("rqdiff"); if (d) d.innerHTML = replyDiffHtml(r, ed.value); clearOfBar($("rqnote")); }, 150);
+    };
+    ed.oninput = sync; sync();
+    ed.onkeydown = (ev) => {
+      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); approveCard(r); }
+      else if (ev.key === "s" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); saveCard(r); }
+      else if (ev.key === "Escape") {
+        // Unsaved words go only on a second Esc: the first one says so.
+        if (sameWords(ed.value, replyOf(r)) || Date.now() - sitting.escAt < 4000) { ed.value = replyOf(r); sitting.drafts.delete(r.key); sitting.escAt = 0; sync(); ed.blur(); rqSaid(""); }
+        else { sitting.escAt = Date.now(); rqSaid("Esc again to drop your changes. They're kept until you do."); }
+      }
+    };
+  }
+  sitting.resync = () => { const locked = !!r?.piece.header.send; for (const b of document.querySelectorAll("[data-rq]")) b.disabled = locked && ["y", "l", "r"].includes(b.dataset.rq); if (ed && r) ed.oninput?.(); };
+  const theirs = document.querySelector("[data-rqtheirs]"), mine = document.querySelector("[data-rqmine]");
+  if (theirs && ed && r) theirs.onclick = () => { ed.value = replyOf(r); sitting.show = r.key; repliesView(); };
+  if (mine && ed && r) mine.onclick = () => { if (sitting.drawn) sitting.drawn.from = replyOf(r); sitting.show = r.key; repliesView(); };
+  if (nt) { nt.focus(); clearOfBar(nt); nt.onkeydown = (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); const v = nt.value.trim();
+      let base = null; try { base = carried(r); } catch (e) { rqSaid(`Your changes couldn't go with it (${e.message}), so nothing was sent.`, true); return; }
+      const keep = base ? { base, carried: true } : {};
+      if (sitting.noting === "rewrite") { if (v) decide(r, "rewrite", { note: v, ...keep }); } else if (sitting.noting === "later") decide(r, "later", { note: v || null, ...keep }); }
+    else if (ev.key === "Escape") { sitting.noting = null; repliesView(); } }; }
 }
 document.addEventListener("keydown", (ev) => {
   if (view !== "replies" || ev.metaKey || ev.ctrlKey || ev.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName ?? "") || document.activeElement?.isContentEditable) return;   // keys off while typing (an editor included)
-  if (!["y", "e", "r", "s", "u"].includes(ev.key)) return;
+  if (!["y", "e", "l", "s", "r", "u"].includes(ev.key)) return;
   ev.preventDefault();
   // The card on screen (its words and its saved version): a newer save since it was drawn makes the decision's write refuse (it names
   // the version it read), and the card is drawn again as it is now, so a key never approves words the person hasn't seen.
   rqKey(ev.key, sitting.card);
 });
-// An edit whose words are the reply's own, unchanged, is approved as written (it counts as such in the approved-as-written figures).
-const approveEdit = (r, words) => {
+// Approve the words on screen. Changed and not saved: approved as an edit in one step (after a save this round, saved first in the same
+// write, so an undo keeps them). The saved words of an earlier save: an edit against the agent's words in Proposed. Unchanged: as written.
+function approveCard(r) {
+  const words = $("rqedit")?.value ?? replyOf(r);
   if (!String(words).trim()) { rqSaid("The reply is empty, so it wasn't approved. Write the reply, or Esc to keep the suggestion.", true); return; }
-  return String(words).trim() === String(P.section(r.piece, "reply")?.text ?? "").trim() ? decide(r, "approved") : decide(r, "edited", { reply: words });
-};
+  const hold = holdOf(r, words); if (hold) { rqSaid(`Not approved: ${hold}`, true); return; }
+  if (!sameWords(words, replyOf(r))) {
+    if (savedEdit(r)) { let base; try { base = P.saveReply(r.text, words); } catch (e) { rqSaid(`It couldn't be approved: ${e.message}.`, true); return; } return decide(r, "edited", { reply: words, base }); }
+    return decide(r, "edited", { reply: words });
+  }
+  return proposedOf(r) !== null ? decide(r, "edited", { reply: replyOf(r) }) : decide(r, "approved");
+}
+// After a save, a decision or an undo, only that reply is read again (first in line), never the whole folder: on a Studio reading another
+// machine's folder a whole read takes many seconds, and the next card waited for it.
+// A write that failed, in one sentence: the Studio's own reason when it says it plainly, without saying "couldn't be saved" twice.
+const notSaved = (w) => { const why = String(w?.why || w?.error || `answered ${w?.status ?? "nothing"}`).trim().replace(/\.$/, "");
+  return /\b(?:couldn't|could not|wasn't|was not|isn't|not) (?:be )?saved\b/i.test(why) ? `${why[0].toUpperCase()}${why.slice(1)}.` : `It couldn't be saved (${why}).`; };
+const saveCard = (r) => oneWrite(() => saveNow(r));
+async function saveNow(r) {
+  const words = $("rqedit")?.value ?? "";
+  if (sameWords(words, replyOf(r))) { rqSaid("Nothing to save: these are the words it has."); return; }
+  let text; try { text = P.saveReply(r.text, words); } catch (e) { rqSaid(`It couldn't be saved: ${e.message}.`, true); return; }
+  const w = await r.src.write(r.path, text, r.mtime);
+  if (w.status === 200) {
+    sitting.drafts.delete(r.key); sitting.drawn = null;
+    await rereadReply(r, { text, mtime: w.mtime }); setView("replies");
+    rqSaid(`Saved. It isn't approved yet: Approve when you're happy with it.${r.piece.header.status === "approved" ? " (It was approved before; this change needs approving again.)" : ""}`);
+  } else if (w.status === 409) {
+    await rereadReply(r); setView("replies");
+    rqSaid("It changed while you were editing (the writer, or a send starting), so nothing was saved. Your words are still in the box, with theirs shown with them.", true);
+  } else rqSaid(`${notSaved(w)} Your words are still in the box.`, true);
+}
 function rqKey(k, r) {
+  if (sitting.writing && k !== "e") { rqSaid("Still saving the last one…"); return; }
   if (k === "u") return undoLast();
   if (!r) return;
-  // While the reply is being edited, Approve approves the edited words (a phone has no ⌘Enter): never the original under the edit.
-  if (k === "y") { if (holdOf(r)) return; const ed = $("rqedit"); if (sitting.editing === r.key && ed) approveEdit(r, ed.value); else decide(r, "approved"); return; }
-  if (k === "e") { if (!holdOf(r)) { sitting.editing = r.key; sitting.noting = false; repliesView(); } return; }
-  if (k === "r") { sitting.noting = true; sitting.editing = null; repliesView(); return; }
-  if (k === "s") { sitting.skipped.add(r.key); if (sitting.batch) decide(r, "deferred"); else repliesView(); }
+  if ((k === "r" || k === "b") && !ownerOk(r)) { const named = r.owner || r.piece?.header?.owner; rqSaid(`There's no agent to send it back to: ${typeof named === "string" && named ? `"${named}" isn't an agent's address` : "it names no owner"}, so nothing was sent. Fix the words here, or set it aside with Later.`, true); return; }
+  if (k === "y") return approveCard(r);
+  if (k === "save") return saveCard(r);
+  if (k === "e") { const ed = $("rqedit"); if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); } return; }
+  if (k === "r" || k === "l" || k === "s") { sitting.noting = k === "r" ? "rewrite" : "later"; repliesView(); return; }
+  if (k === "b") {
+    const words = $("rqedit")?.value ?? replyOf(r), hold = holdOf(r, words) || adviceOf(words); if (!hold) return;
+    let base = null; try { base = carried(r); } catch (e) { rqSaid(`Your changes couldn't go with it (${e.message}), so nothing was sent.`, true); return; }
+    decide(r, "rewrite", { note: `${hold} Please fix it.`, ...(base ? { base, carried: true } : {}) });
+  }
 }
 const rqSaid = (t, bad) => { const el = $("rqsaid"); if (el) el.innerHTML = `<p class="notice${bad ? " bad" : ""}">${esc(t)}</p>`; };
-async function decide(r, decision, extra = {}) {
+// The line a Rewrite sends: an instruction the agent acts on without replying first (a plain "sent back" line got "Do you want
+// me to make these edits now?"), naming the file and quoting the person's note.
+const rewriteLine = (r, me, note, carried = false) => `${me} sent a reply back for a rewrite. Rewrite the reply in ${r.path} now from the note below, save the file with status: needs_approval, and don't ask first: no need to confirm.${
+  carried ? ` Its Reply section now has ${me}'s own edits (your earlier words are in Proposed): start from those, and when you save, delete the Proposed section and the saved-edit line.` : ""}\n${me}'s note: "${note}"`;
+const decide = (r, decision, extra = {}) => oneWrite(() => decideNow(r, decision, extra));
+async function decideNow(r, decision, extra) {
+  const agent = P.agentName(r.owner || "the writer");
+  if (decision === "rewrite") rqSaid(`Sending it back to ${agent}…`);   // at once: the write and the message take a moment
   const me = (await api("/api/studio/info")).person?.name || "Someone";
-  const id = newId(), at = nowUtc();
+  const id = newId(), at = nowUtc(), base = extra.base ?? r.text;
   let revision = null;
   if (decision === "approved") revision = r.revision;
   // An edited approval covers the same parts the reply's own version does, its media included; a media file whose bytes couldn't be read
   // leaves no exact version, so nothing is approved.
   const media = Array.isArray(r.mediaHashes) ? r.mediaHashes : [];
-  if (decision === "edited" && media.every((m) => m.sha256)) revision = await sha(enc.encode(await P.approvalInput(P.parsePiece(P.setSection(r.text, "reply", extra.reply)), media, async (t) => sha(enc.encode(t)))));
+  if (decision === "edited" && media.every((m) => m.sha256)) revision = await sha(enc.encode(await P.approvalInput(P.parsePiece(P.setSection(base, "reply", extra.reply)), media, async (t) => sha(enc.encode(t)))));
   if ((decision === "approved" || decision === "edited") && !revision) { rqSaid("Its exact version couldn't be worked out, so it wasn't approved.", true); return; }
   let text;
-  try { text = P.decideReply(r.text, { decision, id, at, who: me, revision, reply: extra.reply ?? null, note: extra.note ?? null, batch: sitting.batch || null }); }
+  try { text = P.decideReply(base, { decision, id, at, who: me, revision, reply: extra.reply ?? null, note: extra.note ?? null, batch: batchOf(r) || null }); }
   catch (e) { rqSaid(`It couldn't be decided: ${e.message}.`, true); return; }
   const w = await r.src.write(r.path, text, r.mtime);
-  sitting.editing = null; sitting.noting = false;
   if (w.status !== 200) {
-    await load(); setView("replies");
-    rqSaid(w.status === 409 ? "It changed while you were deciding (the writer, or a send starting), so nothing was saved. Here it is as it is now." : `It couldn't be saved (${w.why || w.error || `answered ${w.status}`}).`, true);
+    // Refused as changed: read it again and show it as it is now (typed words stay, with theirs shown with them). Any other failure
+    // changes nothing on screen: the card and its words stay as they were.
+    if (w.status === 409) { sitting.noting = null; await rereadReply(r); setView("replies"); }
+    rqSaid(w.status === 409 ? "It changed while you were deciding (the writer, or a send starting), so nothing was saved. Here it is as it is now."
+      : `${notSaved(w)} Nothing changed; your words are still here.`, true);
     return;
   }
-  sitting.last = decision === "deferred" ? null : { key: r.key, id };
-  const told = decision === "rewrite" && r.owner ? await tellOwner(r, `${me} sent a reply back for a rewrite ("${r.title}"): ${extra.note}\nIt's in the piece's Feedback (${r.path}).`) : "";
-  await load(); setView("replies");
-  // The batch done (every reply in it decided or deferred): its owner is told, so it can freeze the batch's card for the person to answer.
-  const batch = sitting.batch, left = batch ? waitingReplies().filter((x) => batchOf(x) === batch && x.piece.header["deferred-in"] !== batch) : [1];
-  const owner = batch && !left.length ? pieces.find((x) => x.kind === "reply" && batchOf(x) === batch && x.owner) : null;
-  const done = owner ? await tellOwner(owner, `${me} has decided every reply in ${batch} (or skipped it for later). Ready for its card in Needs you.`, "tell it the batch is ready for its card") : "";
-  rqSaid(`${decision === "approved" ? "Approved." : decision === "edited" ? "Your fix is approved." : decision === "rewrite" ? `Sent back.${told}` : "Skipped for this batch."}${owner ? ` That was the last one in this batch.${done}` : ""}`);
+  sitting.noting = null; sitting.drafts.delete(r.key); sitting.drawn = null;
+  sitting.last = decision === "later" || decision === "back" ? null : { key: r.key, id };
+  // Its own batch (read before the redraw below), for the batch-done notice, and kept on screen if this was its last.
+  const batch = batchOf(r); sitting.stay = batch;
+  const reported = !!batch && sitting.doneSent.has(batch);   // its owner was already told this batch is ready
+  // The line names the person's own words whenever the reply carries them (edits just carried, or saved before), so a writer that read an
+  // older FORMAT.md still starts from them and drops Proposed and saved-edit when it saves.
+  const told = decision === "rewrite" ? await tellOwner(r, rewriteLine(r, me, extra.note, !!extra.carried || savedEdit(r))) : "";
+  await rereadReply(r, { text, mtime: w.mtime }); setView("replies");
+  const done = decision === "back" ? "" : await batchDone(batch, me);
+  // A reply decided again after its batch was reported ready: its owner is told once, with the new decision id, so a card made from the
+  // old decisions doesn't leave it waiting (a card lists exact decision ids; Writing's own send reads the current decision anyway).
+  const owner = reported && decision !== "back" ? pieces.find((x) => x.kind === "reply" && batchOf(x) === batch && ownerOk(x)) : null;
+  const again = owner ? await tellOwner(owner, `${me} changed the decision on ${r.path} in ${batch} after the batch was reported ready: it's now ${decision}${decision === "approved" || decision === "edited" ? ` (decision ${id})` : ""}. A card made before this lists its old decision; this reply needs its new one.`, "tell it about this reply's new decision") : "";
+  const sent = /was told\.$/.test(told.trim()) ? ` Sent back to ${agent}; it was told to rewrite it.` : told;
+  rqSaid(`${decision === "approved" ? "Approved." : decision === "edited" ? "Your words are approved." : decision === "rewrite" ? (sent.trim() || "Sent back.")
+    : decision === "later" ? `Set aside for later${extra.carried ? ", with your changes saved" : ""}. It's under Later until you bring it back.` : decision === "back" ? "Brought back: it's waiting again." : "Done."}${done}${again ? ` About this reply's new decision:${again}` : ""}`);
 }
-async function undoLast() {
+// A batch is done when none of its replies waits (those set aside for Later apart) and none is out for a rewrite; its owner is told once,
+// so it can freeze the batch's card for the person to answer. Not while the first read is still filling the list (a reply not read yet
+// would be missed): then it's checked once that read ends.
+async function batchDone(batch, me) {
+  if (!batch) return "";
+  if (firstReading) { sitting.pendingDone = { batch, me }; return ""; }
+  const mine = pieces.filter((x) => x.kind === "reply" && !x.bad && batchOf(x) === batch), h = (x) => x.piece.header;
+  if (mine.some((x) => (h(x).status === "needs_approval" && !isLater(x) && h(x)["deferred-in"] !== batch) || (h(x).status === "draft" && h(x).decision === "rewrite"))) return "";
+  const owner = mine.find(ownerOk);
+  if (!owner) return " That was the last one in this batch.";
+  // Once per finished batch: an undo and a decision again don't tell it twice (the batch's card lists exact decision ids, and the sender
+  // checks each reply's decision against them, so a changed one never goes out on the old card).
+  if (sitting.doneSent.has(batch)) return ` That was the last one in this batch; ${P.agentName(owner.owner)} was already told it's ready.`;
+  // Marked before the send (a second decision meanwhile doesn't send it twice). A send that surely didn't land unmarks it, so the next
+  // decision in this batch tries again instead of saying it was told; one that may have arrived (503 "unknown") stays marked, never resent.
+  sitting.doneSent.add(batch);
+  const told = await tellOwner(owner, `${me} has decided every reply in ${batch} (or set it aside for later). Ready for its card in Needs you.`, "tell it the batch is ready for its card");
+  if (!/(was told\.|may not have been told: .*)$/.test(told.trim())) sitting.doneSent.delete(batch);
+  return ` That was the last one in this batch.${told}`;
+}
+const undoLast = () => oneWrite(() => undoNow());
+async function undoNow() {
   const last = sitting.last; if (!last) return;
   const r = pieces.find((x) => x.key === last.key);
   if (!r) return;
   if (r.piece.header.send) { rqSaid("Its send has started, so it can't be undone here.", true); return; }
   if (r.piece.header["decision-id"] && r.piece.header["decision-id"] !== last.id && r.piece.header.decision !== "rewrite") { rqSaid("It was decided again since, so there's nothing of yours to undo.", true); return; }
   let text; try { text = P.decideReply(r.text, { decision: "undone", id: newId(), at: nowUtc(), undoes: last.id }); } catch (e) { rqSaid(`It couldn't be undone: ${e.message}.`, true); return; }
+  const wasRewrite = r.piece.header.decision === "rewrite";
   const w = await r.src.write(r.path, text, r.mtime);
-  sitting.last = null;
-  await load(); setView("replies");
-  rqSaid(w.status === 200 ? "Undone: it's waiting again." : w.status === 409 ? "It changed meanwhile (a send may have started), so it wasn't undone." : `It couldn't be undone (${w.why || w.error || w.status}).`, w.status !== 200);
+  if (w.status !== 200) {
+    if (w.status === 409) { sitting.last = null; await rereadReply(r); setView("replies"); }
+    rqSaid(w.status === 409 ? "It changed meanwhile (a send may have started), so it wasn't undone." : `It couldn't be undone (${w.why || w.error || w.status}). Nothing changed.`, true);
+    return;
+  }
+  sitting.last = null; sitting.show = r.key;   // the reply it brings back is the card shown next
+  await rereadReply(r, { text, mtime: w.mtime }); setView("replies");
+  // The writer of a taken-back rewrite is told (or it may rewrite anyway). A batch's owner isn't told again: its card lists exact decision
+  // ids, and a changed decision never goes out on it.
+  const me = (await api("/api/studio/info")).person?.name || "Someone";
+  const told = wasRewrite && ownerOk(r) ? await tellOwner(r, `${me} took back the rewrite of ${r.path}: leave that file as it is; it's waiting for ${me} again. If you already saved a rewrite of it, that's fine: ${me} will see your new words before approving.`, "the file says it's waiting again") : "";
+  // A rewrite already under way can still land after this; the card then shows its new words, and Approve approves what's on screen.
+  rqSaid(`Undone: it's waiting again.${wasRewrite ? ` If ${P.agentName(r.owner || "the writer")} was already rewriting it, its new words may still come in; the card shows them when they do.` : ""}${told}`);
 }
 // A phone shows the list and a piece as two screens (the CSS above): picking a piece goes to it, and the phone's back (or "All pieces")
 // comes back to the list. Going back only hides the piece: what's typed in it stays, and picking it again shows it as left.
@@ -1024,7 +1571,43 @@ const fold = (on) => {
 $("wfold").onclick = () => { const on = !document.body.classList.contains("folded"); fold(on); try { localStorage.setItem("writing.folded", on ? "1" : "0"); } catch { /* no storage */ } };
 fold(folded());
 document.body.dataset.wview = view;
-function setView(v) { view = v; document.body.dataset.wview = v; for (const b of document.querySelectorAll("button[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v)); render(); }
+function setView(v) { view = v; document.body.dataset.wview = v; for (const b of document.querySelectorAll("button[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v)); render(); if (v === "replies") refreshReplies({ soon: true }); }
+// While Replies is open, replies that arrive or change join without a reload: a batch a writer files meanwhile (a reply not seen yet),
+// and one sent back for a rewrite (its last read wasn't waiting; it's read again until the writer saves it waiting), or any whose listed
+// change time moved where the listing gives one. Asked when the tab comes back, every minute while it's in view, and on entering Replies
+// (at most every 15 s); one folder listing, then only those replies read. A decision still reads only its own reply.
+const REPLIES_EVERY = 60000, REPLIES_AT_MOST = 15000;
+let repliesChecking = false, repliesCheckedAt = 0;
+async function refreshReplies({ soon = false } = {}) {
+  if (repliesChecking || view !== "replies" || document.hidden || !psrc?.list || psrc.why || psrc.none || !loadedOnce || firstReading) return;
+  if (soon && Date.now() - repliesCheckedAt < REPLIES_AT_MOST) return;
+  repliesChecking = true;
+  try {
+    const entries = await psrc.list("replies");
+    if (!Array.isArray(entries)) return;
+    const known = new Map(pieces.map((x) => [x.path, x])), onCard = sitting.card?.path;
+    // Without change times in the listing (a Core Studio's has none), the card on screen is read every time too: a writer's correction to
+    // the reply being looked at shows by itself, not only when an Approve is refused as changed.
+    const todo = entries.filter((f) => !f.dir && !f.name.startsWith(".") && /\.(md|markdown)$/i.test(f.name)).map((f) => ({ path: join("replies", f.name), mtime: f.mtime }))
+      .filter(({ path, mtime }) => { const k = known.get(path); return !k || (Number.isFinite(mtime) ? mtime !== k.mtime : path === onCard || k.piece?.header?.status !== "needs_approval"); });
+    if (!todo.length) return;
+    // Only what changed is put in and redrawn: an unchanged read (the card on screen, most minutes) leaves the page as it is.
+    let changed = 0;
+    for (const e of await Promise.all(todo.map(({ path }) => readPiece(psrc, path)))) {
+      const at = pieces.findIndex((x) => x.path === e.path), was = at >= 0 ? pieces[at] : null;
+      if (e.bad && was && !was.bad) continue;   // a read that failed just now keeps the reply as it was
+      if (was && was.text === e.text && was.mtime === e.mtime) continue;
+      if (at >= 0) pieces[at] = e; else pieces.push(e);
+      changed++;
+    }
+    if (!changed) return;
+    if (view === "replies") repliesView({ sticky: true });
+    say(`Read ${new Date().toLocaleTimeString([], { timeZone: TZ, hour: "numeric", minute: "2-digit" })}`);
+  } finally { repliesChecking = false; repliesCheckedAt = Date.now(); }
+}
+window.addEventListener("focus", () => refreshReplies());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshReplies(); });
+setInterval(() => refreshReplies(), REPLIES_EVERY);
 for (const b of document.querySelectorAll("button[data-view]")) b.onclick = () => setView(b.dataset.view);
 import("/collab-assets/chat-panel/panel.js").then((m) => { m.mount({ app: "content" }); window.__contentChat = true; }).catch(() => {});
 // Every writing box fits its text, as it opens and as you type: no box scrolls inside itself, the page does. Measuring collapses the box

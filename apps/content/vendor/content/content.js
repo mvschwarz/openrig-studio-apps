@@ -198,11 +198,14 @@ export function pickRoot(roots, want, fallback = "drafts") {
 // The posts folder on this machine, else on another machine this Studio reads (the one named in ?host=, else the first paired machine,
 // in the list's order, that shares one). localRoots() answers the bridge's roots ({ roots, writes } or null); machines() the paired
 // machines [{ id, name }]; rootsOn(id) that machine's roots ({ roots } or null). Another machine's folder is read only here.
+// prefer: { id, name } of the machine that had the folder last time. It's asked first, and the others only when it doesn't have it
+// now, so a Studio paired with many machines asks one, not all of them, on every open.
 // -> { root, writes, machine?: { id, name } } or null
 export async function findPostsFolder({
   want = null,
   fallback = "drafts",
   host = null,
+  prefer = null,
   localRoots,
   machines,
   rootsOn,
@@ -213,24 +216,32 @@ export async function findPostsFolder({
     const r = pickRoot(local?.roots, want, fallback);
     if (r) return { root: r, writes: local.writes === true };
   }
-  const list = host
-    ? [{ id: host, name: host }]
-    : ((await machines()) || []).filter((m) => m && typeof m.id === "string").slice(0, max);
+  // Another machine's folder takes saves when that machine says it does (its root's writes), as this machine's own folders do.
+  const at = (m, root) => ({
+    root,
+    writes: root.writes === true,
+    machine: { id: m.id, name: typeof m.name === "string" && m.name ? m.name : m.id },
+  });
+  // The remembered machine is asked at once, beside the machine list (which can take a second or two): a machine no longer paired
+  // answers no folders, and the list decides.
+  const pre = !host && prefer?.id ? Promise.resolve(rootsOn(prefer.id)).catch(() => null) : null;
+  const listed = host
+    ? Promise.resolve([{ id: host, name: host }])
+    : Promise.resolve(machines()).then((l) =>
+        (l || []).filter((m) => m && typeof m.id === "string").slice(0, max),
+      );
+  listed.catch(() => {});
+  if (pre) {
+    const r = pickRoot((await pre)?.roots, want, fallback);
+    if (r) return at(prefer, r);
+  }
+  const list = await listed;
+  const rest = pre ? list.filter((m) => m.id !== prefer.id) : list;
   const found = await Promise.all(
-    list.map(async (m) => pickRoot((await rootsOn(m.id))?.roots, want, fallback)),
+    rest.map(async (m) => pickRoot((await rootsOn(m.id))?.roots, want, fallback)),
   );
   const i = found.findIndex(Boolean);
-  // Another machine's folder takes saves when that machine says it does (its root's writes), as this machine's own folders do.
-  return i < 0
-    ? null
-    : {
-        root: found[i],
-        writes: found[i].writes === true,
-        machine: {
-          id: list[i].id,
-          name: typeof list[i].name === "string" && list[i].name ? list[i].name : list[i].id,
-        },
-      };
+  return i < 0 ? null : at(rest[i], found[i]);
 }
 
 // Where the posts' STATUS.json files are: the Files search, when it answered whole; otherwise (it stopped early, as a search held to
@@ -337,3 +348,128 @@ export const looseNames = (entries) =>
         !/^(?:README|FORMAT)\.(?:md|markdown)$/i.test(e.name),
     )
     .map((e) => e.name);
+
+// ---- Media review: a piece's media files as rounds, and times in notes ([m:ss]) -------------------------------------------------
+// Makers add every version as new files with an -rN round, never overwriting: some end in it (short-r2.mp4, often with an .srt and a
+// cover .png), some carry it before what the file is (clip-r03-review720.mp4, clip-r03-master1080.mp4, clip-r03.en.srt). A piece's media:
+// header lists them; Writing groups them into rounds by that number. An image with no round number beside numbered rounds is every
+// round's cover; anything else without one is round 1. The highest round is the current one.
+// Only the types the Studio's Files bridge serves with their media type (it sends other files as plain bytes, which a browser won't play).
+const PLAYS = {
+  video: /\.(mp4|webm|mov)$/i,
+  audio: /\.(m4a|mp3|wav)$/i,
+  image: /\.(png|jpe?g|gif|webp)$/i,
+  captions: /\.(srt|vtt)$/i,
+};
+export const mediaType = (path) =>
+  Object.keys(PLAYS).find((t) => PLAYS[t].test(String(path ?? ""))) ?? "file";
+/** -> [{ n, files: [{ path, type }], main: path | null, captions: path | null, cover: path | null, photos: [path] }], in round order. The
+ *  main file is the round's video (its review copy when it has one, such as -review720), else its audio, else its image; a cover is an
+ *  image beside a video or audio. A round of images with no video or audio is an album: photos holds them all, in name order (one image is
+ *  an album of one, shown as before). */
+export function roundsOf(paths) {
+  const by = new Map(),
+    shared = [];
+  const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === "string" && p);
+  const numbered = list.some((p) => /-r(\d{1,4})(?=[-.])/.test(p.split("/").pop()));
+  for (const path of list) {
+    const m = /-r(\d{1,4})(?=[-.])/.exec(path.split("/").pop());
+    // An image with no round beside numbered rounds (a shared cover.png) is every round's cover, not a round of its own.
+    if (!m && numbered && mediaType(path) === "image") {
+      shared.push(path);
+      continue;
+    }
+    const n = m ? Number(m[1]) : 1;
+    if (!by.has(n)) by.set(n, []);
+    by.get(n).push({ path, type: mediaType(path) });
+  }
+  return [...by.keys()]
+    .sort((a, b) => a - b)
+    .map((n) => {
+      const files = by.get(n),
+        first = (t) => files.find((f) => f.type === t)?.path ?? null;
+      const review =
+        files.find((f) => f.type === "video" && /review/i.test(f.path.split("/").pop()))?.path ??
+        null;
+      const main = review ?? first("video") ?? first("audio") ?? first("image");
+      const moving = main && mediaType(main) !== "image";
+      const photos = moving
+        ? []
+        : files
+            .filter((f) => f.type === "image")
+            .map((f) => f.path)
+            .sort((x, y) =>
+              x.split("/").pop().localeCompare(y.split("/").pop(), undefined, { numeric: true }),
+            );
+      return {
+        n,
+        files,
+        main: moving ? main : (photos[0] ?? main),
+        captions: first("captions"),
+        cover: moving ? (first("image") ?? shared[0] ?? null) : null,
+        photos,
+      };
+    });
+}
+/** Which photo a file is across rounds: its name without the round (kettle-03-r2.png and kettle-03-r1.png are the same photo). */
+export const photoKey = (path) =>
+  String(path ?? "")
+    .split("/")
+    .pop()
+    .replace(/-r\d{1,4}(?=[-.])/, "")
+    .toLowerCase();
+/** The same photo in another round's album: by name (photoKey), else at the same place in the album; null when that round has fewer. */
+export function samePhoto(round, path, index) {
+  const list = round?.photos ?? [];
+  return list.find((p) => photoKey(p) === photoKey(path)) ?? list[index] ?? null;
+}
+/** A note's words with its photo references split out: "[photo 3] crop it" -> [{ photo: 3 }, { text: " crop it" }]. Photos count from 1. */
+export function photosIn(note) {
+  const out = [],
+    re = /\[photo (\d{1,3})\]/g,
+    s = String(note ?? "");
+  let last = 0,
+    m;
+  while ((m = re.exec(s))) {
+    out.push({ text: s.slice(last, m.index) });
+    out.push({ photo: Number(m[1]) });
+    last = re.lastIndex;
+  }
+  out.push({ text: s.slice(last) });
+  return out.filter((x) => x.photo != null || x.text);
+}
+/** Seconds as a time a person reads: 42 -> "0:42", 3725 -> "1:02:05". */
+export function mmss(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0)),
+    h = Math.floor(s / 3600),
+    m = Math.floor((s % 3600) / 60),
+    r = s % 60;
+  return h
+    ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`
+    : `${m}:${String(r).padStart(2, "0")}`;
+}
+/** A note's words with its times split out: "[0:42] cut here, and [1:05]" -> [{ text: "" }, { time: "0:42", at: 42 }, { text: " cut here, and " }, …]. */
+export function timesIn(note) {
+  const out = [],
+    re = /\[(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\]/g,
+    s = String(note ?? "");
+  let last = 0,
+    m;
+  while ((m = re.exec(s))) {
+    out.push({ text: s.slice(last, m.index) });
+    const at =
+      m[3] != null
+        ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+        : Number(m[1]) * 60 + Number(m[2]);
+    out.push({ time: m[0].slice(1, -1), at });
+    last = re.lastIndex;
+  }
+  out.push({ text: s.slice(last) });
+  return out.filter((x) => x.time != null || x.text);
+}
+/** An .srt's text as WebVTT, so a browser's <track> shows it: the header, and commas in the cue times as dots. */
+export const vttOf = (srt) =>
+  `WEBVTT\n\n${String(srt ?? "")
+    .replace(/\r/g, "")
+    .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")
+    .trim()}\n`;
