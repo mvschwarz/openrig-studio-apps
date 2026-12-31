@@ -86,12 +86,43 @@ test("the talk read: each pair once whichever way the work went, recent open wor
   const now = Date.parse("2026-11-02T10:00:00Z");
   const at = (min) => new Date(now - min * 60_000).toISOString();
   const rows = [
-    { sourceSession: "a@t", destinationSession: "b@t", state: "in-progress", tsUpdated: at(2) },
-    { sourceSession: "b@t", destinationSession: "a@t", state: "pending", tsUpdated: at(5) },
-    { sourceSession: "a@t", destinationSession: "c@u", state: "blocked", tsUpdated: at(1) },
-    { sourceSession: "a@t", destinationSession: "a@t", state: "pending", tsUpdated: at(1) },
-    { sourceSession: "c@u", destinationSession: "d@u", state: "done", tsUpdated: at(1) },
     {
+      qitemId: "q1",
+      sourceSession: "a@t",
+      destinationSession: "b@t",
+      state: "in-progress",
+      tsUpdated: at(2),
+    },
+    {
+      qitemId: "q2",
+      sourceSession: "b@t",
+      destinationSession: "a@t",
+      state: "pending",
+      tsUpdated: at(5),
+    },
+    {
+      qitemId: "q3",
+      sourceSession: "a@t",
+      destinationSession: "c@u",
+      state: "blocked",
+      tsUpdated: at(1),
+    },
+    {
+      qitemId: "q4",
+      sourceSession: "a@t",
+      destinationSession: "a@t",
+      state: "pending",
+      tsUpdated: at(1),
+    },
+    {
+      qitemId: "q5",
+      sourceSession: "c@u",
+      destinationSession: "d@u",
+      state: "done",
+      tsUpdated: at(1),
+    },
+    {
+      qitemId: "q6",
       sourceSession: "d@u",
       destinationSession: "e@u",
       state: "pending",

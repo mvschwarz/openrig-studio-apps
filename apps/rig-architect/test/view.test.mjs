@@ -31,8 +31,14 @@ import {
   withCopies,
   markOf,
   architectCard,
+  talkLines,
+  watchNote,
   lookedWhen,
+  moveLine,
+  changeMarks,
+  runningView,
 } from "../vendor/rig-architect/view.js";
+import { checkView } from "../../../vendor/charts/view-model.mjs";
 import { designKey as providerDesignKey } from "../../../providers/studio-rig-architect/team.mjs";
 
 const team = () => ({
@@ -527,4 +533,318 @@ test("the architect's card: a start under way elsewhere reads as starting; a fai
   assert.match(failed, /Architect didn't start: No sign-in &lt;here&gt;\./);
   assert.match(failed, /Start it again/);
   assert.doesNotMatch(architectCard({ ok: true, state: "absent" }), /didn't start/);
+});
+
+test("the architect's card: the rigs it changed this week, watched first, with what the numbers show so far", () => {
+  // Local calendar times, as the card words them (its days are the person's own), so the test means the same in any time zone.
+  const local = (d, h, m = 0) => new Date(2027, 0, d, h, m).toISOString();
+  const now = new Date(2027, 0, 10, 12, 0).getTime();
+  const card = architectCard(
+    {
+      ok: true,
+      state: "running",
+      seat: "architect-lead@rig-architect",
+      last: null,
+      startedAt: local(1, 9),
+      watching: [
+        {
+          team: "crew",
+          since: local(3, 9),
+          effect: "Since the change, work waiting on tester went from 3 h a day to 40 min.",
+        },
+        { team: "shop", since: local(10, 9, 20) },
+      ],
+    },
+    { now },
+  );
+  assert.match(
+    card,
+    /Watching crew, changed on 3 Jan\. Since the change, work waiting on tester went from 3 h a day to 40 min\./,
+  );
+  assert.match(
+    card,
+    /Watching shop, changed today at \d{1,2}:\d{2}\s?[AP]M\. Its numbers come in 3 days after the change\./,
+  );
+});
+
+test("who asks whom: one line per pair of seats on the canvas, either direction summed, wider for more work; seats off the canvas left out", () => {
+  const team = {
+    name: "crew",
+    pods: [
+      {
+        id: "dev",
+        members: [
+          { id: "lead", agent: "Lead" },
+          { id: "qa", agent: "Tester" },
+          { id: "qa2", agent: "Tester" },
+        ],
+      },
+    ],
+  };
+  const pairs = [
+    { from: "dev-lead@crew", to: "dev-qa@crew", count: 6 },
+    { from: "dev-qa@crew", to: "dev-lead@crew", count: 2 },
+    { from: "dev-lead@crew", to: "dev-qa2@crew", count: 1 },
+    { from: "dev-lead@crew", to: "gone-seat@crew", count: 9 },
+    { from: "dev-qa@crew", to: "dev-qa@crew", count: 3 },
+  ];
+  const html = canvasHtml(team, { talk: pairs });
+  const lines = [...html.matchAll(/<path d="[^"]*" style="stroke-width:(\d)px"/g)].map((m) =>
+    Number(m[1]),
+  );
+  assert.deepEqual(
+    lines.sort(),
+    [1, 4],
+    "lead-qa (8 rows) and lead-qa2 (1 row); the gone seat and the self pair drawn nowhere",
+  );
+  assert.match(html, /<g class="ra-talk">/);
+  assert.doesNotMatch(canvasHtml(team), /ra-talk/, "no pairs, no lines");
+  assert.equal(talkLines(team, { pods: [], lead: null }, pairs).length, 0);
+});
+
+test("who asks whom in one pod: each pair bows out beside the cards, further for a longer span, never through a card's middle", () => {
+  // One pod of three: its seats stack in one column, so a straight line between two of them runs behind the cards.
+  const team = {
+    name: "crew",
+    pods: [
+      {
+        id: "dev",
+        members: [
+          { id: "impl", agent: "Builder" },
+          { id: "qa", agent: "Tester" },
+          { id: "review", agent: "Reviewer" },
+        ],
+      },
+    ],
+  };
+  const lay = teamLayout(team);
+  const [impl, qa, review] = lay.pods[0].nodes;
+  const lines = talkLines(team, lay, [
+    { from: "dev-impl@crew", to: "dev-qa@crew", count: 7 },
+    { from: "dev-impl@crew", to: "dev-review@crew", count: 2 },
+    { from: "dev-review@crew", to: "dev-qa@crew", count: 1 },
+  ]);
+  assert.equal(lines.length, 3);
+  const right = impl.x + C.w;
+  for (const l of lines) {
+    assert.match(l.d, /^M\d+ \d+C\d+ \d+ \d+ \d+ \d+ \d+$/, "a curve");
+    assert.equal(l.x1, right, "it leaves from the cards' right edge");
+    assert.equal(l.x2, right);
+    const out = Number(l.d.split("C")[1].split(" ")[0]);
+    assert.ok(out > right, "it bows out beside the cards");
+  }
+  const outOf = (l) => Number(l.d.split("C")[1].split(" ")[0]);
+  const ir = lines.find((l) => l.y1 === impl.y + C.h / 2 && l.y2 === review.y + C.h / 2);
+  const iq = lines.find((l) => l.y1 === impl.y + C.h / 2 && l.y2 === qa.y + C.h / 2);
+  assert.ok(ir && iq);
+  assert.ok(
+    outOf(ir) > outOf(iq),
+    "builder to reviewer spans two cards, so it bows further than builder to tester",
+  );
+  const rq = lines.find((l) => l !== ir && l !== iq);
+  assert.notEqual(outOf(rq), outOf(iq), "two one-card spans don't bow to the same place");
+  // Across two pods (side by side) it stays a straight line between the cards' centres.
+  const two = {
+    name: "crew",
+    pods: [
+      { id: "dev", members: [{ id: "impl", agent: "Builder" }] },
+      { id: "check", members: [{ id: "qa", agent: "Tester" }] },
+    ],
+  };
+  const [across] = talkLines(two, teamLayout(two), [
+    { from: "dev-impl@crew", to: "check-qa@crew", count: 3 },
+  ]);
+  assert.match(across.d, /^M\d+ \d+L\d+ \d+$/);
+});
+
+test("the architect's card: work it handed from a gone owner to its backup, said once", () => {
+  const now = Date.parse("2027-01-10T15:00:00Z");
+  const card = architectCard(
+    {
+      ok: true,
+      state: "running",
+      seat: "architect-lead@rig-architect",
+      last: null,
+      startedAt: "2027-01-01T09:00:00Z",
+      moves: [
+        { at: "2027-01-10T14:10:00Z", ownerWords: "qa", moved: 2, started: true },
+        {
+          at: "2027-01-10T14:40:00Z",
+          ownerWords: "impl",
+          moved: 1,
+          started: false,
+          why: "the backup didn't start",
+        },
+      ],
+    },
+    { now },
+  );
+  assert.match(
+    card,
+    /Today at \d{1,2}:\d{2}\s?[AP]M: qa had been offline for 10 minutes, so its 2 requests went to its backup, which started\. It keeps running until someone stops it; once that work is done it can be stopped, and it stands by again\./,
+  );
+  assert.match(
+    card,
+    /impl had been offline for 10 minutes with work waiting, but its backup couldn&#39;t start\. The work stays with impl, and Rig Architect tries again in 30 minutes\./,
+  );
+});
+
+test("a backup on the canvas: greyed as standing by, and it says whose backup it is instead of a job", () => {
+  const team = {
+    name: "crew",
+    pods: [
+      { id: "dev", members: [{ id: "qa", agent: "qa", label: "Tester" }] },
+      {
+        id: "backup",
+        standby: true,
+        members: [{ id: "dev-qa", label: "Tester backup", backupFor: "dev.qa" }],
+      },
+    ],
+  };
+  const html = canvasHtml(team, { states: { "dev.qa": "offline", "backup.dev-qa": "standby" } });
+  assert.match(html, /class="gc-node st-standby"[^>]*data-seat="backup\.dev-qa"/);
+  assert.match(html, /Standing by/);
+  assert.match(html, /Backup for Tester: it takes the work only if Tester is gone/);
+  assert.equal(stateWord("standby"), "Standing by");
+});
+
+test("before Accept, a proposal says what it will be judged by, in the seat's own name", () => {
+  const team = {
+    name: "crew",
+    pods: [{ id: "dev", members: [{ id: "review", agent: "qa", label: "Reviewer" }] }],
+  };
+  assert.equal(
+    watchNote({ measure: "waiting", seat: "dev-review@crew" }, team),
+    "If you accept, Rig Architect reads work waiting on Reviewer again 3 and 7 days later and tells you what changed.",
+  );
+  assert.match(
+    watchNote({ measure: "blocked", seat: "dev-review@crew" }, team),
+    /how long Reviewer is blocked/,
+  );
+  assert.match(watchNote({ measure: "handoffs" }, team), /how long handed-on work waits/);
+  assert.match(
+    watchNote({ measure: "waiting", seat: "dev-gone@crew" }, team),
+    /work waiting on dev-gone /,
+  );
+  assert.equal(watchNote(null, team), "");
+  assert.equal(watchNote({ measure: "speed" }, team), "");
+});
+
+test("the card: a backup that truly didn't start says so, then Core's reason", () => {
+  const now = Date.parse("2027-01-10T15:00:00Z");
+  const card = architectCard(
+    {
+      ok: true,
+      state: "running",
+      seat: "architect-lead@rig-architect",
+      last: null,
+      startedAt: "2027-01-01T09:00:00Z",
+      moves: [
+        {
+          at: "2027-01-10T14:10:00Z",
+          ownerWords: "qa",
+          moved: 2,
+          started: false,
+          why: "Input target changed while waiting; no input written.",
+        },
+      ],
+    },
+    { now },
+  );
+  assert.match(
+    card,
+    /qa had been offline for 10 minutes with work waiting, but its backup couldn&#39;t start: Input target changed while waiting; no input written\. The work stays with qa/,
+  );
+});
+
+test("an owner stopped on purpose with work waiting says why nothing moves", () => {
+  const team = {
+    name: "crew",
+    pods: [
+      { id: "dev", members: [{ id: "qa", agent: "qa", label: "Tester", stoppedWaiting: true }] },
+    ],
+  };
+  assert.match(canvasHtml(team, { states: { "dev.qa": "offline" } }), /Waiting: Tester is stopped/);
+});
+
+test("the card's handover lines: none movable, and a failed move with the backup running", () => {
+  const now = Date.parse("2027-01-10T15:00:00Z");
+  assert.match(
+    moveLine(
+      { at: "2027-01-10T14:10:00Z", ownerWords: "qa", failed: "none", why: "its wake is held" },
+      now,
+    ),
+    /but none of it can move to its backup: its wake is held\. The backup wasn't started/,
+  );
+  assert.match(
+    moveLine(
+      {
+        at: "2027-01-10T14:10:00Z",
+        ownerWords: "qa",
+        failed: "move",
+        why: "refused",
+        running: true,
+      },
+      now,
+    ),
+    /couldn't be moved to its backup: refused\. The backup is running with nothing to do; it can be stopped\./,
+  );
+  assert.match(
+    moveLine(
+      { at: "2027-01-10T14:10:00Z", ownerWords: "qa", moved: 1, already: true, started: true },
+      now,
+    ),
+    /qa was still offline, so its 1 new request went to its backup\./,
+  );
+});
+
+test("How it's running marks the accepted changes still in place, newest four, oldest first; never a failed one, an undo or one undone", () => {
+  const v = (n, at, extra = {}) => ({ n, at, proposal: `p${n}`, ok: true, ...extra });
+  const versions = [
+    v(1, "2026-10-01T10:00:00Z"),
+    v(2, "2026-10-25T09:30:00Z"),
+    v(3, "2026-11-02T09:00:00Z", { ok: false }),
+    v(4, "2026-11-10T09:00:00Z", { undone: 5 }),
+    { n: 5, at: "2026-11-11T09:00:00Z", undoes: 4, ok: true },
+    v(6, "2026-12-01T09:00:00Z"),
+    v(7, "2026-12-20T09:00:00Z"),
+    v(8, "2027-01-03T09:00:00Z"),
+  ];
+  assert.deepEqual(changeMarks(versions), [
+    { at: "2026-10-25T09:30:00.000Z", words: "Changed 25 Oct" },
+    { at: "2026-12-01T09:00:00.000Z", words: "Changed 1 Dec" },
+    { at: "2026-12-20T09:00:00.000Z", words: "Changed 20 Dec" },
+    { at: "2027-01-03T09:00:00.000Z", words: "Changed 3 Jan" },
+  ]);
+  assert.deepEqual(changeMarks(null), []);
+});
+
+test("How it's running is Observatory's own view, in its words: it passes Observatory's check as it is, with or without marks", () => {
+  const withMarks = checkView(
+    runningView("shop", [{ n: 1, at: "2026-10-25T09:30:00Z", proposal: "p1", ok: true }]),
+  );
+  assert.equal(withMarks.ok, true, withMarks.why);
+  assert.equal(withMarks.view.kind, "bars");
+  assert.equal(withMarks.view.window, "half");
+  assert.deepEqual(
+    withMarks.view.series.map((s) => s.measure),
+    ["share:W", "share:T"],
+  );
+  assert.deepEqual(withMarks.view.marks, [
+    { at: "2026-10-25T09:30:00.000Z", words: "Changed 25 Oct" },
+  ]);
+  const none = checkView(runningView("shop", []));
+  assert.equal(none.ok, true, none.why);
+  assert.equal(none.view.marks, undefined);
+});
+
+test("what a proposal watches names a seat whose pod and member hold dashes", () => {
+  const team = {
+    name: "crew",
+    pods: [{ id: "dev-ops", members: [{ id: "code-review", agent: "qa", label: "Reviewer" }] }],
+  };
+  assert.equal(
+    watchNote({ measure: "waiting", seat: "dev-ops-code-review@crew" }, team),
+    "If you accept, Rig Architect reads work waiting on Reviewer again 3 and 7 days later and tells you what changed.",
+  );
 });

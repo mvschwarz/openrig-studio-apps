@@ -95,7 +95,14 @@ export function seatState(n) {
     life === "stopped" ||
     ["exited", "failed", "detached"].includes(n?.sessionStatus)
   )
-    return { kind: "offline", cls: "offline", at: null };
+    // Stopped on purpose (the person or OpenRig stopped it) is said apart from a seat that went away (exited, failed, detached):
+    // an app may treat a seat someone chose to stop differently.
+    return {
+      kind: "offline",
+      cls: "offline",
+      at: null,
+      ...(n?.intentionallyStopped || life === "stopped" ? { stopped: true } : {}),
+    };
   // A plain terminal isn't an agent: its activity is a guess from its screen, so an open one reads "Running" (Agents' word for on).
   if (n?.runtime === "terminal") return { kind: "unknown", cls: "unknown", at: null };
   const d = n?.activityState?.display;
@@ -136,7 +143,11 @@ export function seatOf(n) {
     // The seat's own display name: its spec member's label, as `rig ps --nodes --json --full` gives it ("Builder", "Checker").
     displayName: typeof n.label === "string" && n.label.trim() ? n.label.trim().slice(0, 80) : null,
     model: typeof n.modelObservation?.model === "string" ? n.modelObservation.model : null,
+    // The model its spec pins (Core's configured `model`), not the one last seen: what a copy of the seat must start with.
+    modelPin: typeof n.model === "string" && n.model.trim() ? n.model.trim() : null,
     state: seatState(n),
+    // Core's own word for its terminal session (running, exited, detached …): whether the seat is up, apart from what it's doing.
+    sessionStatus: typeof n.sessionStatus === "string" ? n.sessionStatus : null,
     work: {
       assigned: Number(n.assignedWorkCount) || 0,
       pending: Number(n.pendingWorkCount) || 0,
@@ -540,6 +551,69 @@ const at = (v) => {
 const measure = (xs) => ({ count: xs.length, totalMs: sum(xs), longest: longest(xs) });
 const rowsOf = (v) => (Array.isArray(v) ? v : Array.isArray(v?.items) ? v.items : []);
 
+/**
+ * Who asks whom: each directed pair of seats with the rows that went from one to the other (source to destination), from Core's queue
+ * rows (pure). A row counts once, at its time (`by`: when it was made, tsCreated, or when it last changed, tsUpdated) inside
+ * [since, until) and, with `states`, only in one of them. A seat never pairs with itself, and OpenRig's own roster notice is never a pair.
+ * Most rows first. -> [{ from, to, count, rows: [qitemId, … up to 20], at: the latest row's time (ISO) }].
+ * The one pair reader for every app: an undirected view is the two directions merged; "who has open work with whom now" is a short
+ * window over open states by tsUpdated.
+ * @param {any[]} rows @param {{ since?: number, until?: number, states?: string[] | null, by?: "tsCreated" | "tsUpdated" }} [o] times in ms
+ */
+export function shapePairs(
+  rows,
+  { since = -Infinity, until = Infinity, states = null, by = "tsCreated" } = {},
+) {
+  const field = by === "tsUpdated" ? "tsUpdated" : "tsCreated";
+  const want = Array.isArray(states) && states.length ? new Set(states) : null;
+  const pairs = new Map(),
+    seen = new Set();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const from = r?.sourceSession,
+      to = r?.destinationSession,
+      made = at(r?.[field]);
+    if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) continue;
+    if (isOpenRigNotice(r)) continue;
+    if (typeof r?.qitemId !== "string" || seen.has(r.qitemId)) continue;
+    if (made === null || made < since || made >= until || (want && !want.has(r.state))) continue;
+    seen.add(r.qitemId);
+    const key = `${from}\n${to}`;
+    if (!pairs.has(key)) pairs.set(key, { from, to, count: 0, rows: [], last: -Infinity });
+    const p = pairs.get(key);
+    p.count++;
+    if (p.rows.length < 20) p.rows.push(r.qitemId);
+    p.last = Math.max(p.last, made);
+  }
+  return [...pairs.values()]
+    .sort((a, b) => b.count - a.count || a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+    .map(({ last, ...p }) => ({ ...p, at: new Date(last).toISOString() }));
+}
+
+/**
+ * OpenRig's own information-only notice (Core's isRosterReadyNotice: its sender and its notice id), "Team seats and edges recorded":
+ * information, never an obligation, so no reader counts it as work, a wait or a pair.
+ */
+export const isOpenRigNotice = (r) =>
+  r?.sourceSession === "daemon@kernel" &&
+  /^qitem-roster-ready-[a-f0-9]{20}$/.test(String(r?.qitemId ?? ""));
+
+/**
+ * How many days a window of queue signals really covers: from the later of the window's start and the team's first sign of life (the
+ * earliest seat start or row it made or holds), to now; at least one day. A team younger than the window asked for would otherwise have
+ * its totals spread over days it didn't exist, and read lower than it ran. Pure.
+ * @param {{ sinceMs: number, now: number, starts?: (string | null)[], rows?: any[] }} o
+ */
+export function coveredDays({ sinceMs, now, starts = [], rows = [] }) {
+  const times = [
+    ...starts.map((s) => Date.parse(String(s ?? ""))),
+    ...rows.map((r) => Date.parse(String(r?.tsCreated ?? ""))),
+  ].filter(Number.isFinite);
+  // A reduction, not Math.min(...times): a big team's rows can be more than a call takes as arguments.
+  const first = times.length ? times.reduce((m, t) => (t < m ? t : m), Infinity) : sinceMs;
+  const from = Math.max(sinceMs, first);
+  return Math.max(1, Math.round(((now - from) / 86_400_000) * 100) / 100);
+}
+
 /** A seat's queue address as Core writes it: its canonical session name, or `<pod>-<member>@<rig>` from its member id. */
 export const seatAddress = (rig, s) =>
   typeof s?.session === "string" && s.session
@@ -567,12 +641,24 @@ export function shapeQueueSignals(
   now,
   since = -Infinity,
 ) {
+  // OpenRig's own notices aren't work: Core leaves them out of a seat's open obligations, so a notice nobody needs to close isn't a
+  // wait (it would grow every seat's waiting by a day a day, for as long as the rig runs).
+  windowed = Array.isArray(windowed) ? windowed.filter((r) => !isOpenRigNotice(r)) : windowed;
+  open = Array.isArray(open) ? open.filter((r) => !isOpenRigNotice(r)) : open;
   const team = new Set(seatList);
   const mine = (s) => typeof s === "string" && (team.has(s) || s.endsWith(`@${rig}`));
   const seats = new Map();
   const seat = (s) => {
     if (!seats.has(s))
-      seats.set(s, { seat: s, waiting: [], blocked: [], held: [], open: 0, onTeam: 0 });
+      seats.set(s, {
+        seat: s,
+        waiting: [],
+        blocked: [],
+        blockedInWindow: 0,
+        held: [],
+        open: 0,
+        onTeam: 0,
+      });
     return seats.get(s);
   };
   for (const s of seatList) seat(s);
@@ -635,6 +721,8 @@ export function shapeQueueSignals(
     if (r.state === "blocked" && updated !== null) {
       const on = String(r.blockedOn ?? "");
       s.blocked.push({ qitemId: r.qitemId, ms: now - updated, on });
+      // The raw age above stays as it was; this is only the part inside this window, so two windows compare fairly.
+      s.blockedInWindow += now - Math.max(updated, since);
       const who = team.has(on) || person.has(on) ? on : (ownerOf.get(on) ?? "");
       // Blocked on this team's own ask to a person: that ask is counted (below) as the wait on the person, so this row isn't counted again.
       const onOwnAsk = on !== who && askIds.has(on);
@@ -660,6 +748,7 @@ export function shapeQueueSignals(
         held: measure(s.held),
         blocked: {
           ...measure(s.blocked),
+          inWindowMs: s.blockedInWindow,
           on: [...new Set(s.blocked.map((b) => b.on).filter(Boolean))],
           onTeam: s.onTeam,
         },
@@ -669,6 +758,10 @@ export function shapeQueueSignals(
       open: depth,
       waitingOnPerson: people === null ? null : measure([...onPerson.values()]),
       handoffs: measure(handoffs),
+      // Who asks whom inside the team in the window: pairs of the team's own seats (source to destination).
+      pairs: shapePairs(Array.isArray(windowed) ? windowed : [], { since, until: now }).filter(
+        (x) => mine(x.from) && mine(x.to),
+      ),
     },
   };
 }
@@ -777,10 +870,18 @@ export async function queueSignals(
     t,
     sinceMs,
   );
+  // The days these rows really cover (a team younger than the window covers fewer): what a per-day number divides by.
+  const covered = coveredDays({
+    sinceMs,
+    now: t,
+    starts: roster.seats.map((s) => s.startedAt),
+    rows: [...windowed, ...open].filter((r) => !isOpenRigNotice(r)),
+  });
   return {
     ok: true,
     rig,
     days: d,
+    coveredDays: covered,
     since,
     seats: shaped.seats.map((s) => ({ ...s, capped: capped.get(s.seat) ?? false })),
     team: {
@@ -803,20 +904,19 @@ export const TALK_WINDOW_MS = 15 * 60_000;
  * @param {any[]} rows `rig queue list --json` rows @param {number} now ms
  */
 export function shapeTalk(rows, now) {
+  // The one pair reader (shapePairs) by when each row last changed, open rows only; each pair once, whichever way the work went.
   const pairs = new Map();
-  for (const r of Array.isArray(rows) ? rows : []) {
-    const a = r?.sourceSession,
-      b = r?.destinationSession,
-      t = Date.parse(String(r?.tsUpdated ?? ""));
-    if (typeof a !== "string" || typeof b !== "string" || !a || !b || a === b) continue;
-    if (!OPEN.has(r.state)) continue;
-    if (!Number.isFinite(t) || now - t > TALK_WINDOW_MS) continue;
-    const [x, y] = a < b ? [a, b] : [b, a];
-    const key = `${x}\n${y}`;
-    const p = pairs.get(key) ?? { a: x, b: y, rows: 0, at: 0 };
-    p.rows++;
-    p.at = Math.max(p.at, t);
-    pairs.set(key, p);
+  for (const p of shapePairs(rows, {
+    since: now - TALK_WINDOW_MS,
+    states: [...OPEN],
+    by: "tsUpdated",
+  })) {
+    const [a, b] = p.from < p.to ? [p.from, p.to] : [p.to, p.from];
+    const key = `${a}\n${b}`;
+    const q = pairs.get(key) ?? { a, b, rows: 0, at: 0 };
+    q.rows += p.count;
+    q.at = Math.max(q.at, Date.parse(p.at));
+    pairs.set(key, q);
   }
   return [...pairs.values()]
     .sort((p, q) => q.at - p.at)

@@ -56,6 +56,52 @@ export function canvasOfRunning(rig, seats) {
   return { name: rig, pods: [...pods.values()], edges: [], running: true, states };
 }
 
+/**
+ * A running rig's backups marked on its canvas (a standby step's `backups`, as the provider's backupsOf gives them): each backup's member
+ * names the seat it backs up (`backupFor`), a pod of only backups is `standby`, and a backup that isn't running reads `standby`, not
+ * `unknown`: the page draws it greyed, "Standing by", until its owner is gone and it's handed the work. An owner the person stopped on
+ * purpose with work waiting is marked `stoppedWaiting`: its backup doesn't take that work, and the card says why nothing moves.
+ * Pure; returns a new team.
+ * @param {any} team canvasOfRunning's team @param {{ backup: string, ownerKey: string }[]} backups
+ * @param {any[]} [seats] the live seats (run-signals seatOf), for an owner stopped with work waiting
+ */
+export function markBackups(team, backups = [], seats = []) {
+  const rig = String(team?.name ?? "");
+  // Matched by the whole address (<pod>-<member>@<rig>), never by splitting at a dash: a pod id may hold one ("backup-2").
+  const of = new Map(
+    (Array.isArray(backups) ? backups : [])
+      .filter((b) => typeof b?.backup === "string" && typeof b?.ownerKey === "string")
+      .map((b) => [b.backup, b.ownerKey]),
+  );
+  if (!of.size) return team;
+  const owners = new Set(of.values());
+  const live = new Map(
+    (Array.isArray(seats) ? seats : []).map((s) => [String(s?.logicalId ?? ""), s]),
+  );
+  const states = { ...(team?.states ?? {}) };
+  const pods = (team?.pods ?? []).map((p) => {
+    const members = (p.members ?? []).map((m) => {
+      const key = `${p.id}.${m.id}`;
+      const owner = of.get(`${p.id}-${m.id}@${rig}`);
+      if (!owner) {
+        const s = live.get(key);
+        return owners.has(key) && s?.state?.stopped && Number(s?.work?.assigned) > 0
+          ? { ...m, stoppedWaiting: true }
+          : m;
+      }
+      if (!states[key] || states[key] === "unknown" || states[key] === "offline")
+        states[key] = "standby";
+      return { ...m, backupFor: owner };
+    });
+    return members.length && members.every((m) => m.backupFor)
+      ? { ...p, members, standby: true }
+      : { ...p, members };
+  });
+  // The backups' pod beside its owners, after them (Core lists pods in its own order).
+  pods.sort((x, y) => Number(!!x.standby) - Number(!!y.standby));
+  return { ...team, pods, states };
+}
+
 const seatsOf = (team) =>
   (team?.pods ?? []).flatMap((p) =>
     (p?.members ?? []).map((m) => ({ ...m, pod: p.id, key: `${p.id}.${m.id}` })),
@@ -108,7 +154,9 @@ export function agentRefOf(seat, agents, specs) {
 /**
  * The steps that take the running team to the proposal's team, in the order they run: seats added (and moves' new places) first, then
  * seats removed, each with its open work handed to a teammate that stays. -> { ok: true, steps } or { ok: false, why }
- * A step: { verb: "add", pod, member: <fragment>, key, session } | { verb: "remove", logicalId, key, session, fallback, restore }.
+ * A step: { verb: "add", pod, member: <fragment>, key, session } | { verb: "remove", logicalId, key, session, fallback, restore }
+ * | { verb: "expand", pod, keys, sessions } | { verb: "standby", pod, keys, sessions, backups: [{ backup, owner }] }: a new pod of backups
+ * (the proposal's pod with `standby: true`, each member naming the seat it backs up, `backupFor`), made without starting them.
  * @param {{ rig: string, rigId: string, now: any, next: any, seats: any[], agents: Map<string,string>, specs: Map<string,string> }} p
  */
 export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
@@ -124,7 +172,7 @@ export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
   const steps = [];
   const fragmentFor = (key, m, from) => {
     const pod = key.split(".")[0];
-    const like = from ?? (m.copyOf ? live.get(m.copyOf) : null);
+    const like = from ?? (m.copyOf || m.backupFor ? live.get(m.copyOf || m.backupFor) : null);
     let ref = null,
       why = "";
     if (like) ({ ref, why = "" } = agentRefOf(like, agents, specs));
@@ -146,6 +194,10 @@ export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
         // claude-code by default: that starts a Claude seat on this machine's Claude sign-in for an agent that declares another.
         runtime: m.runtime ?? like?.runtime ?? defaultRuntimeOf(ref) ?? "claude-code",
         profile: like?.profile ?? "default",
+        // The copied seat's pinned model (on the same runtime): without it a copy of a Haiku seat starts on the runtime's default model.
+        ...(like?.modelPin && (m.runtime ?? like.runtime) === like.runtime
+          ? { model: like.modelPin }
+          : {}),
         cwd,
       },
     };
@@ -154,6 +206,24 @@ export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
     const m = will.get(key);
     if (!ID.test(m.id) || !ID.test(m.pod))
       return { ok: false, why: `${key} isn't a name Core takes for a seat.` };
+    // A backup stays down until its owner is gone, so it goes in a new pod of backups (made without starting), never into a running pod.
+    const standby = !!(next.pods ?? []).find((p) => p.id === m.pod)?.standby;
+    if (m.backupFor && !live.has(m.backupFor))
+      return {
+        ok: false,
+        why: `${m.label || m.id} backs up ${m.backupFor}, which isn't running in this rig.`,
+      };
+    // Its owner must stay too: a backup for a seat this same change removes could never take over.
+    if (m.backupFor && !will.has(m.backupFor))
+      return {
+        ok: false,
+        why: `${m.label || m.id} backs up ${m.backupFor}, which this change removes, so it could never take over. Keep ${m.backupFor}, or leave the backup out.`,
+      };
+    if ((m.backupFor && (!standby || nsOf.has(m.pod))) || (standby && !m.backupFor))
+      return {
+        ok: false,
+        why: "A backup goes in a new pod of backups (standby), naming the seat it backs up, so it stays down until its owner is gone.",
+      };
     const f = fragmentFor(key, m, d.moved.has(key) ? live.get(d.moved.get(key)) : null);
     if (f.why) return { ok: false, why: f.why };
     steps.push({
@@ -170,11 +240,35 @@ export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
         null,
     });
   }
-  // Seats for a pod the team doesn't have yet come as one new pod (`rig expand`), not one by one.
+  // Seats for a pod the team doesn't have yet come as one new pod (`rig expand`), not one by one. A pod of backups (`standby`) is made
+  // without starting them (`rig import --materialize-only`): each backup stays down until the provider hands it its owner's work.
   const fresh = steps.filter((x) => x.newPod);
   for (const pod of new Set(fresh.map((x) => x.pod))) {
     const its = fresh.filter((x) => x.pod === pod);
-    const label = (next.pods ?? []).find((p) => p.id === pod)?.label || pod;
+    const spec = (next.pods ?? []).find((p) => p.id === pod);
+    const label = spec?.label || pod;
+    if (spec?.standby) {
+      const backups = [];
+      for (const x of its) {
+        const m = will.get(x.key);
+        const owner = live.get(m.backupFor);
+        if (!owner)
+          return {
+            ok: false,
+            why: `${m.label || m.id} backs up ${m.backupFor || "no seat"}, which isn't running in this rig.`,
+          };
+        backups.push({ backup: x.session, owner: owner.session, ownerKey: m.backupFor });
+      }
+      steps.splice(steps.indexOf(its[0]), its.length, {
+        verb: "standby",
+        pod: { id: pod, label, members: its.map((x) => ({ ...x.member, cold_start: true })) },
+        keys: its.map((x) => x.key),
+        sessions: its.map((x) => x.session),
+        backups,
+        rigId,
+      });
+      continue;
+    }
     steps.splice(steps.indexOf(its[0]), its.length, {
       verb: "expand",
       pod: { id: pod, label, members: its.map((x) => x.member) },
@@ -236,12 +330,19 @@ export function planSteps({ rig, rigId, now, next, seats, agents, specs }) {
               agent_ref: ref,
               runtime: s.runtime ?? "claude-code",
               profile: s.profile ?? "default",
+              // Its pinned model, so Undo starts it on the model it ran on.
+              ...(s.modelPin ? { model: s.modelPin } : {}),
               cwd: s.cwd ?? ".",
             },
           }
         : null,
     });
   }
+  // A pod none of whose seats stays is taken away too (Core keeps an emptied pod, and a pod by that name couldn't be made again).
+  for (const pod of new Set(
+    steps.filter((x) => x.verb === "remove" && x.podGone).map((x) => x.restore?.pod),
+  ))
+    if (pod) steps.push({ verb: "shrink", rigId, pod, key: pod });
   return { ok: true, steps };
 }
 
@@ -261,6 +362,25 @@ export function inverseSteps(steps, { rigId }) {
   const out = [];
   const regrown = new Set();
   for (const s of [...steps].reverse()) {
+    if (s.verb === "standby") {
+      // Backups taken away: any work one holds goes back to its owner.
+      s.pod.members.forEach((m, i) =>
+        out.push({
+          verb: "remove",
+          rigId,
+          logicalId: `${s.pod.id}.${m.id}`,
+          key: s.keys[i],
+          session: s.sessions[i],
+          fallback: s.backups?.find((b) => b.backup === s.sessions[i])?.owner ?? null,
+          restore: { pod: s.pod.id, member: m },
+        }),
+      );
+      // Then the emptied pod itself, so a backup proposed again can make it again.
+      out.push({ verb: "shrink", rigId, pod: s.pod.id, key: s.pod.id });
+      continue;
+    }
+    // A pod taken away comes back from its seats' removes (podGone, below): its shrink has nothing of its own to undo.
+    if (s.verb === "shrink") continue;
     if (s.verb === "expand") {
       s.pod.members.forEach((m, i) =>
         out.push({
@@ -277,6 +397,7 @@ export function inverseSteps(steps, { rigId }) {
           restore: { pod: s.pod.id, member: m },
         }),
       );
+      out.push({ verb: "shrink", rigId, pod: s.pod.id, key: s.pod.id });
       continue;
     }
     if (s.verb === "remove" && s.podGone) {
@@ -326,6 +447,9 @@ export function inverseSteps(steps, { rigId }) {
 export function commandOf(step, fragmentFile) {
   if (step.verb === "add") return ["add", step.rigName, step.pod, fragmentFile, "--json"];
   if (step.verb === "expand") return ["expand", step.rigName, fragmentFile, "--json"];
+  if (step.verb === "standby")
+    return ["import", fragmentFile, "--materialize-only", "--target-rig", step.rigId, "--json"];
+  if (step.verb === "shrink") return ["shrink", step.rigId, step.pod, "--json"];
   return [
     "remove",
     step.rigId,
@@ -343,11 +467,17 @@ export async function applySteps(steps, { rig, run, dir, onStep = () => {} }) {
   const ran = [];
   for (const step of steps) {
     let file = "";
-    if (step.verb === "add" || step.verb === "expand") {
+    if (step.verb === "add" || step.verb === "expand" || step.verb === "standby") {
       const name = step.verb === "add" ? step.key : `pod-${step.pod.id}`;
       file = path.join(dir, "fragments", `${name.replace(/[^a-z0-9.-]/g, "-")}.json`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      const body = step.verb === "add" ? step.member : step.pod;
+      // A pod of backups goes in as a rig spec of that one pod (JSON is YAML), imported into the running rig without starting it.
+      const body =
+        step.verb === "add"
+          ? step.member
+          : step.verb === "standby"
+            ? { version: "0.2", name: rig, pods: [step.pod] }
+            : step.pod;
       fs.writeFileSync(file, JSON.stringify(body, null, 2) + "\n", { mode: 0o600 });
     }
     const r = await run(commandOf({ ...step, rigName: rig }, file), { timeout: 120_000 });
@@ -356,7 +486,10 @@ export async function applySteps(steps, { rig, run, dir, onStep = () => {} }) {
     // An answer that says it failed (ok: false) failed, whatever the exit said.
     const ok =
       (r.ok && r.value?.ok !== false) ||
-      ((step.verb === "add" || step.verb === "expand") && r.answer?.ok === true);
+      ((step.verb === "add" || step.verb === "expand" || step.verb === "standby") &&
+        r.answer?.ok === true) ||
+      // A pod already gone is what the shrink was for.
+      (step.verb === "shrink" && r.answer?.code === "pod_not_found");
     const why = ok
       ? ""
       : String(
