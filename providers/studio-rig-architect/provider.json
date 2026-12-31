@@ -8,6 +8,21 @@
     "/api/rig-architect/library",
     "/api/rig-architect/team",
     "/api/rig-architect/check",
-    "/api/rig-architect/start"
+    "/api/rig-architect/start",
+    "/api/rig-architect/running",
+    "/api/rig-architect/signals",
+    "/api/rig-architect/effort",
+    "/api/rig-architect/proposal",
+    "/api/rig-architect/accept",
+    "/api/rig-architect/decline",
+    "/api/rig-architect/undo",
+    "/api/rig-architect/outcomes",
+    "/api/rig-architect/lessons",
+    "/api/rig-architect/lesson",
+    "/api/rig-architect/moves",
+    "/api/rig-architect/architect",
+    "/api/rig-architect/architect/start",
+    "/api/rig-architect/architect/look",
+    "/api/rig-architect/architect/report"
   ]
 }

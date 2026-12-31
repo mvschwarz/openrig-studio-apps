@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ideas</title>
+<!-- Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+     Your ideas as cards, in the groups they belong to, with new ones next to the agent that looks after them. Talk, and the agent turns
+     what you said into cards and joins a new idea to an old one when it can say why. The same ideas as dots and lines on the map. -->
+<link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
+<link rel="stylesheet" href="/vendor/ideas/ideas.css?v=4f88625e7085d04c8aa255f2f9bad4ed772724a7891a83708eeeb2e7a0b508ef">
+</head>
+<body class="or-app">
+<main class="ib">
+  <div class="ib-head">
+    <h1 class="ib-title">Ideas</h1>
+    <span class="ib-count" id="count" role="status"></span>
+    <div class="ib-acts">
+      <div class="ib-views" id="views" role="group" aria-label="View"></div>
+      <button class="or-btn ib-talk" id="talk" type="button" aria-pressed="false"><svg class="ib-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg><span id="talkword">Talk</span></button>
+      <button class="or-btn" id="type" type="button">Type</button>
+    </div>
+  </div>
+  <div class="ib-listen" id="listen" hidden>
+    <span class="ib-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <p class="ib-heard" id="heard" role="status" aria-live="polite">Listening…</p>
+  </div>
+  <form class="ib-say" id="say" hidden>
+    <label class="ib-say-lab" for="said" id="saylab">Say an idea, or type it</label>
+    <textarea class="or-input" id="said" rows="3" maxlength="20000"></textarea>
+    <div class="ib-say-acts"><span class="ib-say-hint" id="sayhint"></span><button class="or-btn" type="button" id="saycancel">Cancel</button><button class="or-btn primary" type="submit" id="saygo">Add</button></div>
+  </form>
+  <p class="ib-notice" id="notice" role="status" hidden></p>
+  <section class="ib-pending" id="pending" aria-label="Saved input" hidden></section>
+  <section class="ib-board" id="board" aria-label="Board"></section>
+  <section class="ib-map" id="map" aria-label="Map" hidden></section>
+</main>
+<script type="module">
+import { columnsOf, countLine, goesWith, saidWords, mapSvg, shown } from "/vendor/ideas/view.mjs?v=1200a6278f3a5a6bf730a8b4f6b67cb4b0e0dd3fcbd2e2add78d1bfea6b97dcf";
+
+const SURFACE = "ideas";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const state = { board: null, marker: null, view: "board", selected: null, why: "", driveWhy: "", driveRejected: null, captureWhy: "", pending: [], pendingWhy: "", talking: false, busy: false };
+
+async function api(path, init) {
+  try {
+    const res = await fetch(path, { cache: "no-store", ...init });
+    const body = await res.json().catch(() => ({}));
+    return { status: res.status, ...body, ok: res.ok && body.ok !== false };
+  } catch {
+    return { ok: false, status: 0, error: "Studio couldn't be reached." };
+  }
+}
+const change = (ops, note) => api("/api/ideas/change", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ops, note }) });
+
+// ---- what the person and the agent beside the app see: the header's crumb (the drawer's "You're on …" line) and the focus record
+let lastHeader = "", lastFocus = "";
+function tell() {
+  const idea = shown(state.board).find((i) => i.id === state.selected) ?? null;
+  const header = JSON.stringify({ t: "header", title: "Ideas", ...(idea ? { crumb: idea.title } : {}) });
+  if (header !== lastHeader) {
+    lastHeader = header;
+    try { window.parent.postMessage(JSON.parse(header), location.origin); } catch { /* no shell around this page */ }
+  }
+  const focus = JSON.stringify({ surface: SURFACE, selection: idea ? [{ kind: "idea", id: idea.id, title: idea.title }] : [], view: { mode: state.view, ...(state.driveRejected ? { delivery: state.driveRejected } : {}) }, by: SURFACE });
+  if (focus !== lastFocus) {
+    lastFocus = focus;
+    fetch("/api/focus", { method: "POST", headers: { "content-type": "application/json" }, body: focus }).catch(() => {});
+  }
+}
+
+// ---- drawing
+function card(i, now) {
+  const w = goesWith(state.board, i.id, now);
+  const sel = i.id === state.selected;
+  const linked = w && (w.idea === state.selected || sel);
+  return `<li><article class="ib-card${sel ? " sel" : ""}${linked && !sel ? " lit" : ""}${i.state === "tentative" ? " maybe" : ""}" draggable="true" tabindex="0" data-idea="${esc(i.id)}"
+      aria-current="${sel ? "true" : "false"}">${sel ? `<span class="ib-sr">Picked: </span>` : ""}
+    <h3 class="ib-card-title">${esc(i.title)}</h3>
+    <p class="ib-sr">${esc(saidWords(i.saidAt, now))}${i.state === "tentative" ? " · not settled" : ""}</p>
+    ${i.source?.excerpt ? `<p class="ib-card-said" hidden>“${esc(i.source.excerpt)}”</p>` : ""}
+    ${w ? `<div class="ib-card-goes${linked ? " lit" : ""}"><svg class="ib-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span title="${esc(w.why)}">${esc(w.words)}</span>${
+      w.open ? `<span class="ib-card-keep"><button class="or-link" type="button" data-keep="${esc(w.link)}">Keep</button> <button class="or-link" type="button" data-dismiss="${esc(w.link)}">Dismiss</button></span>` : ""}</div>` : ""}
+  </article></li>`;
+}
+
+function draw() {
+  // The card that had the keyboard keeps it across a redraw.
+  const had = ideaId(document.activeElement?.closest?.('[data-idea],a[href^="#idea:"]'));
+  paint();
+  if (had) document.querySelector(state.view === "map" ? `a[href="#idea:${encodeURIComponent(had)}"]` : `[data-idea="${CSS.escape(had)}"]`)?.focus();
+}
+function ideaId(t) {
+  const href = t?.getAttribute?.("href");
+  return t?.dataset?.idea ?? (href?.startsWith("#idea:") ? decodeURIComponent(href.slice(6)) : null);
+}
+function paint() {
+  const b = state.board, now = Date.now();
+  $("count").textContent = b ? countLine(b, now) : "";
+  const views = b?.views ?? ["board"];
+  if (!views.includes(state.view)) state.view = "board";
+  $("views").innerHTML = views.length > 1
+    ? views.map((v) => `<button class="or-btn small" type="button" data-view="${v}" aria-pressed="${state.view === v}">${v === "map" ? "Map" : "Cards"}</button>`).join("")
+    : `<button class="or-btn small" type="button" data-view="board" aria-pressed="true">Cards</button>`;
+  // Orange marks the one thing this moment is about: Talk only on an empty board and while talking.
+  $("talk").classList.toggle("primary", state.talking || (b && !shown(b).length));
+  $("talk").setAttribute("aria-pressed", String(state.talking));
+  $("talkword").textContent = state.talking && !$("listen").hidden ? "Listening" : "Talk";
+  const notice = [state.why, state.driveWhy, state.captureWhy, state.pendingWhy].filter(Boolean).join(" ");
+  $("notice").hidden = !notice;
+  $("notice").textContent = notice;
+  $("notice").classList.toggle("bad", !!notice);
+  $("pending").hidden = !state.pending.length;
+  $("pending").innerHTML = state.pending.length
+    ? `<h2>Saved input</h2><p>Waiting to become cards. The agent you choose in Apps can turn these words into ideas.</p>${state.pending.map((s) => `<p class="ib-saved-words">${esc(s.text)}</p>`).join("")}` : "";
+  if (!b) { $("board").innerHTML = state.why ? "" : `<p class="ib-empty">Reading your ideas…</p>`; return; }
+  $("board").hidden = state.view !== "board";
+  $("map").hidden = state.view !== "map";
+  if (state.view === "board") {
+    const cols = columnsOf(b, now);
+    $("board").innerHTML = !shown(b).length
+      ? `<div class="ib-empty"><p><b>No ideas yet.</b></p><p>Press Talk and say what's on your mind. Each idea lands here as a card, in your own words.</p></div>`
+      : cols.map((c) => `<section class="ib-col${c.today ? " today" : ""}" data-group="${esc(c.id)}" aria-label="${esc(c.title)}">
+          <h2 class="ib-col-head"><span>${esc(c.title)}</span><span class="ib-col-n">${c.ideas.length}</span></h2>
+          <ul class="ib-cards">${c.ideas.map((i) => card(i, now)).join("")}</ul></section>`).join("");
+  } else {
+    $("map").innerHTML = mapSvg(b, { now, selected: state.selected, width: $("map").clientWidth || $("board").clientWidth || 1200 });
+    // Fits the box's width: up to 1.4x on a wide screen, down to 0.7x on a phone; past that the box scrolls rather than shrinking the
+    // labels out of reach: at 32 ideas they'd be 5 px.
+    const svg = $("map").querySelector("svg"), vb = svg?.viewBox?.baseVal, box = $("map").clientWidth;
+    if (svg && vb?.width) {
+      const k = box ? Math.min(1.4, Math.max(0.7, box / vb.width)) : 1;
+      svg.style.width = `${Math.round(vb.width * k)}px`; svg.style.height = `${Math.round(vb.height * k)}px`;
+    }
+  }
+  tell();
+}
+
+// ---- reading: the board, and again whenever its marker moves (the provider's change signal)
+async function load() {
+  const r = await api(`/api/ideas/board${state.marker ? `?since=${encodeURIComponent(state.marker)}` : ""}`);
+  if (!r.ok) {
+    state.why = r.status === 0 ? "Studio couldn't be reached. Your ideas are safe on this machine; this page tries again." : `Your ideas couldn't be read: ${r.error ?? "try again"}`;
+  } else {
+    state.why = "";
+    if (r.changed !== false) { state.board = r; if (state.selected && !shown(r).some((i) => i.id === state.selected)) state.selected = null; }
+    state.marker = r.marker ?? state.marker;
+  }
+  // Redraw only when something changed: a redraw replaces the cards, and doing it every few seconds took the keyboard's place away.
+  const pending = await api("/api/ideas/talk");
+  if (Array.isArray(pending.waiting)) state.pending = pending.waiting;
+  state.pendingWhy = pending.ok ? "" : `Saved input couldn't all be read: ${pending.error ?? "try again"}`;
+  const now = JSON.stringify([state.marker, state.why, state.driveWhy, state.captureWhy, state.pending, state.pendingWhy]);
+  if (now !== state.drawn) { state.drawn = now; draw(); }
+}
+async function watch() { await load(); setTimeout(watch, document.hidden ? 5000 : 1500); }
+
+
+// ---- the person: pick a card, keep or dismiss a link, drag a card to a group, switch views
+function pick(id) { state.selected = state.selected === id ? null : id; draw(); }
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest('[data-keep],[data-dismiss],[data-view],[data-idea],a[href^="#idea:"]');
+  if (!t) return;
+  if (t.dataset.keep || t.dataset.dismiss) {
+    e.stopPropagation();
+    const r = await change([{ op: "settle", id: t.dataset.keep || t.dataset.dismiss, state: t.dataset.keep ? "kept" : "dismissed" }]);
+    if (!r.ok) state.why = r.error ?? "That didn't save.";
+    return load();
+  }
+  if (t.dataset.view) { state.view = t.dataset.view; return draw(); }
+  const id = ideaId(t);
+  if (id) { e.preventDefault(); pick(id); }
+});
+document.addEventListener("keydown", (e) => {
+  const t = e.target.closest?.('[data-idea],a[href^="#idea:"]');
+  const id = ideaId(t);
+  if (id && !e.target.closest?.("button") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(id); }
+  if (e.key === "Escape" && state.selected) { state.selected = null; draw(); }
+});
+let dragging = null;
+document.addEventListener("dragstart", (e) => { const t = e.target.closest?.("[data-idea]"); if (t) { dragging = t.dataset.idea; e.dataTransfer.effectAllowed = "move"; } });
+document.addEventListener("dragover", (e) => { const col = e.target.closest?.(".ib-col"); if (dragging && col) { e.preventDefault(); col.classList.add("over"); } });
+document.addEventListener("dragleave", (e) => { e.target.closest?.(".ib-col")?.classList.remove("over"); });
+document.addEventListener("drop", async (e) => {
+  const col = e.target.closest?.(".ib-col");
+  if (!dragging || !col) return;
+  e.preventDefault();
+  col.classList.remove("over");
+  const id = dragging; dragging = null;
+  const r = await change([{ op: "move", id, group: col.dataset.group || null }]);
+  if (!r.ok) state.why = r.error ?? "That didn't move.";
+  load();
+});
+
+// ---- talking: the browser's own speech recognition where it has one, else typing; what's said is kept as said, for the agent
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, heard = "", live = "", finishing = false, finishTimer = null;
+async function sendTalk(text) {
+  if (!text || state.busy) return false;
+  state.busy = true;
+  for (const id of ["saygo", "saycancel", "talk", "type", "said"]) $(id).disabled = true;
+  const r = await api("/api/ideas/talk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+  if (r.ok) closeSay();
+  state.busy = false;
+  for (const id of ["saygo", "saycancel", "talk", "type", "said"]) $(id).disabled = false;
+  if (!r.ok) { state.captureWhy = r.error ?? "What you said didn't save. Try again."; draw(); return false; }
+  state.captureWhy = "";
+  await load();
+  return true;
+}
+function detachSpeech() {
+  clearTimeout(finishTimer); finishTimer = null; finishing = false;
+  if (rec) {
+    const old = rec; rec = null;
+    old.onresult = old.onerror = old.onend = null;
+    try { old.abort(); } catch { /* already stopped */ }
+  }
+  $("talk").disabled = false;
+}
+function typed(hint = "") {
+  const captured = state.talking && !$("say").hidden ? $("said").value : live || heard || $("said").value;
+  detachSpeech();
+  state.talking = true;
+  $("listen").hidden = true; $("say").hidden = false;
+  $("said").value = captured;
+  $("saylab").textContent = "Type what's on your mind"; $("sayhint").textContent = hint;
+  draw(); $("said").focus();
+}
+function openSay() {
+  state.talking = true; $("said").value = ""; heard = ""; live = "";
+  if (!Speech) return typed();
+  $("listen").hidden = false; $("say").hidden = true; $("heard").textContent = "Listening…";
+  try {
+    const speech = new Speech(); rec = speech;
+    speech.continuous = true; speech.interimResults = true; speech.lang = navigator.language || "en-US";
+    speech.onresult = (ev) => {
+      if (rec !== speech) return;
+      let final = "", interim = "";
+      for (let k = 0; k < ev.results.length; k++) {
+        const result = ev.results[k];
+        if (result.isFinal) final += `${result[0].transcript.trim()} `;
+        else interim += result[0].transcript;
+      }
+      heard = final; live = `${final}${interim}`.trim();
+      $("heard").textContent = live || "Listening…";
+      if (live.length > 20000) typed("This is more than 20,000 characters. Your words are here: split them into shorter pieces before adding.");
+    };
+    speech.onerror = () => {
+      if (rec === speech) typed("Speech couldn't continue. Your words are kept here; type to continue.");
+    };
+    speech.onend = async () => {
+      if (rec !== speech) return;
+      if (!finishing) return typed("Speech stopped. Your words are kept here; type to continue.");
+      const text = (live || heard).trim();
+      detachSpeech();
+      if (!text) closeSay();
+      else if (!await sendTalk(text)) typed("Your words haven't saved. You can edit them here and try Add again.");
+    };
+    speech.start();
+  } catch { return typed("Speech couldn't start. Type instead."); }
+  draw();
+}
+function closeSay() {
+  detachSpeech(); state.talking = false; $("say").hidden = true; $("listen").hidden = true;
+  live = ""; heard = ""; draw(); $("talk").focus();
+}
+// Wait for recognition's final result and end event before saving. If the browser never ends, typing keeps the captured words.
+function stopListening() {
+  if (finishing) return;
+  if (!rec) return typed();
+  finishing = true; $("talk").disabled = true;
+  finishTimer = setTimeout(() => typed("Speech didn't finish. Your words are kept here; type to continue."), 2000);
+  try { rec.stop(); } catch { typed("Speech couldn't stop cleanly. Type to continue."); }
+}
+$("talk").addEventListener("click", () => (!state.talking ? openSay() : $("listen").hidden ? closeSay() : stopListening()));
+$("type").addEventListener("click", () => {
+  if (!state.talking) { live = ""; heard = ""; $("said").value = ""; }
+  typed();
+});
+$("saycancel").addEventListener("click", closeSay);
+$("say").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await sendTalk($("said").value.trim());
+});
+
+// ---- the agent beside the app: the SDK's drive channel (newest op wins). Select, view and refresh from before the page loaded are skipped;
+// a change isn't: the board remembers the drive marker of the last change it applied, so one sent while the page was closed lands when it opens.
+let driveMarker = null, applied = 0, baseline = true;
+async function poll() {
+  try { await pollOnce(); } catch (e) { console.error("Ideas: the drive channel", e); }
+  setTimeout(poll, pollWait);
+}
+let pollWait = 1000;
+async function pollOnce() {
+  // A failed initial read must not consume a retained change before we can reconcile its board receipt.
+  if (!state.board) { await load(); if (!state.board) return; }
+  const q = new URLSearchParams({ surface: SURFACE, ...(driveMarker ? { since: driveMarker } : {}), ...(applied ? { applied: String(applied) } : {}) });
+  const r = await api(`/api/drive?${q}`);
+  if (r.ok && r.changed !== false && r.op) {
+    const gen = Number(r.op.gen) || 0;
+    const op = r.op;
+    if (op.op === "change") {
+      const committed = state.board.driveApplied === r.marker || (state.board.driveReceipts ?? []).some((receipt) => receipt.drive === r.marker);
+      const rejected = (state.board.driveRejections ?? []).find((receipt) => receipt.drive === r.marker);
+      if (!committed && !rejected) {
+        const done = await api("/api/ideas/change", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ops: op.ops, note: typeof op.note === "string" ? op.note : undefined, as: "agent", drive: r.marker }) });
+        if (!done.ok && done.status === 400 && done.rejected === true && done.drive === r.marker) {
+          state.driveRejected = { marker: r.marker, status: "rejected", error: done.error ?? "Invalid change" };
+          state.driveWhy = `The agent's change needs correction: ${state.driveRejected.error}. Nothing from this batch was saved.`;
+          await load();
+          if (!(state.board.driveRejections ?? []).some((receipt) => receipt.drive === r.marker)) {
+            state.driveWhy = "The agent's rejection confirmation couldn't be read yet. The delivery stays pending and will be retried.";
+            draw(); return;
+          }
+        } else if (!done.ok || done.drive !== r.marker) {
+          state.driveWhy = `The agent's change hasn't saved: ${done.error ?? "the board didn't confirm it"}. It will be retried.`;
+          draw(); return;
+        } else {
+          state.driveRejected = null; state.driveWhy = "";
+          await load();
+        }
+      }
+      if (rejected) {
+        state.driveRejected = { marker: r.marker, status: "rejected", error: rejected.error };
+        state.driveWhy = `The agent's change needs correction: ${rejected.error}. Nothing from this batch was saved.`;
+      }
+      if (committed) { state.driveRejected = null; state.driveWhy = ""; }
+    } else if (!baseline && gen > applied) {
+      if (op.op === "select") state.selected = shown(state.board).some((i) => i.id === op.idea) ? op.idea : null;
+      if (op.op === "view" && (state.board.views ?? ["board"]).includes(op.view)) state.view = op.view;
+      if (op.op === "refresh") await load();
+    }
+    applied = Math.max(applied, gen);
+    draw();
+  }
+  if (r.ok) { driveMarker = r.marker ?? driveMarker; baseline = false; }
+  pollWait = r.status === 404 || r.status === 0 ? 5000 : 1000;
+}
+
+draw();
+// The board first, then the drive channel, so a change sent while the page was closed is checked against what the board has applied.
+watch().then(poll);
+</script>
+</body>
+</html>

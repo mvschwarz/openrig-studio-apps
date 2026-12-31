@@ -11,7 +11,8 @@
 import http from "node:http";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
-import { teams, team, overhead, outcomes, work } from "./observatory-read.mjs";
+import { teams, team, overhead, outcomes, work, history, talkNow } from "../lib/run-signals.mjs";
+import { listViews, removeView } from "./views-store.mjs";
 
 const i = process.argv.indexOf("--port");
 const port = Number(i > -1 ? process.argv[i + 1] : 0);
@@ -51,7 +52,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(400);
     return res.end();
   }
-  if (req.method !== "GET") return send(res, 405, { ok: false, error: "GET only" });
+  // One write: removing a view the person asked to remove (the id in the query, no body). Everything else is a read.
+  const removing = url.pathname === "/api/observatory/views/remove";
+  if (removing ? req.method !== "POST" : req.method !== "GET")
+    return send(res, 405, { ok: false, error: removing ? "POST only" : "GET only" });
   const q = (k) => url.searchParams.get(k) ?? undefined;
   // Cache keys from the parsed values, so an absent rig and a rig literally named "undefined" never share an answer.
   const key = (...parts) => JSON.stringify(parts.map((p) => p ?? null));
@@ -76,6 +80,20 @@ const server = http.createServer(async (req, res) => {
         body = await once(key("outcomes", q("rig"), q("since")), () =>
           outcomes(q("rig"), { since: q("since") }),
         );
+        break;
+      case "/api/observatory/history":
+        body = await once(key("history", q("rig"), q("since"), q("until"), q("buckets")), () =>
+          history(q("rig"), { since: q("since"), until: q("until"), buckets: q("buckets") }),
+        );
+        break;
+      case "/api/observatory/talk":
+        body = await once("talk", () => talkNow());
+        break;
+      case "/api/observatory/views":
+        body = await listViews();
+        break;
+      case "/api/observatory/views/remove":
+        body = await removeView(q("id"));
         break;
       default:
         return send(res, 404, { ok: false, error: "unknown verb" });

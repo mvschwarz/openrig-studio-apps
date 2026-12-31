@@ -44,3 +44,39 @@ export function rigJson(args, { timeout = 6000, env = process.env, run = execFil
     });
   });
 }
+
+/** A `rig` command that answers in words, not JSON (`rig context repair propose`): -> { ok: true, text } or the same failures as
+ *  rigJson, with the command's own error line as `said` (bounded) so a page can show it. */
+export function rigText(args, { timeout = 6000, env = process.env, run = execFile } = {}) {
+  return new Promise((resolve) => {
+    run("rig", args, { timeout, maxBuffer: 1024 * 1024, env }, (err, stdout, stderr) => {
+      if (err?.code === "ENOENT")
+        return resolve({
+          ok: false,
+          reason: "no-rig-cli",
+          detail: "the rig command isn't installed on this machine",
+        });
+      if (err) {
+        const said = String(stderr ?? "")
+          .trim()
+          .split("\n")[0]
+          .slice(0, 300);
+        return resolve({
+          ok: false,
+          reason: "rig-error",
+          detail: `rig ${args[0]} ${err.killed ? "timed out" : `failed with ${err.code || "an unknown error"}`}`,
+          ...(!err.killed && /unknown command/i.test(String(stderr ?? ""))
+            ? { unknownCommand: true }
+            : {}),
+          ...(said ? { said } : {}),
+        });
+      }
+      resolve({
+        ok: true,
+        text: String(stdout ?? "")
+          .trim()
+          .slice(0, 2000),
+      });
+    });
+  });
+}

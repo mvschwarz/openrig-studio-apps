@@ -174,6 +174,7 @@ class Claude(Case):
         b = self.box(); b.bins['claude'] = '/usr/bin/true'
         v = b.start('claude')
         self.assertEqual((v['status'], v['reason']), ('failed', 'login_process_ended'))
+        self.assertIs(v['expired'], False, 'a login that ended by itself is not an expired link')
 
     def test_the_view_never_serves_a_raw_reason(self):
         b = self.box(); v = b.start('claude')
@@ -239,7 +240,15 @@ class Codex(Case):
     def test_codex_device_code_expiry_fails_login_process_ended(self):
         b = self.box(FIXTURE_DEVICE_TIMEOUT='0.5')
         v = b.start('codex'); time.sleep(1.5)
-        self.assertEqual(b.advance(v['attemptId'])['reason'], 'login_process_ended')
+        r = b.advance(v['attemptId'])
+        self.assertEqual(r['reason'], 'login_process_ended')
+        self.assertIs(r['expired'], False, 'it ended long before its expiresAt: not read as the code running out')
+
+    def test_a_codex_login_that_ends_at_its_expiry_is_marked_expired(self):
+        b = self.box(FIXTURE_DEVICE_TIMEOUT='0.5')
+        v = b.start('codex'); b._update(v['attemptId'], expiresAt=BS._iso(time.time() + 10)); time.sleep(1.5)
+        r = b.advance(v['attemptId'])
+        self.assertEqual((r['status'], r['reason'], r['expired']), ('failed', 'login_process_ended', True))
 
 
 class CodexUnknown(Case):
@@ -379,6 +388,22 @@ class Expiry(Case):
         self.assertEqual(w['status'], 'waiting')
         self.assertIn(v['attemptId'], [x['attemptId'] for x in b.list()], 'the old attempt stays in the history')
 
+    def test_claude_waits_30_minutes_for_its_code_and_codex_15(self):
+        b = self.box(); v = b.start('claude'); c = b.start('codex')
+        span = lambda x: BS.FAC._ts(x['expiresAt']) - BS.FAC._ts(x['createdAt'])
+        self.assertEqual(span(b._get(v['attemptId'])), 1800, 'a slow claude.ai approval still has its code taken')
+        self.assertEqual(span(b._get(c['attemptId'])), 900, "Codex's device code ends at 15 minutes")
+
+    def test_an_expired_attempt_reads_expired_and_a_settled_one_never_does(self):
+        b = self.box(); v = b.start('claude')
+        self.assertIs(b.view(b._get(v['attemptId']))['expired'], False, 'waiting')
+        b._update(v['attemptId'], expiresAt=BS._iso(time.time() - 60)); b.expire_open()
+        a = next(x for x in b.list() if x['attemptId'] == v['attemptId'])
+        self.assertEqual((a['status'], a['reason'], a['expired']), ('failed', 'login_process_ended', True))
+        # The field speaks only for a failed attempt: a record carrying it in another state never reads expired.
+        b._update(v['attemptId'], status='canceled')
+        self.assertIs(b.view(b._get(v['attemptId']))['expired'], False)
+
     def test_an_unexpired_attempt_is_left_alone(self):
         b = self.box(); v = b.start('claude'); b.expire_open()
         self.assertEqual(b._get(v['attemptId'])['status'], 'waiting'); self.assertTrue(b._alive(b._get(v['attemptId'])['pane']))
@@ -394,6 +419,7 @@ class Expiry(Case):
         b = self.box(); v = b.start('codex'); pane = b._get(v['attemptId'])['pane']
         self.later(b); b.expire_open()
         a = b._get(v['attemptId']); self.assertEqual((a['status'], a['failure']['reason']), ('failed', 'login_process_ended'))
+        self.assertIs(b.view(a)['expired'], True)
         self.assertFalse(b._exists(pane))
 
     def test_CONTROL_the_pages_read_settles_it_through_the_real_command(self):

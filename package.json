@@ -1,6 +1,6 @@
 {
   "name": "@openrig/studio-apps",
-  "version": "0.3.0-pre.4",
+  "version": "0.3.0-pre.6",
   "private": false,
   "description": "OpenRig Studio's public apps (Files, Writing, Terminal) and the providers the Studio runs them and its connections with.",
   "type": "module",
@@ -32,8 +32,10 @@
       "terminal",
       "accounts",
       "rig-architect",
-      "herdr",
-      "observatory"
+      "observatory",
+      "context-architect",
+      "ideas",
+      "contacts"
     ]
   },
   "devDependencies": {
@@ -49,8 +51,10 @@
     "apps/terminal/",
     "apps/accounts/",
     "apps/rig-architect/",
-    "apps/herdr/",
     "apps/observatory/",
+    "apps/context-architect/",
+    "apps/ideas/",
+    "apps/contacts/",
     "providers/lib/",
     "providers/studio-rig-architect/",
     "providers/studio-host/",
@@ -59,6 +63,9 @@
     "providers/studio-signin/",
     "providers/studio-secrets/",
     "providers/studio-observatory/",
+    "providers/studio-context-architect/",
+    "providers/studio-ideas/",
+    "providers/studio-contacts/",
     "!**/test/",
     "!**/*.test.mjs",
     "!**/fixtures/",

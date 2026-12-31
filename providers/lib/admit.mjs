@@ -23,7 +23,15 @@ export async function checked(req) {
         timer = setTimeout(() => resolve({ ok: false }), OWNER_CHECK_MS);
       }),
     ]);
-    if (owner?.ok === true) return { ok: true };
+    // A deployment whose check verifies a person (a Studio behind a sign-in door) names them: { ok: true, person }. The loopback check
+    // verifies none, so a provider records what's true there instead (Rig Architect: "on this machine's Studio page").
+    if (owner?.ok === true)
+      return {
+        ok: true,
+        ...(typeof owner.person === "string" && owner.person.trim()
+          ? { person: owner.person.trim().slice(0, 120) }
+          : {}),
+      };
     return { ok: false, why: typeof owner?.why === "string" && owner.why ? owner.why : REFUSED };
   } catch {
     return { ok: false, why: REFUSED };

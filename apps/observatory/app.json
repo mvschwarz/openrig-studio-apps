@@ -2,24 +2,54 @@
   "manifest_version": 1,
   "id": "observatory",
   "name": "Observatory",
-  "summary": "Watch a team of agents work: who's working, how much of their effort goes on coordinating, and what they finished.",
+  "summary": "Watch a team of agents work, live.",
   "category": "studio",
-  "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
+  "maker": {
+    "name": "OpenRig",
+    "url": "https://openrig.dev"
+  },
   "surface": {
     "entry": "app/observatory.html",
     "path": "/surfaces/observatory.html",
-    "glyph": "◉",
+    "glyph": "\u25c9",
     "icon": "app-observatory",
     "hint": "a team live: who's working, coordination overhead, what's finished; the agent can drive it"
   },
   "calls": {
-    "/api/observatory/teams": { "required": true },
-    "/api/observatory/team": { "required": true },
-    "/api/observatory/work": { "required": false },
-    "/api/observatory/overhead": { "required": true },
-    "/api/observatory/outcomes": { "required": true }
+    "/api/observatory/teams": {
+      "required": true
+    },
+    "/api/observatory/team": {
+      "required": true
+    },
+    "/api/observatory/work": {
+      "required": false
+    },
+    "/api/observatory/overhead": {
+      "required": true
+    },
+    "/api/observatory/outcomes": {
+      "required": true
+    },
+    "/api/observatory/history": {
+      "required": false
+    },
+    "/api/observatory/views": {
+      "required": false
+    },
+    "/api/observatory/views/remove": {
+      "required": false
+    },
+    "/api/observatory/talk": {
+      "required": false
+    }
   },
   "_focus_note": "The page also posts /api/focus and polls /api/drive, which the Studio runtime itself serves, so they aren't listed in calls{}.",
-  "vendor": ["observatory", "theme16", "kit"],
-  "provider": { "package": "@openrig/studio-observatory", "required": true }
+  "vendor": ["observatory", "charts", "theme16", "kit"],
+  "provider": {
+    "package": "@openrig/studio-observatory",
+    "required": true
+  },
+  "skills": ["skills/answering-in-observatory"],
+  "hint": "every team live, one team as a ring, and any chart you ask its agent for"
 }
