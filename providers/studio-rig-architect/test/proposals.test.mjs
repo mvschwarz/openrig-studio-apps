@@ -1378,6 +1378,9 @@ async function backupRig({ launch = "up", move = "ok" } = {}) {
     return st.rig(args, o);
   };
   w.a = createRigArchitect({ rig: run, env: { HOME: home }, now: () => w.t, every: () => {} });
+  // A provider restart: a new one on the same files.
+  w.restart = () =>
+    (w.a = createRigArchitect({ rig: run, env: { HOME: home }, now: () => w.t, every: () => {} }));
   const p = await w.a.propose("crew", {
     id: "p1",
     team: withBackup(),
@@ -1745,5 +1748,26 @@ test("a first look long after a change keeps its day-3 and day-7 checkpoints as 
   assert.equal(reads(), before, "no read for a missed checkpoint");
   assert.deepEqual(o.measured.missed, [3, 7]);
   assert.equal(o.change, undefined);
+  w.done();
+});
+
+test("a notice that didn't go survives a restart: it's kept in the handover's record and sent once from there", async () => {
+  const w = await backupRig();
+  w.sendFails = 1;
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  assert.deepEqual([w.count("move-work"), w.count("send")], [1, 1], "moved, and the notice failed");
+  w.restart();
+  await w.a.watchBackups();
+  assert.deepEqual(
+    [w.count("move-work"), w.count("send")],
+    [1, 2],
+    "the new provider sends it, with no second move",
+  );
+  w.restart();
+  await w.a.watchBackups();
+  assert.equal(w.count("send"), 2, "told once: marked in the record");
+  const m = (await w.a.architect()).moves;
+  assert.equal(m.length, 1, "the card shows the handover, never the told mark");
   w.done();
 });

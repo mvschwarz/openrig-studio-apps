@@ -653,7 +653,9 @@ export function createRigArchitect({
     return out;
   }
   const movesFile = (name) => path.join(teamsRoot(env), name, "moves.jsonl");
-  const readMoves = (name) => {
+  // The handovers the card shows: the records, never the lines that mark a notice as told.
+  const readMoves = (name) => readMoveLines(name).filter((m) => !m.told);
+  const readMoveLines = (name) => {
     let text;
     try {
       text = fs.readFileSync(movesFile(name), "utf8");
@@ -693,19 +695,27 @@ export function createRigArchitect({
     }
   };
   // The architect hears of each handover (or a failure, once) and tells the person (its conversation), as it does a change it watches.
-  // A notice that didn't go is kept and sent again on the next pass: once the work has moved, nothing else would bring it back.
-  const unsent = [];
+  // The notice is kept in the handover's own record (its id and words), and a line marks it told once it went. A notice that didn't go
+  // is sent again on a later pass, from the record, so a restart between the two never loses it; once the work has moved, nothing else
+  // would bring it back. Notices older than a day aren't sent again: the card has said them.
   const sendNotice = async (text) => {
     const r = await rig(["send", ARCHITECT_SEAT, `${text} Tell the person.`, "--json"], {
       timeout: 30_000,
     }).catch(() => null);
     return !!(r?.ok && r.value?.ok !== false);
   };
-  const tellArchitect = async (text) => {
-    if (!(await sendNotice(text))) unsent.push(text);
+  const told = (name, id) => keepMove(name, { told: id, at: new Date(now()).toISOString() });
+  const noteMove = async (name, record, text) => {
+    const id = randomBytes(6).toString("hex");
+    keepMove(name, { ...record, id, notice: text });
+    if (await sendNotice(text)) told(name, id);
   };
-  const resendNotices = async () => {
-    for (const text of unsent.splice(0)) if (!(await sendNotice(text))) unsent.push(text);
+  const resendNotices = async (name) => {
+    const lines = readMoveLines(name);
+    const done = new Set(lines.filter((m) => m.told).map((m) => m.told));
+    for (const m of lines)
+      if (m.id && m.notice && !done.has(m.id) && now() - (Date.parse(m.at) || 0) < 86_400_000)
+        if (await sendNotice(m.notice)) told(name, m.id);
   };
   /**
    * One pass over every rig with backups. An owner gone (its seat exited, failed or detached, not stopped by the person) for GONE_MS with
@@ -723,7 +733,6 @@ export function createRigArchitect({
     }
   }
   async function watchOnce() {
-    await resendNotices();
     let names;
     try {
       names = fs
@@ -735,6 +744,7 @@ export function createRigArchitect({
     }
     // Every rig: each costs only a read of its own files until it has a watch or backups, and a cut-off would miss later rigs for good.
     for (const name of names) {
+      await resendNotices(name);
       const pairs = backupsOf(name);
       if (!pairs.length) continue;
       const live = await liveTeam(name, { run: rig });
@@ -794,18 +804,19 @@ export function createRigArchitect({
           holdUntil.set(owner, now() + FAIL_RETRY_MS);
           if (saidFail.has(owner)) return;
           saidFail.add(owner);
-          keepMove(name, {
-            at: new Date(now()).toISOString(),
-            owner,
-            backup,
-            moved: 0,
-            started: false,
-            failed: stage,
-            why,
-            ...extra,
-          });
           const again = `Rig Architect tries again in ${FAIL_RETRY_MS / 60_000} minutes.`;
-          return tellArchitect(
+          return noteMove(
+            name,
+            {
+              at: new Date(now()).toISOString(),
+              owner,
+              backup,
+              moved: 0,
+              started: false,
+              failed: stage,
+              why,
+              ...extra,
+            },
             stage === "start"
               ? `${goneWords}, but its backup couldn't start (${why}), so the work stays with ${who}. ${again}`
               : stage === "none"
@@ -931,15 +942,16 @@ export function createRigArchitect({
         }
         holdUntil.delete(owner);
         saidFail.delete(owner);
-        keepMove(name, {
-          at: new Date(now()).toISOString(),
-          owner,
-          backup,
-          moved: count,
-          started: true,
-          ...(started ? {} : { already: true }),
-        });
-        await tellArchitect(
+        await noteMove(
+          name,
+          {
+            at: new Date(now()).toISOString(),
+            owner,
+            backup,
+            moved: count,
+            started: true,
+            ...(started ? {} : { already: true }),
+          },
           `${reason} ${count} request(s) moved${started ? ", and the backup started" : " to the backup, already running"}.`,
         );
       }
