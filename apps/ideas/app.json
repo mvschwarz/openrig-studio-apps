@@ -1,0 +1,25 @@
+{
+  "manifest_version": 1,
+  "id": "ideas",
+  "name": "Ideas",
+  "summary": "Talk, and your ideas land as cards, joined to the ones they go with.",
+  "readme": "README.md",
+  "category": "studio",
+  "maker": { "name": "OpenRig", "url": "https://openrig.dev" },
+  "surface": {
+    "entry": "app/ideas.html",
+    "path": "/surfaces/ideas.html",
+    "glyph": "✦",
+    "icon": "app-canvas",
+    "hint": "your ideas as cards and a map; the agent beside it joins new ones to old ones"
+  },
+  "calls": {
+    "/api/ideas/board": { "required": true },
+    "/api/ideas/talk": { "required": true },
+    "/api/ideas/change": { "required": true }
+  },
+  "_focus_note": "The page also posts /api/focus and polls /api/drive, which the Studio runtime itself serves, so they aren't listed in calls{}. It names the picked card in the header's crumb, which the drawer shows as \"You're on …\".",
+  "skills": ["skills/ideas"],
+  "vendor": ["ideas", "theme16", "kit"],
+  "provider": { "package": "@openrig/studio-ideas", "required": true }
+}
