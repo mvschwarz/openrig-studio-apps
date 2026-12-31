@@ -129,7 +129,7 @@ function fixture(onAccepted, options = {}) {
     } else if (p === "/api/transport/send") {
       sent.push({ body: JSON.parse(init.body), headers: init.headers });
       if (sendUnknown) throw new Error("lost answer");
-      body = { ok: true, outcome: "dispatched" };
+      body = options.sendAnswer ?? { ok: true, outcome: "dispatched" };
     } else if (options.extraApi) {
       const x = options.extraApi(p, u, nodes);
       if (x instanceof Response) return x;
@@ -2426,4 +2426,42 @@ test("earlier: the newest 256 KiB first, widened to 1 MiB only when it holds too
   const k2 = (await s.api.handle(s.req, "roster"))[1].defaults["*"];
   assert.equal((await s.api.handle(s.req, k2 + "/earlier/01SESSIONOLD"))[0], 200);
   assert.deepEqual(sinces, [0]);
+});
+
+
+test("replayed held sends keep the real sender and pending identity; non-replayed holds do not", async () => {
+  for (const code of ["draft_input_busy", "draft_input_changed", "draft_input_unknown", "draft_held_behind_earlier", "typing_guard_enabled"]) {
+    const log = createSendLog();
+    const f = fixture(null, { sendAnswer: { ok: true, outcome: "retained", reason: code, outboxIds: ["guard-send-delayed0000"] }, boxChat: { sendLog: log } });
+    const roster = (await f.api.handle(f.req, "roster"))[1], a = roster.groups[0].agents[0];
+    await f.api.handle(f.post, a.key, { text: "Later", request_id: "fixture-delayed-0001", conversation: a.conversation });
+    const entries = log.list(a.seat);
+    assert.equal(entries.length, code === "typing_guard_enabled" ? 0 : 1, code);
+    if (entries.length) {
+      assert.equal(entries[0].heldId, "guard-send-delayed0000");
+      assert.equal(entries[0].by, "reviewer@example.invalid", "an unlinked signed-in person is not the shared caller");
+    }
+  }
+});
+
+test("held attribution waits for confirmed delivery, then binds one stable turn without claiming old or later identical text", () => {
+  const at = (minutes) => new Date(Date.parse("2026-12-31T12:00:00Z") + minutes * 60000).toISOString();
+  const log = createSendLog(null, { now: () => Date.parse(at(70)) });
+  log.record("s@r", { by: "ann@team", conv: "c1", text: "Yes", at: at(0), heldId: "guard-send-delayed0000" });
+  let entries = log.list("s@r");
+  const messages = () => [
+    { id: "before", from: "user", text: "Yes", at: at(-1) },
+    { id: "while-held", from: "user", text: "Yes", at: at(10) },
+    { id: "delivered", from: "user", text: "Yes", at: at(61) },
+    { id: "later", from: "user", text: "Yes", at: at(62) },
+  ];
+  assert.ok(markOwnSends(messages(), entries, "c1").every(m => !m.by), "pending input owns no native turn");
+  entries[0].deliveredAt = at(60);
+  let marked = markOwnSends(messages(), entries, "c1");
+  assert.deepEqual(marked.map(m => m.by), [undefined, undefined, "ann@team", undefined]);
+  assert.equal(entries[0].messageId, "delivered");
+  assert.equal(markOwnSends(messages().slice(-1), entries, "c1")[0].by, undefined, "a window that loses the bound turn cannot reassign a later identical turn");
+  assert.ok(markOwnSends(messages(), entries, "c2").every(m => !m.by), "not another conversation");
+  entries[0].cancelled = true;
+  assert.ok(markOwnSends(messages(), entries, "c1").every(m => !m.by), "Cancel invalidates attribution");
 });
