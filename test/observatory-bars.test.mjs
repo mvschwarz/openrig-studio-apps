@@ -121,7 +121,9 @@ test("half a year week by week: narrow bars take every other label and always th
       { label: "talking about it", cls: "T", points: pts((i) => 0.4 + (i % 5) / 50) },
     ],
   });
-  const xs = [...svg.matchAll(/<text class="obs-bar-value" x="([\d.]+)"/g)].map((m) => +m[1]);
+  const xs = [...svg.matchAll(/<text class="obs-bar-value(?: wide)?" x="([\d.]+)"/g)].map(
+    (m) => +m[1],
+  );
   assert.ok(xs.length >= 13 && xs.length < n, `${xs.length} labels`);
   for (let k = 1; k < xs.length; k++)
     assert.ok(xs[k] - xs[k - 1] > 30, "labels never side by side");

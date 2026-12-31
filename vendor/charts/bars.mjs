@@ -130,13 +130,16 @@ export function barChart(c, { narrow = false, fresh = false } = {}) {
     // label, counted back from the latest, so the latest always has one and no two touch.
     const v0 = vals[0];
     const lastMeasured = c.series[0].points.findLastIndex((p) => !p.future && Number.isFinite(p.v));
+    // A label wider than its bar (a full "100%", or "so far", on a bar of half a year) would lose its edges in the bar's own colour
+    // off the bar: it's drawn in the text colour with a halo instead (charts.css), so it reads on the bar and beside it.
+    const wide = (words, size) => (words.length * size * 0.62 > bw - 2 ? " wide" : "");
     if (bw >= 22 || (bw >= 12 && (lastMeasured - i) % 2 === 0))
       out.push(
-        `<text class="obs-bar-value" x="${+(xAt(i) + bw / 2).toFixed(1)}" y="${+valueY(v0).toFixed(1)}" text-anchor="middle">${pct(v0)}</text>`,
+        `<text class="obs-bar-value${wide(pct(v0), 11)}" x="${+(xAt(i) + bw / 2).toFixed(1)}" y="${+valueY(v0).toFixed(1)}" text-anchor="middle">${pct(v0)}</text>`,
         // The period still filling says so under its number, so a lower bar there never reads as a drop.
         ...(partial
           ? [
-              `<text class="obs-bar-sofar" x="${+(xAt(i) + bw / 2).toFixed(1)}" y="${+(valueY(v0) + 14).toFixed(1)}" text-anchor="middle">so far</text>`,
+              `<text class="obs-bar-sofar${wide("so far", 10)}" x="${+(xAt(i) + bw / 2).toFixed(1)}" y="${+(valueY(v0) + 14).toFixed(1)}" text-anchor="middle">so far</text>`,
             ]
           : []),
       );

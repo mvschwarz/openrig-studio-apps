@@ -282,3 +282,56 @@ test("two lines a view may draw together never share a colour word", async () =>
   for (const [a, b] of together) assert.notEqual(VIEW_COLOURS[a], VIEW_COLOURS[b], `${a} and ${b}`);
   assert.ok(words.length >= 6);
 });
+
+test("a value wider than its bar (a full bar over half a year) still reads: drawn in the text colour with a halo, not the bar's own", async () => {
+  const { barChart } = await import("../vendor/charts/bars.mjs");
+  const from = Date.parse("2026-06-01T00:00:00Z"),
+    WEEK = 7 * 86_400_000;
+  const pts = (last) =>
+    Array.from({ length: 26 }, (_, i) => ({
+      t: from + i * WEEK + WEEK / 2,
+      v: i === 25 ? last : NaN,
+      partial: i === 25,
+    }));
+  const svg = barChart({
+    kind: "bars",
+    title: "x",
+    from,
+    until: from + 26 * WEEK,
+    series: [
+      { label: "doing the work", cls: "W", points: pts(0) },
+      { label: "keeping up", cls: "T", points: pts(1) },
+    ],
+  });
+  assert.match(
+    svg,
+    /<text class="obs-bar-value wide"[^>]*>100%<\/text>/,
+    "the full bar's label is marked wide",
+  );
+  assert.match(svg, /<text class="obs-bar-sofar wide"/, "and so is its 'so far'");
+  for (const sel of [".obs-bar-value.wide", ".obs-bar-sofar.wide"]) {
+    assert.match(rule(sel) ?? "", /fill:\s*var\(--chart-text\)/, `${sel} in the text colour`);
+    assert.match(rule(sel) ?? "", /paint-order:\s*stroke/, `${sel} with a halo`);
+  }
+  // A label that fits its bar stays as it was.
+  const wide = barChart({
+    kind: "bars",
+    title: "x",
+    from,
+    until: from + 4 * WEEK,
+    series: [
+      {
+        label: "a",
+        cls: "W",
+        points: Array.from({ length: 4 }, (_, i) => ({ t: from + i * WEEK + WEEK / 2, v: 0.4 })),
+      },
+      {
+        label: "b",
+        cls: "T",
+        points: Array.from({ length: 4 }, (_, i) => ({ t: from + i * WEEK + WEEK / 2, v: 0.6 })),
+      },
+    ],
+  });
+  assert.match(wide, /<text class="obs-bar-value" /);
+  assert.doesNotMatch(wide, /obs-bar-value wide/);
+});
