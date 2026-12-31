@@ -1,0 +1,8 @@
+{
+  "package": "@openrig/studio-ideas",
+  "run": {
+    "entry": "ideas-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": ["/api/ideas/board", "/api/ideas/talk", "/api/ideas/change"]
+}
