@@ -1203,8 +1203,8 @@ function blankOf(text) {
   return null;
 }
 const holdOf = (r, words = P.section(r.piece, "reply")?.text) => !r.piece.header["target-url"] ? "No link to what it answers (its target-url), so it can't be approved."
-  : !String(words ?? "").trim() ? "The reply is empty."
-  : blankOf(words) ? `It has a blank to fill, ${blankOf(words)}, so it can't be approved as it is.` : null;
+  : !String(words ?? "").trim() ? "The reply is empty." : null;
+const adviceOf = (words) => { const blank = blankOf(words); return blank ? `Check the possible blank ${blank} before approving.` : null; };
 const replyOf = (r) => P.section(r.piece, "reply")?.text ?? "";
 // The agent's words kept in Proposed by the person's save, only while that save still holds (saved-edit marks the Reply the person
 // saved): a writer that rewrote Reply and left Proposed and saved-edit behind has its words read as its own again, never as the person's.
@@ -1312,11 +1312,11 @@ function laterHtml(later) {
         <div class="acts"><button type="button" class="btn" data-rqback="${esc(r.key)}">Bring back</button></div></div>`; }).join("");
 }
 function replyCard(r, under = null) {
-  const h = r.piece.header, sec = (slug) => P.section(r.piece, slug)?.text ?? "", hold = holdOf(r), send = h.send ? String(h.send) : "";
+  const h = r.piece.header, sec = (slug) => P.section(r.piece, slug)?.text ?? "", hold = holdOf(r), advice = adviceOf(sec("reply")), send = h.send ? String(h.send) : "";
   const read = h["source-read-at"] && !Number.isNaN(Date.parse(h["source-read-at"])) ? `read ${fmt(h["source-read-at"])}` : "";
   const link = (u, t) => (typeof u === "string" && /^https:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : "");
   const agent = esc(P.agentName(r.owner || "the writer")), locked = !!send;
-  const note = sitting.noting === "rewrite" ? `<label class="meta" for="rqnote">What to change (goes to ${agent}, who rewrites it now)</label><textarea id="rqnote"></textarea><p class="meta">Enter sends it back · Esc cancels</p>`
+  const note = sitting.noting === "rewrite" ? `<label class="meta" for="rqnote">What to change (asks ${agent} to rewrite it)</label><textarea id="rqnote"></textarea><p class="meta">Enter sends it back · Esc cancels</p>`
     : sitting.noting === "later" ? `<label class="meta" for="rqnote">Why later? (optional, kept with it)</label><textarea id="rqnote"></textarea><p class="meta">Enter sets it aside · Esc cancels</p>` : "";
   return `<h2>${esc(h["source-author"] ? `${h["source-author"]} asked` : r.title)}</h2>
     <p class="meta">${[esc([P.platformName(h.platform), h.account ? `as ${h.account}` : ""].filter(Boolean).join(" ")), read ? esc(read) : "", link(h["target-url"], "their comment"), link(h["container-url"], "where")].filter(Boolean).join(" · ")}</p>
@@ -1329,8 +1329,9 @@ function replyCard(r, under = null) {
       <p><button type="button" class="btn" data-rqtheirs>Use theirs</button> <button type="button" class="btn" data-rqmine>Keep mine</button></p></div>` : ""}
     ${note}
     ${hold ? `<p class="notice bad" id="rqhold">Held: ${esc(hold)}</p>` : ""}${send ? `<p class="notice">${esc(send === "sending" ? "Sending now." : send === "sent" ? "Sent." : `Send: ${send}.`)}</p>` : ""}
+    <p class="notice" id="rqadvice"${advice ? "" : " hidden"}>${esc(advice || "")}</p>
     <div class="acts rqbar"><button type="button" class="btn primary" data-rq="y"${hold || locked ? " disabled" : ""}>Approve</button><button type="button" class="btn" data-rq="save" disabled>Save</button>
-      <button type="button" class="btn" data-rq="l"${locked ? " disabled" : ""}>Later</button><button type="button" class="btn" data-rq="r"${locked ? " disabled" : ""}>Rewrite</button>${hold && !locked ? `<button type="button" class="btn" data-rq="b">Send back to ${agent}</button>` : ""}${sitting.last ? `<button type="button" class="btn" data-rq="u">Undo</button>` : ""}</div>`;
+      <button type="button" class="btn" data-rq="l"${locked ? " disabled" : ""}>Later</button><button type="button" class="btn" data-rq="r"${locked ? " disabled" : ""}>Rewrite</button>${(hold || advice) && !locked ? `<button type="button" class="btn" data-rq="b">Send back to ${agent}</button>` : ""}${sitting.last ? `<button type="button" class="btn" data-rq="u">Undo</button>` : ""}</div>`;
 }
 // The person's words against the agent's: the agent's are Proposed once a save kept them, else the reply as it was drawn. Nothing when
 // they're the same.
@@ -1365,6 +1366,8 @@ function wireCard(r) {
       const hold = holdOf(r, ed.value), h = $("rqhold");
       if (ok) ok.disabled = !!hold || ed.readOnly;
       if (h) { h.textContent = hold ? `Held: ${hold}` : ""; h.hidden = !hold; }
+      const advice = adviceOf(ed.value), a = $("rqadvice");
+      if (a) { a.textContent = advice || ""; a.hidden = !advice; }
       clearTimeout(diffTimer); diffTimer = setTimeout(() => { const d = $("rqdiff"); if (d) d.innerHTML = replyDiffHtml(r, ed.value); clearOfBar($("rqnote")); }, 150);
     };
     ed.oninput = sync; sync();
@@ -1439,7 +1442,7 @@ function rqKey(k, r) {
   if (k === "e") { const ed = $("rqedit"); if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); } return; }
   if (k === "r" || k === "l" || k === "s") { sitting.noting = k === "r" ? "rewrite" : "later"; repliesView(); return; }
   if (k === "b") {
-    const hold = holdOf(r, $("rqedit")?.value ?? replyOf(r)); if (!hold) return;
+    const words = $("rqedit")?.value ?? replyOf(r), hold = holdOf(r, words) || adviceOf(words); if (!hold) return;
     let base = null; try { base = carried(r); } catch (e) { rqSaid(`Your changes couldn't go with it (${e.message}), so nothing was sent.`, true); return; }
     decide(r, "rewrite", { note: `${hold} Please fix it.`, ...(base ? { base, carried: true } : {}) });
   }
@@ -1488,7 +1491,7 @@ async function decideNow(r, decision, extra) {
   // old decisions doesn't leave it waiting (a card lists exact decision ids; Writing's own send reads the current decision anyway).
   const owner = reported && decision !== "back" ? pieces.find((x) => x.kind === "reply" && batchOf(x) === batch && ownerOk(x)) : null;
   const again = owner ? await tellOwner(owner, `${me} changed the decision on ${r.path} in ${batch} after the batch was reported ready: it's now ${decision}${decision === "approved" || decision === "edited" ? ` (decision ${id})` : ""}. A card made before this lists its old decision; this reply needs its new one.`, "tell it about this reply's new decision") : "";
-  const sent = /was told\.$/.test(told.trim()) ? ` Sent back to ${agent}; it's rewriting it now.` : told;
+  const sent = /was told\.$/.test(told.trim()) ? ` Sent back to ${agent}; it was told to rewrite it.` : told;
   rqSaid(`${decision === "approved" ? "Approved." : decision === "edited" ? "Your words are approved." : decision === "rewrite" ? (sent.trim() || "Sent back.")
     : decision === "later" ? `Set aside for later${extra.carried ? ", with your changes saved" : ""}. It's under Later until you bring it back.` : decision === "back" ? "Brought back: it's waiting again." : "Done."}${done}${again ? ` About this reply's new decision:${again}` : ""}`);
 }

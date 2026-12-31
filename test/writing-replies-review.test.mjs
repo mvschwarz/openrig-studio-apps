@@ -15,7 +15,7 @@ const between = (from, to) => {
 const REPLY = (reply, header = "") =>
   `---\nwriting: reply\nid: r1\ntitle: A reply\nowner: writer@team\nplatform: youtube\nstatus: needs_approval\ntarget-url: https://www.youtube.com/watch?v=V&lc=C\n${header}---\n\n## Their message\nIs it free?\n\n## Reply\n${reply}\n\n## Feedback\n`;
 
-test("blanks: placeholders in brackets, braces or angle brackets are held; indexes, task boxes, footnotes, links and tags aren't", () => {
+test("blanks: placeholders in brackets, braces or angle brackets are detected; indexes, task boxes, footnotes, links and tags aren't", () => {
   const blankOf = new Function(
     `${between("const BLANK_WORD =", "const holdOf =")}; return blankOf;`,
   )();

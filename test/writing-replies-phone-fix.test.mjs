@@ -1,7 +1,7 @@
 // Writing's replies: the words on every card are an edit box. Approve approves the words ON SCREEN (a phone has no ⌘Enter, and a phone's
 // Approve once approved the original and dropped the edit). Save keeps them without deciding, so the person's words show against the
-// agent's; Later sets one aside with a note; Rewrite tells the agent to do it now; a reply with a blank to fill is held, with one tap to
-// send it back. The shipped functions, with their I/O as fixtures.
+// agent's; Later sets one aside with a note; Rewrite asks the agent to do it now; possible blanks are advice, with one tap to
+// send the reply back. The shipped functions, with their I/O as fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -74,28 +74,24 @@ test("Approve approves the words on screen: unchanged as written; changed in one
   assert.match(empty[0][1], /empty, so it wasn't approved/);
 });
 
-test("a reply with a blank to fill, no target or no words is held (never approved), naming the blank; links, footnotes and [sic] aren't blanks", () => {
+test("possible blanks are advice: the person can approve; no target or empty words still stop approval", () => {
   const { c } = run(REPLY("ok"), "ok");
-  const r = (reply, header = "") => ({ piece: Piece.parsePiece(REPLY(reply, { header })) });
-  assert.match(c.holdOf(r("Open at 9, about [X hours] from now.")), /blank to fill, \[X hours\]/);
-  for (const b of ["[time]", "[about 30%]", "[TBD]", "[link]"])
-    assert.match(c.holdOf(r(`See ${b} soon.`)), /blank to fill/, b);
-  for (const ok of [
-    "See [the plans page](https://example.com/plans).",
-    "As noted [1], it is.",
-    'It was "teh" [sic] in the post.',
-  ])
-    assert.equal(c.holdOf(r(ok)), null, ok);
-  assert.match(
-    c.holdOf({ piece: Piece.parsePiece(REPLY("Yes.").replace(/target-url:.*\n/, "")) }),
-    /No link to what it answers/,
-  );
+  const r = (reply) => ({ piece: Piece.parsePiece(REPLY(reply)), owner: "writer@team" });
+  for (const blank of ["[X hours]", "[time]", "[about 30%]", "[TBD]", "[link]"]) {
+    assert.equal(c.holdOf(r(`See ${blank} soon.`)), null, "a possible blank does not refuse the person's approval");
+    assert.equal(c.blankOf(`See ${blank} soon.`), blank, "detection stays available as advice");
+  }
+  for (const ok of ["See [the plans page](https://example.com/plans).", "As noted [1], it is.", 'It was "teh" [sic] in the post.'])
+    assert.equal(c.blankOf(ok), null, ok);
+  assert.match(c.holdOf({ piece: Piece.parsePiece(REPLY("Yes.").replace(/target-url:.*\n/, "")) }), /No link to what it answers/);
   assert.match(c.holdOf(r("Yes."), "   "), /empty/);
-  // Typed over the blank: the words on screen are judged, so Approve works once the blank is filled.
-  assert.equal(c.holdOf(r("about [X hours]"), "about 5 hours"), null);
-  const held = run(REPLY("about [X hours]"), "about [X hours]").calls;
-  assert.equal(held[0][0], "said");
-  assert.match(held[0][1], /Not approved: It has a blank to fill/);
+  assert.deepEqual(run(REPLY("about [X hours]"), "about [X hours]").calls, [["approved", null, null]]);
+  assert.deepEqual(run(REPLY("about 5 hours"), "about [X hours]").calls, [["edited", "about [X hours]", null]]);
+  Object.assign(c, { esc: (v) => String(v ?? ""), fmt: () => "", sitting: { noting: null, last: null }, replyDiffHtml: () => "" });
+  vm.runInContext(between("function replyCard(r, under = null) {", "function replyDiffHtml(r, words) {"), c);
+  const card = c.replyCard(r("about [X hours]"));
+  assert.match(card, /id="rqadvice"[^>]*>[^<]*\[X hours\]/, "the possible blank is visible advice");
+  assert.match(card, /data-rq="y">Approve/, "Approve remains enabled");
 });
 
 test("the card: an edit box, the person's words against the agent's, Save, Later, Rewrite, and a held card's Send back; keys for each", () => {
@@ -141,7 +137,7 @@ test("Rewrite's line is an instruction the agent acts on without asking first, n
     /Its Reply section now has Avery's own edits \(your earlier words are in Proposed\): start from those, and when you save, delete the Proposed section and the saved-edit line\./,
   );
   assert.match(html, /if \(decision === "rewrite"\) rqSaid\(`Sending it back to \$\{agent\}…`\);/);
-  assert.match(html, / Sent back to \$\{agent\}; it's rewriting it now\./);
+  assert.match(html, / Sent back to \$\{agent\}; it was told to rewrite it\./);
 });
 
 test("Later: out of the batch and the queue (later outlasts re-batching), listed with its note and Bring back; the batch closes without it", () => {
@@ -205,7 +201,7 @@ test("on a phone the action bar wraps to a second row when Undo or Send back joi
   );
 });
 
-test("the held notice hides once the box's words hold nothing (no empty red box), and Send back's note says 'can't be approved' once", () => {
+test("the held notice hides when clear; Send back distinguishes a required correction from possible-blank advice", () => {
   assert.match(
     html,
     /if \(h\) \{ h\.textContent = hold \? `Held: \$\{hold\}` : ""; h\.hidden = !hold; \}/,
@@ -215,11 +211,16 @@ test("the held notice hides once the box's words hold nothing (no empty red box)
     html.match(/decide\(r, "rewrite", \{ note: `([^`]*)`, \.\.\./)[1].replace("${hold}", hold);
   const r = (reply, header = "") => ({ piece: Piece.parsePiece(REPLY(reply, { header })) });
   const noTarget = { piece: Piece.parsePiece(REPLY("Yes.").replace(/target-url:.*\n/, "")) };
-  for (const hold of [c.holdOf(noTarget), c.holdOf(r("Open in [X hours]."))]) {
+  for (const hold of [c.holdOf(noTarget)]) {
     const note = noteFor(hold);
     assert.equal(note.match(/can't be approved/g)?.length, 1, note);
     assert.match(note, /Please fix it\.$/);
   }
+  const advice = vm.runInContext('adviceOf("Open in [X hours].")', c);
+  const note = noteFor(advice);
+  assert.match(note, /possible blank \[X hours\]/);
+  assert.doesNotMatch(note, /can't be approved/);
+  assert.match(note, /Please fix it\.$/);
 });
 
 test("a finished batch: its owner is told from the decided reply's own batch, and it stays on screen with the next batch one tap away", () => {
