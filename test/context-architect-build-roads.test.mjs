@@ -14,6 +14,7 @@ import {
   MANY_MAX,
   sureMove,
 } from "../providers/studio-context-architect/roads-write.mjs";
+import { ARCHITECT_SEAT, ASK_ROAD } from "../providers/studio-context-architect/architect.mjs";
 
 /** A team whose builder misses four things: a moved file, a guide named without a way in, and two folders nothing leads to. */
 async function setup() {
@@ -258,7 +259,12 @@ test("a Build reads the files as they are now, not a read from a minute ago", ()
   assert.ok(at > 0);
   assert.match(
     server.slice(at, at + 700),
-    /forgetRoads\(JSON\.stringify\(rq\.query\)\)[^]*gaps\(await readRoads\(rq\.query\)\)/,
+    /forgetRoads\(JSON\.stringify\(rq\.query\)\)[^]*gaps\(await readRoads\(rq\.query\), \{ ask: await askOn\(\) \}\)/,
+  );
+  // The architect's list is checked on a store of its own, so its checks never push a person's open review out of theirs.
+  assert.match(
+    server,
+    /const m = v\.ok \? new Proposals\(\)\.proposeMany\(v, kept\.list\.roads\) : v;/,
   );
   // Fresh means both caches: the minute-long read and the shared promise a second reader would get.
   const forget = server.slice(
@@ -555,4 +561,87 @@ test("gain counts one change per line, as Add does: two replacements of one line
   });
   assert.ok(none.ok);
   assert.deepEqual(P.gainOf(v, [none.id, two.id]), P.gainOf(v, [none.id]));
+});
+
+test("while the architect runs, the gaps say how to reach it, once, at the end of the agent's first file; only that exact line needs no file", async () => {
+  const s = await setup();
+  const P = new Proposals();
+  const line = ASK_ROAD(ARCHITECT_SEAT);
+  // Not while it isn't running (the server asks only then).
+  assert.equal(
+    gaps(await s.read()).roads.some((r) => r.kind === "ask"),
+    false,
+  );
+  const g = gaps(await s.read(), { ask: true });
+  const ask = g.roads.find((r) => r.kind === "ask");
+  assert.ok(ask, "the road to the architect is offered");
+  assert.equal(home(ask.file), s.first);
+  assert.equal(ask.text, line);
+  assert.equal(ask.afterLine, null);
+  assert.equal(ask.gained, 0);
+  assert.equal(ask.title, "the architect");
+  // propose takes that exact line, though it leads to no file, and says so; it brings nothing.
+  const p = P.propose(await s.read(), asked(ask));
+  assert.equal(p.ok, true);
+  assert.equal(p.ask, true);
+  assert.equal(p.gained, 0);
+  // Any other line that leads to no file is still refused.
+  const other = P.propose(await s.read(), {
+    file: s.first,
+    afterLine: null,
+    text: `- Ask someone: \`rig send ${ARCHITECT_SEAT} "hi"\`.`,
+  });
+  assert.equal(other.reason, "no-road");
+  // Weighed with others it adds nothing, and writes once.
+  const many = P.proposeMany(await s.read(), [
+    asked(ask),
+    ...g.roads
+      .filter((r) => r.kind !== "ask")
+      .slice(0, 1)
+      .map(asked),
+  ]);
+  assert.ok(many.roads[0].ok);
+  const a = P.applyMany(many.roads.filter((r) => r.ok).map((r) => r.id));
+  assert.ok(a.written.length >= 1);
+  assert.equal(
+    fs
+      .readFileSync(s.first, "utf8")
+      .split("\n")
+      .filter((l) => l.trim() === line).length,
+    1,
+  );
+  // Its file now names the architect: it isn't offered again.
+  assert.equal(
+    gaps(await s.read(), { ask: true }).roads.some((r) => r.kind === "ask"),
+    false,
+  );
+});
+
+test("the road to the architect goes only where propose takes it: into a startup file really inside the project, and only ever added", async () => {
+  const s = await setup();
+  const P = new Proposals();
+  const line = ASK_ROAD(ARCHITECT_SEAT);
+  const text = fs.readFileSync(s.first, "utf8");
+  // A startup file linked to a file outside the project: not offered (red before: offered, then refused by propose).
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ca-outside-"));
+  fs.writeFileSync(path.join(outside, "CLAUDE.md"), text);
+  fs.rmSync(s.first);
+  fs.symlinkSync(path.join(outside, "CLAUDE.md"), s.first);
+  assert.equal(
+    gaps(await s.read(), { ask: true }).roads.some((r) => r.kind === "ask"),
+    false,
+  );
+  // Linked to a file inside the project: offered, and propose takes it.
+  const inner = path.join(path.dirname(s.first), "..", "..", "docs", "builder-start.md");
+  fs.writeFileSync(inner, text);
+  fs.rmSync(s.first);
+  fs.symlinkSync(inner, s.first);
+  const ask = gaps(await s.read(), { ask: true }).roads.find((r) => r.kind === "ask");
+  assert.ok(ask, "offered into a startup file linked inside the project");
+  assert.equal(P.propose(await s.read(), asked(ask)).ok, true);
+  // In place of another line, it's refused (red before: it replaced a road and said it brought nothing).
+  const over = P.propose(await s.read(), { file: s.first, replaceLine: 3, text: line });
+  assert.equal(over.ok, false);
+  assert.match(over.detail, /added, never put in place of another line/);
+  fs.rmSync(outside, { recursive: true, force: true });
 });

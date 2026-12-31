@@ -11,7 +11,7 @@ import {
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=1e7e7d964a9e270a083866e4314b890b1efb3389fbf82bf1ec76988af8a9e09d";
+} from "/vendor/context-architect/roads-model.mjs?v=4fbddbf49371094d46a1681d24e1b95d774e30d60f888d5c39297fb02d7730ac";
 import {
   areaSvg,
   routeSvg,
@@ -51,7 +51,9 @@ const postJson = async (path, body) => {
     };
   }
 };
-const say = (r) => (r?.reason === "older-core" ? W.older : r?.detail || "That couldn't be read.");
+// An answer's own words: a road verb's detail, or an architect route's why.
+const say = (r) =>
+  r?.reason === "older-core" ? W.older : r?.detail || r?.why || "That couldn't be read.";
 /** How a stop or a sign is named: its library name or its last folder and name, never a whole path. */
 const nameOf = (x) => (x ? shortLabel(x.label ?? x.file) : "");
 /** The width a picture is drawn at: its box's, else the page's (a page still hidden in a Studio frame measures 0), never a guess. */
@@ -186,6 +188,7 @@ async function pick(session) {
   drawTries(s.tries ?? []);
   drawPlaces();
   drawLists();
+  drawArchitect();
   focus();
 }
 
@@ -461,10 +464,104 @@ async function offerRoad(target) {
   if (g.ok) offerChange({ kind: "road", file: g.file, afterLine: g.afterLine, text: g.text });
 }
 
+// ---------------------------------------------------------------- the architect
+
+/** The app's own agent, as the provider last said: whether it runs, its seat, its last walk, and the list it left for the person. */
+const arch = { state: /** @type {any} */ (null), timer: /** @type {any} */ (0) };
+
+/** Read the architect again and draw its card; while it's starting, again in a few seconds. */
+async function readArchitect() {
+  const a = await getJson(`${API}/architect`);
+  arch.state = a;
+  drawArchitect();
+  clearTimeout(arch.timer);
+  if (a.ok && a.state === "starting") arch.timer = setTimeout(readArchitect, 4000);
+}
+
+/** The architect's card: Start (the person's click), its state and how any agent asks it, Look now, and its list. */
+function drawArchitect() {
+  const el = $("road-architect");
+  const a = arch.state;
+  if (!el) return;
+  if (!a || !a.ok) {
+    el.innerHTML = a ? `<p class="muted">${esc(say(a))}</p>` : "";
+    return;
+  }
+  const said = `<span id="arch-said" class="muted" aria-live="polite"></span>`;
+  const head =
+    a.state === "running"
+      ? `<p><strong>${esc(W.archRunning)}</strong> ${esc(a.needs ? W.archNeeds[a.needs] : W.archAsk(a.seat))}</p>${a.last ? `<p class="muted">${esc(W.archLast(a.last.line))}</p>` : ""}<p><button class="ca-btn" id="arch-look" type="button">${esc(W.archLook)}</button> ${said}</p>`
+      : a.state === "starting"
+        ? `<p class="muted">${esc(W.archStarting)}</p>`
+        : `<p>${esc(a.failed ? W.archFailed(a.failed.why) : a.state === "stopped" ? W.archStopped : W.archAbsent)}</p><p><button class="ca-go" id="arch-start" type="button">${esc(W.archStart)}</button> ${said}</p>`;
+  // Its lists, one per agent: this agent's to review here, and the others' (up to five) to open.
+  const lists = Array.isArray(a.lists) ? a.lists : [];
+  const mine = lists.find((l) => l.session === st.agent);
+  const list =
+    (mine
+      ? `<p>${esc(W.archList(mine.roads))} <button class="ca-go" id="arch-review" type="button">${esc(W.archReview)}</button></p>`
+      : "") +
+    lists
+      .filter((l) => l.session !== st.agent)
+      .slice(0, 5)
+      .map(
+        (l) =>
+          `<p class="muted">${esc(W.archListFor(l.roads, String(l.session).split("@")[0]))} <button class="ca-btn arch-open" data-session="${esc(l.session)}" type="button">${esc(W.archOpen)}</button></p>`,
+      )
+      .join("");
+  el.innerHTML =
+    head + list + (a.listsUnread ? `<p class="muted">${esc(W.archListsUnread)}</p>` : "");
+  $("arch-start")?.addEventListener("click", async () => {
+    /** @type {HTMLButtonElement} */ ($("arch-start")).disabled = true;
+    const r = await postJson(`${API}/architect/start`, {});
+    if (!r.ok) {
+      $("arch-said").textContent = say(r);
+      /** @type {HTMLButtonElement} */ ($("arch-start")).disabled = false;
+      return;
+    }
+    readArchitect();
+  });
+  $("arch-look")?.addEventListener("click", async () => {
+    const r = await postJson(`${API}/architect/look`, {});
+    $("arch-said").textContent = !r.ok ? say(r) : r.already ? W.archAlready : W.archAsked;
+  });
+  // The architect's list opens in the same review as any list: checked again now, and written only by the person's Add.
+  // The review remembers which list it opened, so finishing it never clears a newer one sent meanwhile.
+  $("arch-review")?.addEventListener("click", async () => {
+    const agent = st.agent,
+      gen = reviewGen;
+    $("road-architect-said").textContent = "";
+    const g = await getJson(`${API}/architect/list?session=${encodeURIComponent(agent)}`);
+    // The person moved to another agent, or opened another review, while it was read: this list doesn't open over that.
+    if (st.agent !== agent || reviewGen !== gen) return;
+    if (g.ok && g.list?.session === agent)
+      return proposeRoads(g.list.roads, "architect", [], {
+        session: g.list.session,
+        id: g.list.id,
+      });
+    // It couldn't be read, or it's done already (Added or Not now in another tab): said below the card, which reads again.
+    $("road-architect-said").textContent = g.ok ? W.archListGone : say(g);
+    readArchitect();
+  });
+  for (const b of el.querySelectorAll(".arch-open"))
+    b.addEventListener("click", async () => {
+      await pick(/** @type {HTMLElement} */ (b).dataset.session);
+      drawArchitect();
+    });
+}
+
+/** The person is done with the architect's list they reviewed (added, or Not now): that list leaves the card, and a newer one for the
+ *  same agent stays. @param {{ session: string, id: string } | null} from */
+async function architectListDone(from) {
+  if (from) await postJson(`${API}/architect/list/done`, { session: from.session, id: from.id });
+  readArchitect();
+}
+
 // ---------------------------------------------------------------- "Build me the roads"
 
-/** The road list on screen: each road as checked, and who proposed it (this app, or the agent beside it). */
-const many = { roads: /** @type {any[]} */ ([]), by: "app" };
+/** The road list on screen: each road as checked, who proposed it (this app, the agent beside it, or the architect), and for the
+ *  architect's, which of its saved lists it is. */
+const many = { roads: /** @type {any[]} */ ([]), by: "app", from: /** @type {any} */ (null) };
 
 /** An agent's list sent while the person reviews another: kept, said on the open list, and shown once they close it or after Add. */
 let held = /** @type {any} */ (null);
@@ -539,7 +636,7 @@ async function buildRoads() {
 }
 
 /** Check a list of roads and show it for review: every good one ticked, a refused one unticked with why. */
-async function proposeRoads(roads, by, ticks = []) {
+async function proposeRoads(roads, by, ticks = [], from = null) {
   const el = $("road-many");
   const gen = ++reviewGen,
     agent = st.agent;
@@ -550,17 +647,19 @@ async function proposeRoads(roads, by, ticks = []) {
     setReview(`<p>${esc(say(m))}</p>`);
     return m;
   }
-  Object.assign(many, { roads: m.roads, by });
+  Object.assign(many, { roads: m.roads, by, from });
   const item = (r, i) => {
     const where = r.replaceLine
       ? W.manyAt(shortName(r.file), r.replaceLine)
       : W.manyEnd(shortName(r.file), r.afterLine);
     const what = r.ok
-      ? r.gained
-        ? W.manyBrings(r.gained)
-        : r.replaceLine
-          ? W.manyFixes
-          : W.manyBrings(0)
+      ? r.ask
+        ? W.manyAsk
+        : r.gained
+          ? W.manyBrings(r.gained)
+          : r.replaceLine
+            ? W.manyFixes
+            : W.manyBrings(0)
       : say(r);
     return `<li class="ca-many-item${r.ok ? "" : " refused"}"><label><input type="checkbox" data-many="${i}" aria-label="${esc(W.manyBox(where, r.text))}"${r.ok ? (ticks[i] === false || r.tick === false ? "" : " checked") : " disabled"}> ${esc(where)}</label>
       <div class="ca-diff">${r.was ? `<div class="del">- ${esc(r.was)}</div>` : ""}<div class="add">+ ${esc(r.text)}</div></div>
@@ -607,6 +706,7 @@ async function proposeRoads(roads, by, ticks = []) {
   if (!allTicked) weigh();
   $("many-not").addEventListener("click", () => {
     setReview("");
+    if (by === "architect") architectListDone(from);
     showHeld();
   });
   add.addEventListener("click", () => writeRoads(ticked()));
@@ -621,6 +721,8 @@ async function writeRoads(ids) {
   const reachedNow = () =>
     new Set((st.summary?.dots ?? []).filter((d) => d.step !== null).map((d) => d.file));
   const before = reachedNow();
+  // The review this Add is for, as it is now: another may open while the write is on its way, and this one's result is its own.
+  const review = { by: many.by, from: many.from, roads: many.roads, gen: reviewGen };
   const a = await postJson(`${API}/road/apply-many`, { ids });
   // Nothing was written: the list stays as it was, and Add can be pressed again.
   if (!a.ok) {
@@ -628,8 +730,21 @@ async function writeRoads(ids) {
     if (again) again.disabled = false;
     return ($("many-said").textContent = say(a));
   }
+  // Nothing was written (every file changed since, or couldn't be written): the list stays, saved and on screen, with why. Checking it
+  // again (Review, or Build me the roads) proposes it against the files as they are now.
+  if (!a.written.length) {
+    $("many-said").textContent = [
+      W.manyNoneWritten,
+      ...a.refused.map((r) => {
+        const road = review.roads.find((x) => x.id === r.id);
+        return W.manyRefused(shortName(road?.file ?? ""), r.detail);
+      }),
+    ].join(" ");
+    return;
+  }
+  if (review.by === "architect") architectListDone(review.from);
   const refused = a.refused.map((r) => {
-    const road = many.roads.find((x) => x.id === r.id);
+    const road = review.roads.find((x) => x.id === r.id);
     return `<li>${esc(W.manyRefused(shortName(road?.file ?? ""), r.detail))}</li>`;
   });
   const count0 = st.summary?.counts?.reached ?? 0;
@@ -637,13 +752,16 @@ async function writeRoads(ids) {
   const lit = new Set([...reachedNow()].filter((f) => !before.has(f)));
   if (st.summary?.ok) drawPlaces(lit);
   const gained = (st.summary?.counts?.reached ?? count0) - count0;
-  // An earlier Add's result (shown above a kept list) stays, with its own Undo, above this one.
+  // An earlier Add's result (shown above a kept list) stays, with its own Undo, above this one. If another review opened meanwhile,
+  // this result goes on top of it, with its Undo, and that review stays as it is.
   const earlier = [...el.querySelectorAll(".many-done")];
-  el.innerHTML = `<div class="many-done"><p>${esc(W.manyAdded(a.written.length, gained))}${a.batch ? ` <button class="ca-btn many-undo" type="button">${esc(W.undo)}</button>` : ""}${heldButton()}</p>
+  const result = `<div class="many-done"><p>${esc(W.manyAdded(a.written.length, gained))}${a.batch ? ` <button class="ca-btn many-undo" type="button">${esc(W.undo)}</button>` : ""}${heldButton()}</p>
     ${refused.length ? `<ul class="muted">${refused.join("")}</ul>` : ""}<p class="muted done-said" aria-live="polite"></p></div>`;
+  if (reviewGen === review.gen) el.innerHTML = result;
+  else el.insertAdjacentHTML("afterbegin", result);
   // The result keeps its own lines: a list the agent sends later is drawn below it, and an Undo changes only this part.
   const done = /** @type {HTMLElement} */ (el.querySelector(".many-done"));
-  el.prepend(...earlier);
+  if (reviewGen === review.gen) el.prepend(...earlier);
   $("many-next")?.addEventListener("click", showHeld);
   $("road-reach-h").scrollIntoView({ block: "start", behavior: "smooth" });
   // How many of the written roads are in the files an Undo couldn't put back (they stay).
@@ -708,4 +826,9 @@ export function start() {
     if (words && st.agent) ask(words);
   });
   loadAgents();
+  readArchitect();
+  // A list the architect leaves while the page is open shows within half a minute (never while the page is hidden).
+  setInterval(() => {
+    if (!document.hidden) readArchitect();
+  }, 30_000);
 }

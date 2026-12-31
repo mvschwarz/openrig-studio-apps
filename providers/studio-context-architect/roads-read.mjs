@@ -641,7 +641,9 @@ export class Roads {
         label: labelOf(v, s.file),
         title: v.map.dots.get(s.file)?.title ?? null,
         step: s.step,
-        via: s.via ? { line: s.via.line, written: s.via.written, when: s.via.when } : null,
+        via: s.via
+          ? { from: shown(s.via.from), line: s.via.line, written: s.via.written, when: s.via.when }
+          : null,
       })),
       // A shorter sign that names it but gives no way in, nearer the start than the road that works: "the sign is broken; the long
       // way works", never on its own a reason to call the road broken.
