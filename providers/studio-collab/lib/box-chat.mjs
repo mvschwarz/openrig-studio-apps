@@ -449,7 +449,7 @@ export function createSendLog(
       save(seat, load(seat).map(e => {
         const u = e.heldId && updates.find(u => u.heldId === e.heldId && u.sha === e.sha && u.by === e.by && u.conv === e.conv);
         return u ? { ...e, ...(u.deliveredAt ? { deliveredAt: e.deliveredAt ?? u.deliveredAt } : {}),
-          ...(u.messageId ? { messageId: e.messageId ?? u.messageId } : {}), ...(u.cancelled ? { cancelled: true } : {}) } : e;
+          ...(u.cancelled ? { cancelled: true } : {}) } : e;
       }));
     },
     record(seat, entry) {
@@ -477,11 +477,11 @@ const unwrapPaste = (text) => String(text).replace(PASTE_TAG_LINE, "");
  * the send began and within OWN_SEND_WINDOW_MS of it. Each send marks one turn at most, the earliest that fits. A turn typed before the
  * send, in another conversation, or without a time stays unattributed: no guessing. A first send, made before the agent had any
  * conversation (conv null), belongs to the conversation it started, under the same text, time and window rules.
- * Replayed holds require a confirmed delivery receipt and a known conversation; their window starts at deliveredAt, and their first
- * matched stable message id is persisted. A turn timestamped before that receipt, or a first send with no conversation, stays unattributed. */
+ * A held delivery receipt does not identify its native turn. Keep its pending sender in the log for future positive correlation,
+ * but never attach it to a native message from matching text/time, including a legacy inferred messageId. */
 export function markOwnSends(messages, sends, conversation, windowMs = OWN_SEND_WINDOW_MS) {
   const open = sends
-    .filter((e) => (e.conv === conversation || (!e.heldId && e.conv === null)) && typeof e.by === "string" && !e.cancelled && (!e.heldId || Number.isFinite(Date.parse(e.deliveredAt))))
+    .filter((e) => !e.heldId && (e.conv === conversation || e.conv === null) && typeof e.by === "string" && !e.cancelled)
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   for (const m of messages) {
     if (m.from !== "user" || m.kind === "context" || typeof m.at !== "string") continue;
@@ -491,13 +491,11 @@ export function markOwnSends(messages, sends, conversation, windowMs = OWN_SEND_
     const i = open.findIndex(
       (e) =>
         (e.sha === sha || e.sha === bare) &&
-        (e.messageId ? m.native?.messageId === e.messageId :
-          (!e.heldId || typeof m.native?.messageId === "string") && Date.parse(e.deliveredAt ?? e.at) <= t &&
-          t - Date.parse(e.deliveredAt ?? e.at) <= windowMs),
+        Date.parse(e.at) <= t &&
+        t - Date.parse(e.at) <= windowMs,
     );
     if (i >= 0) {
       m.by = open[i].by;
-      if (open[i].heldId && !open[i].messageId) open[i].messageId = m.native.messageId;
       open.splice(i, 1);
     }
   }
@@ -1434,7 +1432,7 @@ export function createBoxChat({
       try {
         const sends = sendLog.list(agent.seat);
         // Reconcile only this conversation's own replayed holds, during its existing read. No extra poller and at most five receipt reads.
-        // The receipt has no native message id: a turn timestamped before confirmation remains unattributed, even if it was this send.
+        // This is delivery/cancellation metadata only: without a delivery-to-native-turn link, held turns stay unattributed.
         await Promise.all(sends.filter(e => e.heldId && !e.cancelled && !e.deliveredAt && e.conv === agent.conversation && e.conv !== null).slice(-5).map(async e => {
           const receipt = await call(`/api/seat/held-messages/${encodeURIComponent(agent.seat)}?id=${encodeURIComponent(e.heldId)}`, {}, 1500).catch(() => null);
           const entry = receipt?.status === 200 ? receipt.body?.entry : null;
