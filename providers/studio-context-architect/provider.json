@@ -19,6 +19,11 @@
     "/api/context-architect/road/suggest",
     "/api/context-architect/road/propose",
     "/api/context-architect/road/apply",
-    "/api/context-architect/road/undo"
+    "/api/context-architect/road/undo",
+    "/api/context-architect/road/gaps",
+    "/api/context-architect/road/propose-many",
+    "/api/context-architect/road/gain",
+    "/api/context-architect/road/apply-many",
+    "/api/context-architect/road/undo-many"
   ]
 }

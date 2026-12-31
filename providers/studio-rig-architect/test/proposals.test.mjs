@@ -1306,6 +1306,19 @@ async function backupRig({ launch = "up", move = "ok" } = {}) {
   };
   const run = async (args, o) => {
     w.seq.push(args.slice(0, 2).join(" "));
+    // As Core 0.8.6 answers: move-work, its dry run too, needs a sender outside a managed seat, and says why in `message`.
+    if (args[0] === "seat" && args[1] === "move-work" && !args.includes("--operator")) {
+      w.asked.push(["refused", ...args]);
+      return {
+        ok: false,
+        answer: {
+          ok: false,
+          code: "actor_required",
+          message:
+            "Sender identity is required; pass --operator <address> when running outside a managed seat.",
+        },
+      };
+    }
     if (args[0] === "queue" && args[1] === "list") {
       w.asked.push(args);
       return { ok: true, value: w.waiting };
@@ -1614,4 +1627,28 @@ test("the chart's marks: an accepted change still in place stays marked however 
     "but it is among the changes still in place, so the chart marks it",
   );
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("the backup's plan names its sender, as Core requires, and a refusal says Core's own reason", async () => {
+  const w = await backupRig();
+  w.qa.sessionStatus = "exited";
+  await w.gone(11);
+  assert.equal(
+    w.asked.filter((x) => x[0] === "refused").length,
+    0,
+    "neither the plan nor the move was refused",
+  );
+  assert.equal(w.count("move-work"), 1, "the move ran");
+  w.done();
+  // A move Core refuses: the card and the architect get its words, not just an exit code.
+  const v = await backupRig();
+  v.dry = () => ({
+    ok: false,
+    answer: { ok: false, code: "seat_busy", message: "The seat is being moved already." },
+  });
+  v.qa.sessionStatus = "exited";
+  await v.gone(11);
+  const m = (await v.a.architect()).moves;
+  assert.equal(m.at(-1).why, "The seat is being moved already.");
+  v.done();
 });

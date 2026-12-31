@@ -775,13 +775,30 @@ export function createRigArchitect({
         };
         // Core's own plan first (a dry run changes nothing): some open rows never move (a fenced transfer, a held wake, a seat's own
         // prompt escalation …), and a backup is started only for work that will.
-        const dry = await rig(["seat", "move-work", owner, "--to", backup, "--dry-run", "--json"], {
-          timeout: 60_000,
-        });
+        // Core wants a sender for the plan as for the move (outside a managed seat it refuses: actor_required).
+        const dry = await rig(
+          [
+            "seat",
+            "move-work",
+            owner,
+            "--to",
+            backup,
+            "--dry-run",
+            "--operator",
+            ARCHITECT_SEAT,
+            "--json",
+          ],
+          { timeout: 60_000 },
+        );
         if (!dry.ok) {
           await fail(
             "move",
-            String(dry.answer?.error ?? dry.detail ?? "the move couldn't be planned"),
+            String(
+              dry.answer?.error ??
+                dry.answer?.message ??
+                dry.detail ??
+                "the move couldn't be planned",
+            ),
           );
           continue;
         }
@@ -810,7 +827,10 @@ export function createRigArchitect({
             up = after.ok && !isOff(after.seats.find((x) => seatAddress(name, x) === backup));
           }
           if (!up) {
-            await fail("start", String(l.answer?.error ?? l.detail ?? "the backup didn't start"));
+            await fail(
+              "start",
+              String(l.answer?.error ?? l.answer?.message ?? l.detail ?? "the backup didn't start"),
+            );
             continue;
           }
           started = true;
@@ -844,7 +864,9 @@ export function createRigArchitect({
         if (!moved.ok) {
           await fail(
             "move",
-            String(moved.answer?.error ?? moved.detail ?? "the move didn't run"),
+            String(
+              moved.answer?.error ?? moved.answer?.message ?? moved.detail ?? "the move didn't run",
+            ),
             started ? { running: true } : {},
           );
           continue;

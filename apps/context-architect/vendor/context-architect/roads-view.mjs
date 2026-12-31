@@ -11,7 +11,7 @@ import {
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=e0daefca705b9677984ea306488d4db3f45dd33d5ce94c6f93e8709598886fcb";
+} from "/vendor/context-architect/roads-model.mjs?v=1e7e7d964a9e270a083866e4314b890b1efb3389fbf82bf1ec76988af8a9e09d";
 import {
   areaSvg,
   routeSvg,
@@ -82,16 +82,25 @@ const walkMode = () => {
   }
 };
 
-/** Tell the Studio (and the agent beside the app) what's on screen. */
-function focus() {
+/** Tell the Studio (and the agent beside the app) what's on screen. @param {Record<string, any>} [extra] */
+function focus(extra = {}) {
   fetch("/api/focus", {
     method: "POST",
     headers: { "content-type": "application/json" },
+    // The Studio keeps only surface, selection, view and note, so everything the agent needs rides inside view.
     body: JSON.stringify({
       surface: "context-architect",
-      view: "roads",
-      agent: st.agent,
-      question: st.question || null,
+      selection: st.agent ? { seat: st.agent } : null,
+      view: {
+        open: "roads",
+        agent: st.agent,
+        question: st.question || null,
+        // While the agent's list is kept for later, every report says so, until it's shown.
+        ...(held ? { roadsHeld: W.manyHeldAgent } : {}),
+        // The missing roads just found, so the agent beside the app can reword them and send its own list (propose-roads).
+        ...extra,
+      },
+      by: "context-architect",
     }),
   }).catch(() => {});
 }
@@ -155,7 +164,13 @@ function clearAnswer() {
 }
 
 async function pick(session) {
-  if (session !== st.agent) st.order = null;
+  if (session !== st.agent) {
+    st.order = null;
+    $("road-many").innerHTML = "";
+    // A list the agent sent for the agent the person just left goes with it: the next focus no longer says it's kept.
+    held = null;
+    reviewGen++;
+  }
   st.agent = session;
   $("road-agent-name").textContent = String(session).split("@")[0];
   clearAnswer();
@@ -446,12 +461,246 @@ async function offerRoad(target) {
   if (g.ok) offerChange({ kind: "road", file: g.file, afterLine: g.afterLine, text: g.text });
 }
 
+// ---------------------------------------------------------------- "Build me the roads"
+
+/** The road list on screen: each road as checked, and who proposed it (this app, or the agent beside it). */
+const many = { roads: /** @type {any[]} */ ([]), by: "app" };
+
+/** An agent's list sent while the person reviews another: kept, said on the open list, and shown once they close it or after Add. */
+let held = /** @type {any} */ (null);
+
+/** The button that shows a kept list, if there is one. */
+const heldButton = () =>
+  held
+    ? ` <button class="ca-btn" id="many-next" type="button">${esc(W.manyHeldShow)}</button>`
+    : "";
+
+/** Show the agent's kept list, now that the person has closed theirs. What they just added stays above it, with its Undo. */
+function showHeld() {
+  const op = held;
+  held = null;
+  if (!op) return;
+  $("many-next")?.remove();
+  focus();
+  const done = [...$("road-many").querySelectorAll(".many-done")];
+  applyRoads(op)
+    .catch((e) => {
+      $("road-many").textContent = e.message;
+    })
+    .then(() => {
+      $("road-many").prepend(...done);
+    });
+}
+
+/** A road from the gaps, as propose takes it (the file under ~ as the provider shows it). @param {any} g */
+const asProposed = (g) => ({
+  file: g.file,
+  afterLine: g.replaceLine ? null : (g.afterLine ?? null),
+  replaceLine: g.replaceLine ?? null,
+  text: g.text,
+  why: g.why,
+});
+
+/** Each review, and each new agent, moves this on: an answer that comes back for an earlier one is dropped, never drawn. */
+let reviewGen = 0;
+/** The review part of the panel: what was there is replaced, but earlier Adds' results (.many-done, each with its own Undo) stay above
+ *  it. @param {string} html */
+function setReview(html) {
+  const el = $("road-many");
+  const done = [...el.querySelectorAll(".many-done")];
+  el.innerHTML = html;
+  el.prepend(...done);
+  return el;
+}
+const STALE = { ok: false, stale: true };
+
+/** Find the roads this agent is missing, check them all, and list them for the person (the agent beside the app sees them in focus). */
+async function buildRoads() {
+  const gen = ++reviewGen,
+    agent = st.agent;
+  setReview(`<p class="muted">${esc(W.manyLooking)}</p>`);
+  const g = await getJson(`${API}/road/gaps?session=${encodeURIComponent(agent ?? "")}`);
+  // Another agent picked, or another list started, meanwhile: this answer is theirs no more.
+  if (gen !== reviewGen || st.agent !== agent) return STALE;
+  if (!g.ok) {
+    setReview(`<p>${esc(say(g))}</p>`);
+    return g;
+  }
+  focus({ gaps: g.roads });
+  if (!g.roads.length) {
+    setReview(`<p>${esc(W.manyNone)}</p>`);
+    return g;
+  }
+  return proposeRoads(
+    g.roads.map(asProposed),
+    "app",
+    g.roads.map((r) => r.tick !== false),
+  );
+}
+
+/** Check a list of roads and show it for review: every good one ticked, a refused one unticked with why. */
+async function proposeRoads(roads, by, ticks = []) {
+  const el = $("road-many");
+  const gen = ++reviewGen,
+    agent = st.agent;
+  setReview(`<p class="muted">${esc(W.manyChecking(roads.length))}</p>`);
+  const m = await postJson(`${API}/road/propose-many`, { read: { session: agent }, roads });
+  if (gen !== reviewGen || st.agent !== agent) return STALE;
+  if (!m.ok) {
+    setReview(`<p>${esc(say(m))}</p>`);
+    return m;
+  }
+  Object.assign(many, { roads: m.roads, by });
+  const item = (r, i) => {
+    const where = r.replaceLine
+      ? W.manyAt(shortName(r.file), r.replaceLine)
+      : W.manyEnd(shortName(r.file), r.afterLine);
+    const what = r.ok
+      ? r.gained
+        ? W.manyBrings(r.gained)
+        : r.replaceLine
+          ? W.manyFixes
+          : W.manyBrings(0)
+      : say(r);
+    return `<li class="ca-many-item${r.ok ? "" : " refused"}"><label><input type="checkbox" data-many="${i}" aria-label="${esc(W.manyBox(where, r.text))}"${r.ok ? (ticks[i] === false || r.tick === false ? "" : " checked") : " disabled"}> ${esc(where)}</label>
+      <div class="ca-diff">${r.was ? `<div class="del">- ${esc(r.was)}</div>` : ""}<div class="add">+ ${esc(r.text)}</div></div>
+      <p class="muted">${r.why ? `${esc(r.why)} · ` : ""}${esc(what)}</p></li>`;
+  };
+  // The headline's gain is for the ticked roads only: the list's own sum counts every good one, so when some start unticked it says how
+  // many until their gain is weighed (weigh, below).
+  const startTicked = m.roads.filter(
+    (r, i) => r.ok && ticks[i] !== false && r.tick !== false,
+  ).length;
+  const allTicked = startTicked === m.roads.filter((r) => r.ok).length;
+  setReview(`<h2>${esc(W.manyTitle)}</h2>
+    <p id="many-line">${esc(allTicked ? W.manyLine(startTicked, m.gained) : W.manyLineCount(startTicked))}</p>
+    <p class="muted">${esc(W.manyBy[by] ?? W.manyBy.app)}</p>
+    <ol class="ca-many">${m.roads.map(item).join("")}</ol>
+    <p><button class="ca-go" id="many-add" type="button"></button> <button class="ca-btn" id="many-not" type="button">${esc(W.buildNot)}</button></p>
+    <p id="many-said" aria-live="polite"></p>
+    <p id="many-held" class="muted" aria-live="polite">${held ? esc(W.manyHeld) : ""}</p>`);
+  const ticked = () =>
+    [...el.querySelectorAll("[data-many]")]
+      .filter((b) => /** @type {HTMLInputElement} */ (b).checked)
+      .map((b) => many.roads[Number(/** @type {HTMLElement} */ (b).dataset.many)].id);
+  const add = /** @type {HTMLButtonElement} */ ($("many-add"));
+  const count = (n) => {
+    add.textContent = W.manyAdd(n);
+    add.disabled = !n;
+  };
+  count(ticked().length);
+  // Unticking (or ticking again) says what the rest would bring. Until that's known the line claims no gain; a late answer for an older
+  // choice, or for a review that's gone, is dropped.
+  let asked = 0;
+  const line = /** @type {HTMLElement} */ ($("many-line"));
+  const weigh = async () => {
+    const ids = ticked();
+    count(ids.length);
+    line.textContent = W.manyLineCount(ids.length);
+    const mine = ++asked;
+    const g = await postJson(`${API}/road/gain`, { read: { session: agent }, ids });
+    if (mine === asked && gen === reviewGen && line.isConnected && g.ok)
+      line.textContent = W.manyLine(ids.length, g.gained);
+  };
+  el.querySelector(".ca-many")?.addEventListener("change", weigh);
+  // Some start unticked (a fix found by a name alone): the first line says what the ticked ones bring, as every later one does.
+  if (!allTicked) weigh();
+  $("many-not").addEventListener("click", () => {
+    setReview("");
+    showHeld();
+  });
+  add.addEventListener("click", () => writeRoads(ticked()));
+  return m;
+}
+
+/** The person's one Accept: write the ticked roads, read the map again, light what's newly on it, and offer one Undo for them all. */
+async function writeRoads(ids) {
+  if (!ids.length) return;
+  const el = $("road-many");
+  /** @type {HTMLButtonElement} */ ($("many-add")).disabled = true;
+  const reachedNow = () =>
+    new Set((st.summary?.dots ?? []).filter((d) => d.step !== null).map((d) => d.file));
+  const before = reachedNow();
+  const a = await postJson(`${API}/road/apply-many`, { ids });
+  // Nothing was written: the list stays as it was, and Add can be pressed again.
+  if (!a.ok) {
+    const again = /** @type {HTMLButtonElement | null} */ ($("many-add"));
+    if (again) again.disabled = false;
+    return ($("many-said").textContent = say(a));
+  }
+  const refused = a.refused.map((r) => {
+    const road = many.roads.find((x) => x.id === r.id);
+    return `<li>${esc(W.manyRefused(shortName(road?.file ?? ""), r.detail))}</li>`;
+  });
+  const count0 = st.summary?.counts?.reached ?? 0;
+  await pick(st.agent);
+  const lit = new Set([...reachedNow()].filter((f) => !before.has(f)));
+  if (st.summary?.ok) drawPlaces(lit);
+  const gained = (st.summary?.counts?.reached ?? count0) - count0;
+  // An earlier Add's result (shown above a kept list) stays, with its own Undo, above this one.
+  const earlier = [...el.querySelectorAll(".many-done")];
+  el.innerHTML = `<div class="many-done"><p>${esc(W.manyAdded(a.written.length, gained))}${a.batch ? ` <button class="ca-btn many-undo" type="button">${esc(W.undo)}</button>` : ""}${heldButton()}</p>
+    ${refused.length ? `<ul class="muted">${refused.join("")}</ul>` : ""}<p class="muted done-said" aria-live="polite"></p></div>`;
+  // The result keeps its own lines: a list the agent sends later is drawn below it, and an Undo changes only this part.
+  const done = /** @type {HTMLElement} */ (el.querySelector(".many-done"));
+  el.prepend(...earlier);
+  $("many-next")?.addEventListener("click", showHeld);
+  $("road-reach-h").scrollIntoView({ block: "start", behavior: "smooth" });
+  // How many of the written roads are in the files an Undo couldn't put back (they stay).
+  const keptRoads = (/** @type {any[]} */ refused) =>
+    a.written.filter((w) => refused.some((r) => r.file === w.file)).length;
+  done.querySelector(".many-undo")?.addEventListener("click", async () => {
+    const u = await postJson(`${API}/road/undo-many`, { batch: a.batch });
+    const said = /** @type {HTMLElement} */ (done.querySelector(".done-said"));
+    if (!u.ok) return (said.textContent = say(u));
+    await pick(st.agent);
+    // "Changed since" only when every file it couldn't put back did change; otherwise (one that can't be written) the plain words.
+    const changedOnly = u.refused.every((r) => r.reason === "changed");
+    done.innerHTML = `<p>${esc(!u.refused.length ? W.manyUndone : changedOnly ? W.manyUndonePart(u.restored.length, u.refused.length, keptRoads(u.refused)) : W.manyUndoneNot(u.restored.length, u.refused.length))}${heldButton()}</p>${u.refused.length ? `<ul class="muted">${u.refused.map((r) => `<li>${esc(W.manyRefused(shortName(r.file), r.detail))}</li>`).join("")}</ul>` : ""}`;
+    $("many-next")?.addEventListener("click", showHeld);
+  });
+}
+
+/**
+ * The agent beside the app, on the Roads view: build-roads {seat} finds the missing roads and lists them; propose-roads {seat, roads:
+ * [{file, afterLine | replaceLine, text, why}]} lists its own (reworded, or fewer). Either way only the person's Add writes.
+ * @param {any} op
+ */
+export async function applyRoads(op) {
+  // A list the person is reviewing isn't replaced under them, nor is a kept one waiting behind Show (with an Add's result and its
+  // Undo above it). The agent's newest list is kept, said on the open list, and shown once they Add or choose Not now; the agent
+  // learns it's kept from what the page tells it (the drive answer carries no reason).
+  if ($("road-many")?.querySelector(".ca-many") || held) {
+    held = op;
+    const said = $("many-held");
+    if (said) said.textContent = W.manyHeld;
+    focus();
+    return;
+  }
+  document.getElementById("tab-roads")?.click();
+  if (op.seat && op.seat !== st.agent) await pick(op.seat);
+  if (!st.agent || !st.summary?.ok)
+    throw new Error(`couldn't read ${op.seat ?? "the agent"}'s roads`);
+  if (op.op === "build-roads") {
+    const r = await buildRoads();
+    if (!r.ok && !r.stale) throw new Error(say(r));
+    return;
+  }
+  if (!Array.isArray(op.roads) || !op.roads.length)
+    throw new Error("propose-roads needs roads: [{ file, afterLine or replaceLine, text, why }]");
+  const m = await proposeRoads(op.roads.map(asProposed), "agent");
+  if (!m.ok && !m.stale) throw new Error(say(m));
+}
+
 export function start() {
   let wasPhone = window.innerWidth < 640;
   window.addEventListener("resize", () => {
     const phone = window.innerWidth < 640;
     if (phone !== wasPhone) st.redraw?.();
     wasPhone = phone;
+  });
+  $("road-many-go").addEventListener("click", () => {
+    if (st.agent) buildRoads();
   });
   $("road-ask").addEventListener("submit", (e) => {
     e.preventDefault();

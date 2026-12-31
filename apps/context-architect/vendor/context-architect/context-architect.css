@@ -543,3 +543,39 @@ dialog label {
   border-radius: 6px;
   padding: 8px 12px;
 }
+
+/* "Build me the roads": the proposed roads, one per row, each with its box, where it goes, the line, and why. */
+.ca-many {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+.ca-many-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.ca-many-item label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+}
+.ca-build .ca-many-item input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex: none;
+}
+.ca-many-item .ca-diff {
+  overflow-wrap: anywhere;
+}
+.ca-many-item p {
+  margin: 4px 0 0 30px;
+}
+.ca-many-item.refused {
+  opacity: 0.7;
+}
+.ca-many-item.refused label {
+  cursor: default;
+}
