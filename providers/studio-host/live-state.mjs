@@ -285,6 +285,7 @@ export async function writeLiveState(outDir, options = {}) {
 // `interval` 0 runs once. `schedule`/`cancel` are the timer, swappable in tests.
 // Only a recent, explicit zero-reader observation can pause collection. Missing,
 // unreadable, legacy, malformed or expired evidence means unknown, not zero.
+// A null reader count also means unknown during runtime startup/reconnect grace.
 // The runtime renews this record on its existing stream heartbeat. If it dies
 // or can neither update nor remove a record, that evidence expires to unknown.
 const PRESENCE_FOR = 60000,

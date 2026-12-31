@@ -95,3 +95,23 @@ test("unchanged content keeps its mtime while the correlated collection time adv
     assert.match(meta.sha256, /^[a-f0-9]{64}$/);
     assert.equal(fs.statSync(stateFile).mtimeMs, before);
   }));
+
+test("unknown reconnect and startup presence keeps collecting with an expired last GET", () =>
+  fixtures(async (f) => {
+    const readAt = Date.now() - 120000;
+    record(f.dir, presence({ readers: 1, lastReadAt: readAt }));
+    await f.scheduled.shift()();
+    assert.equal(f.asked(), 2, "an unchanged page holds a stream");
+    record(f.dir, presence({ readers: null, lastReadAt: readAt }));
+    await f.scheduled.shift()();
+    assert.equal(f.asked(), 3, "a tick before polling fallback continues during reconnect grace");
+    record(f.dir, presence({ readers: 1, lastReadAt: readAt }));
+    await f.scheduled.shift()();
+    assert.equal(f.asked(), 4, "the stream returns without inventing a GET");
+    record(f.dir, presence({ readers: null, lastReadAt: null }));
+    await f.scheduled.shift()();
+    assert.equal(f.asked(), 5, "a replacement runtime has startup grace");
+    record(f.dir, presence());
+    await f.scheduled.shift()();
+    assert.equal(f.asked(), 5, "confirmed quiet after grace still pauses");
+  }));
