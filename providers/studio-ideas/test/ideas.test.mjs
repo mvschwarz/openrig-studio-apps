@@ -194,7 +194,7 @@ test("talk is kept as said and waits for the agent; done-talk says which ideas c
     [t2.id],
   );
   assert.deepEqual(
-    JSON.parse(fs.readFileSync(path.join(root, "sessions", `${t1.id}.json`), "utf8")).ideas,
+    s.board().completedTalks.find((t) => t.id === t1.id).ideas,
     [idea],
     "only ideas on the board",
   );

@@ -272,6 +272,18 @@ test("the map at scale: with many ideas only those that matter now are named (pi
   assert.match(svg, /<\/g><\/svg>$/);
 });
 
+test("every named and quiet map idea has a keyboard-reachable selection link, including after a quiet one is picked", () => {
+  const b = { ideas: [], groups: [], connections: [] };
+  for (let k = 0; k < 20; k++)
+    b.ideas.push({ id: `idea-${k}`, title: `Seed packet ${k}`, saidAt: at(2026, 1, 1) });
+  for (const selected of [null, "idea-3"]) {
+    const svg = mapSvg(b, { now: NOW, selected });
+    const links = [...svg.matchAll(/<a href="#idea:([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(links.length, 20);
+    assert.ok(links.includes("idea-3"));
+  }
+});
+
 test("two linked ideas in one column: a straight road top to bottom, never a loop back through their words", () => {
   const b = {
     drawAt: 0.7,

@@ -257,6 +257,7 @@ export function mapOf(board, { now, selected = null, width = 1400 } = {}) {
     groups: circles,
     nodes: nodes.map((n) => ({
       id: n.id,
+      href: `#idea:${encodeURIComponent(n.id)}`,
       kind: "piece",
       font: "sans",
       label: labelOf(n.i),
@@ -289,7 +290,7 @@ export function mapSvg(board, o) {
   const quiet = m.dots
     .map(
       (d) =>
-        `<circle class="quiet" data-idea="${escAttr(d.id)}" cx="${d.x}" cy="${d.y}" r="3" fill="#8d9088" fill-opacity="0.55"><title>${escAttr(d.title)}</title></circle>`,
+        `<a href="#idea:${encodeURIComponent(d.id)}" aria-label="${escAttr(d.title)}"><circle class="quiet" cx="${d.x}" cy="${d.y}" r="3" fill="#8d9088" fill-opacity="0.55"><title>${escAttr(d.title)}</title></circle></a>`,
     )
     .join("");
   return routeSvg(m).replace(/<\/svg>$/, `<g class="dots">${quiet}</g></svg>`);

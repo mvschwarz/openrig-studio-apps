@@ -23,15 +23,17 @@ Studio's address: `rig ui open --json` (`url`; it opens nothing). Ask again each
 **Change the board through the page.** Studio takes writes only from its own page, so you send your change to the open Ideas page and it
 applies it, as yours: `rig studio drive ideas '{"op":"change","ops":[...],"note":"..."}'`. The ops apply in order, all or none.
 
-- **One change at a time.** The drive channel keeps only the newest op: send one change, wait until the board's `marker` moves (or the
-  talk you marked done stops waiting), then send the next. Put everything for one piece of talk in one change.
+- **One change at a time.** The drive channel keeps only the newest op: send one change and keep the returned drive `marker`.
+  Wait until that exact marker appears as `driveApplied` or in the board's `driveReceipts` before sending the next change. A person
+  changing something else also moves the board's marker; that alone proves nothing about your delivery. Put everything for one piece
+  of talk in one change.
 - **Give each new idea an id** (`"id": "idea-<a few words>"`). Sending the same change again is then safe: an idea already there isn't
   added twice.
-- **Studio's answer ("recorded", "listening") doesn't mean the change landed.** Only the board says so: read it again and look for your
-  ideas, or the talk you marked done no longer waiting.
-- **If it hasn't landed in about ten seconds, the page isn't open.** It lands when the person opens Ideas (the page applies the newest
-  change it hasn't yet). Tell them in a line ("Open Ideas and I'll put these on the board"), and don't send anything else meanwhile: a newer
-  op would take its place.
+- **Studio's answer ("recorded", "listening") doesn't mean the change landed.** Only the board's matching delivery receipt confirms
+  it. Read the resulting ideas too. Talk completion and its cards are committed together; the original session words stay untouched.
+- **If it hasn't landed in about ten seconds, its cause is still unknown.** The page might be closed, reading may have failed, or a
+  change may have been refused. Say "Your change hasn't saved yet. Open Ideas to see its status." Keep the same delivery pending;
+  don't send another change over it. The page retries a failed write and the provider deduplicates it after commit.
 
 What the person has open: `rig studio context ideas` (the picked card is `selection[0]`, `{ kind: "idea", id, title }`). A message they
 send you from the drawer also says which card they're on ("…Apps › Ideas › <card title> open").
@@ -57,6 +59,8 @@ what's there.
 Nothing pushes work to you yet, so watch: run `node <this skill>/wait.mjs` in the background (in Claude Code, `run_in_background`). It
 exits, waking you, when talk is waiting, and prints it. Turn it into ideas (below), then run it again. It exits 2 after an hour of quiet:
 just run it again. With `--since <marker>` it also wakes you when the board changed (the person dragged a card).
+If saved input couldn't all be read, the waiter reports that error instead of calling it quiet. It may return readable talk with a
+warning about another file: process the readable input and surface the warning; never overwrite the unreadable original.
 
 ## When they've talked
 

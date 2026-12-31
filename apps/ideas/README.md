@@ -9,6 +9,10 @@ it draws nothing.
 - **Map:** the same ideas as dots and lines, once you ask how they connect.
 - **Keep or Dismiss** a connection the agent found. A dismissed one stays dismissed.
 
-Your ideas stay on this computer, as plain files in `~/.openrig/ideas/`. Nothing is shared unless you share it.
+Your board and saved words are plain files in `$OPENRIG_HOME/ideas/` (`~/.openrig/ideas/` by default).
+Saved input stays visible while it waits for an agent to turn it into cards. You can always use **Type**.
+
+**Speech recognition:** Talk uses your browser's speech recognition, which may send audio to an online service. Typed input is saved
+directly on this computer. The app does not publish your board or saved words.
 
 Pick the agent that looks after your ideas in Apps (**Agent: … · Change**). It learns how from this app's skill.

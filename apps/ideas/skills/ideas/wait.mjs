@@ -35,7 +35,7 @@ const studio = async () =>
 const get = async (base, path) => {
   try {
     const r = await fetch(`${base}${path}`, { cache: "no-store" });
-    return r.ok ? await r.json() : null;
+    return await r.json();
   } catch {
     return null;
   }
@@ -56,12 +56,18 @@ for (;;) {
       });
   } else {
     const talk = await get(base, "/api/ideas/talk");
-    if (talk?.ok && talk.waiting?.length) out(0, { studio: base, talk: talk.waiting });
+    if (talk?.waiting?.length)
+      out(0, { studio: base, talk: talk.waiting, ...(!talk.ok ? { warning: talk.error } : {}) });
+    if (talk && !talk.ok)
+      out(1, {
+        studio: base,
+        error: talk.error ?? "Saved input couldn't all be read. It isn't quiet.",
+      });
     if (since) {
       const b = await get(base, `/api/ideas/board?since=${encodeURIComponent(since)}`);
       if (b?.ok && b.changed) out(0, { studio: base, changed: true, marker: b.marker });
     }
-    misses = talk ? 0 : misses + 1;
+    misses = talk?.ok ? 0 : misses + 1;
     if (misses >= 5)
       out(1, { error: `Ideas didn't answer at ${base}: is the app installed and on?` });
   }

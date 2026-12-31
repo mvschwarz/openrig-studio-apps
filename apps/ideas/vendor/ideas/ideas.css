@@ -193,6 +193,27 @@ body {
   display: block;
   max-width: none;
 }
+.ib-map a:focus-visible {
+  outline: var(--or-focus);
+  outline-offset: 3px;
+}
+.ib-pending {
+  margin-bottom: var(--or-space-5);
+  color: var(--or-muted);
+}
+.ib-pending h2 {
+  font: 500 var(--or-body-size)/var(--or-body-lh) var(--or-sans);
+}
+.ib-saved-words {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12em;
+  overflow: auto;
+  padding: var(--or-space-3);
+  background: var(--or-panel);
+  border-radius: var(--or-radius-card);
+  color: var(--or-text);
+}
 
 @media (max-width: 640px) {
   .ib {

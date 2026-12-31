@@ -3,7 +3,8 @@
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 //
 // The board lives in <home>/.openrig/ideas/ as plain JSON a person can read: board.json, and sessions/<id>.json for each piece of talk as
-// it was said. Nothing leaves this machine. Routes (all JSON, answered only to this Studio: ../lib/admit.mjs):
+// it was said. These files stay on this machine; the browser's speech recognition may use an online service.
+// Routes (all JSON, answered only to this Studio: ../lib/admit.mjs):
 //   GET  /api/ideas/board[?since=<marker>]   the board: ideas, groups, connections, suggestions, research, views, and the marker
 //   POST /api/ideas/talk {text}              a piece of talk, kept as it was said and waiting for the agent to turn it into ideas
 //   GET  /api/ideas/talk                     the talk still waiting, oldest first (an agent beside the app reads it)
@@ -82,6 +83,31 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
     fs.renameSync(itmp, idx);
   };
   const marker = (b) => `r${b.rev}`;
+  const pending = () => {
+    const completed = new Set((read().completedTalks ?? []).map((s) => s.id));
+    const errors = [],
+      waiting = [];
+    let names;
+    try {
+      names = fs.readdirSync(sessions).filter((n) => /^talk-[0-9a-f]+\.json$/.test(n));
+    } catch (e) {
+      if (e.code !== "ENOENT")
+        errors.push("Saved input couldn't be read from the sessions folder.");
+      names = [];
+    }
+    for (const name of names) {
+      try {
+        const s = JSON.parse(fs.readFileSync(path.join(sessions, name), "utf8"));
+        if (!s || s.id !== name.slice(0, -5) || typeof s.text !== "string")
+          throw new Error("invalid session");
+        if (s.waiting && !completed.has(s.id)) waiting.push(s);
+      } catch {
+        errors.push(`Saved input ${name} couldn't be read. Nothing was changed.`);
+      }
+    }
+    waiting.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    return { waiting, errors, complete: !errors.length };
+  };
 
   return {
     file,
@@ -92,8 +118,14 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
     /** A piece of talk, kept as said; the agent turns it into ideas later (done-talk marks it). */
     talk: (said, by) =>
       serial(() => {
-        const t = longText(said, MAX_TALK);
+        const t = typeof said === "string" ? said.trim() : "";
         if (!t) return { ok: false, status: 400, error: "There's no talk in that: send { text }." };
+        if (t.length > MAX_TALK)
+          return {
+            ok: false,
+            status: 413,
+            error: `Keep each piece of talk to ${MAX_TALK.toLocaleString("en-US")} characters. Your words haven't been shortened.`,
+          };
         fs.mkdirSync(sessions, { recursive: true, mode: 0o700 });
         const s = {
           id: id("talk"),
@@ -111,23 +143,11 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
         write(b);
         return { ok: true, talk: s, marker: marker(b) };
       }),
+    pending,
     waiting: () => {
-      let names;
-      try {
-        names = fs.readdirSync(sessions).filter((n) => /^talk-[0-9a-f]+\.json$/.test(n));
-      } catch {
-        return [];
-      }
-      return names
-        .map((n) => {
-          try {
-            return JSON.parse(fs.readFileSync(path.join(sessions, n), "utf8"));
-          } catch {
-            return null;
-          }
-        })
-        .filter((s) => s?.waiting)
-        .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      const r = pending();
+      if (!r.complete) throw new Error(r.errors.join(" "));
+      return r.waiting;
     },
     change: (ops, by, note, drive) =>
       serial(() => {
@@ -136,6 +156,17 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
         if (ops.length > MAX_OPS)
           return { ok: false, status: 400, error: `At most ${MAX_OPS} ops at once.` };
         const b = read();
+        // The provider, rather than any one page, decides whether this delivery already committed.
+        const delivery = typeof drive === "string" && drive ? drive.slice(0, 120) : null;
+        const receipt = delivery && (b.driveReceipts ?? []).find((r) => r.drive === delivery);
+        if (receipt)
+          return {
+            ok: true,
+            already: true,
+            done: receipt.done,
+            drive: delivery,
+            marker: marker(b),
+          };
         const done = [];
         for (const [i, op] of ops.entries()) {
           const r = apply(b, op, { by, now: now(), sessions });
@@ -151,9 +182,12 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
         b.rev += 1;
         if (note) b.note = { text: text(note, 300), by, at: new Date(now()).toISOString() };
         // The drive marker of the agent's change the page just applied, so a page that opens later doesn't apply it twice.
-        if (typeof drive === "string" && drive) b.driveApplied = drive.slice(0, 120);
+        if (delivery) {
+          b.driveApplied = delivery;
+          (b.driveReceipts ??= []).push({ drive: delivery, done, marker: marker(b) });
+        }
         write(b);
-        return { ok: true, done, marker: marker(b) };
+        return { ok: true, done, marker: marker(b), ...(delivery ? { drive: delivery } : {}) };
       }),
   };
 }
@@ -344,10 +378,15 @@ export function apply(b, op, { by, now, sessions }) {
       } catch {
         return { ok: false, error: `there's no talk ${key}` };
       }
-      s.waiting = false;
-      s.ideas = (Array.isArray(op.ideas) ? op.ideas : []).filter((k) => ideaOf(b, k));
-      s.doneAt = at;
-      fs.writeFileSync(f, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 });
+      if (s?.id !== key || typeof s.text !== "string")
+        return { ok: false, error: `the talk ${key} couldn't be read` };
+      // The original words are immutable. Completion lives beside the cards in the same atomic board commit.
+      const completion = {
+        id: key,
+        ideas: (Array.isArray(op.ideas) ? op.ideas : []).filter((k) => ideaOf(b, k)),
+        doneAt: at,
+      };
+      b.completedTalks = [...(b.completedTalks ?? []).filter((t) => t.id !== key), completion];
       return { ok: true, result: { op: "done-talk", talk: key } };
     }
     case "show-view": {
@@ -407,8 +446,14 @@ export function createServer({ store = createStore() } = {}) {
           return send(res, 200, { ok: true, changed: false, marker: b.marker });
         return send(res, 200, { ok: true, changed: true, ...b, drawAt: DRAW_AT });
       }
-      if (url.pathname === "/api/ideas/talk" && req.method === "GET")
-        return send(res, 200, { ok: true, waiting: store.waiting() });
+      if (url.pathname === "/api/ideas/talk" && req.method === "GET") {
+        const r = store.pending();
+        return send(res, r.complete ? 200 : 503, {
+          ok: r.complete,
+          ...r,
+          ...(!r.complete ? { error: r.errors.join(" ") } : {}),
+        });
+      }
       if (
         (url.pathname === "/api/ideas/talk" || url.pathname === "/api/ideas/change") &&
         req.method === "POST"

@@ -9,6 +9,8 @@ talk, as it was said, in `~/.openrig/ideas/sessions/<id>.json`. The page changes
 `POST /api/ideas/change`, so nothing is lost when two changes meet. The agent beside the app reads the board through Studio and sends its
 changes to the open page as a `change` drive op, which the page applies, marked as the agent's (Studio takes writes only from its page,
 and doesn't carry an agent's requests to an app's verbs yet). `GET /api/ideas/board?since=<marker>` follows the SDK's change signal.
+The board's atomic commit also holds completed-talk records and delivery receipts. Session files retain the original words unchanged;
+pending reads reconcile them with the committed completions. Repeated pages delivering the same drive marker reuse its receipt.
 
 The page posts the picked card as the header's crumb (the drawer's "You're on …" line) and as the focus record, and takes `select`,
 `view` and `refresh` from the drive channel.
