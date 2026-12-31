@@ -51,6 +51,9 @@ test("the architect is one seat, architect-lead@context-architect, an app's own 
     /curl -s http:\/\/127\.0\.0\.1:27021\/api\/context-architect\/teams/,
   );
   assert.equal(walkMessage(null).includes("Studio answers"), false);
+  // Every walk ends with its own report, even on a day it already reported: Look now is held until it does.
+  assert.match(walkMessage(null), /even if you already reported earlier today/);
+  assert.match(walkMessage(null), /fresh POST to \/api\/context-architect\/architect\/report/);
 });
 
 test("the architect's skill names only routes the provider serves, and says it never applies or undoes", () => {
