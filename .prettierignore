@@ -7,9 +7,11 @@ package-lock.json
 apps/files/vendor/marked/
 vendor/kit/icons/
 apps/rig-architect/vendor/rig-architect/graph-canvas.js
-apps/herdr/vendor/herdr/xterm.js
-apps/herdr/vendor/herdr/xterm.css
-apps/herdr/vendor/herdr/term-socket.js
+# Context Architect's route-svg, copied as it is so both apps draw the same dots and lines.
+apps/ideas/vendor/ideas/route-svg.mjs
+apps/terminal/vendor/terminal/xterm.js
+apps/terminal/vendor/terminal/xterm.css
+apps/terminal/vendor/terminal/term-socket.js
 # The HTML pages carry large inline scripts, and several tests read their structure as text.
 *.html
 # The UI kit is a pinned copy of a released kit (vendor/kit/release.json lists each file's sha256): it is never reformatted here.
@@ -18,3 +20,5 @@ apps/content/vendor/codemirror-6.44.3/
 # The Files app's pinned copy of the UI kit and its theme keep the kit's own layout.
 apps/files/vendor/kit/
 apps/files/vendor/theme16/
+# Read by its tests as text, as the pages are.
+apps/terminal/vendor/terminal/core-panes.js

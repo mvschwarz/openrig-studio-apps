@@ -15,6 +15,16 @@ import {
   focusTarget,
   inOrder,
   leadLine,
+  seatName,
+  OVERHEAD_WAITS,
+  TERMINAL_WORK,
+  teamName,
+  workMoved,
+  hasWork,
+  sawWork,
+  outcomesAgainIn,
+  OUTCOMES_SHARE_MS,
+  moveClock,
   outcomesLine,
   pct,
   seatOverheadWords,
@@ -24,7 +34,18 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=96a7ea00b6eb010f878b53e05040e188dc615e444547e63a5a17e758a677f6dd";
+} from "/vendor/observatory/model.mjs?v=f5f830a01098ee517690e9832637daa2bf59e593fba30d6f93d432154eabd027";
+import {
+  readSky,
+  openTeam,
+  followTeam,
+  setTab,
+  openView,
+  removeOpen,
+  hideNames,
+  viewState,
+  drawViews,
+} from "/vendor/observatory/views.mjs?v=c7888ce7ae283a507ef3147279a8757550a03a749e5debeefd14e3f3972b0ca9";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -42,6 +63,15 @@ const st = {
   work: null,
   overhead: null,
   outcomes: null,
+  // This team has had work since the page started showing it (hasWork): from then on it's never offered its first task (leadLine).
+  hadWork: false,
+  // When the work read last moved (a finished read must come after it), the one follow-up read waiting for it, and which showing of a team
+  // this is (an answer for an earlier showing of the same team is dropped).
+  movedAt: 0,
+  againTimer: 0,
+  // The failed-read retries spent on the current move (at most one).
+  againTries: 0,
+  visit: 0,
   seat: null,
   narration: "",
   readAt: 0,
@@ -87,7 +117,11 @@ async function readTeams() {
   const next = st.fixedTeam && names.includes(st.rig) ? st.rig : (names[0] ?? null);
   if (next !== st.rig) {
     st.rig = next;
+    // The views (its ring, any chart) follow the team the page now shows.
+    followTeam(next);
     st.team = st.work = st.overhead = st.outcomes = null;
+    st.hadWork = false;
+    newVisit();
     st.seat = null;
     // What changed is judged within one team: another team's seats share logical ids (orch.lead) but not their history.
     seen.clear();
@@ -95,26 +129,53 @@ async function readTeams() {
   }
   return teams.ok;
 }
-// Each read applies its answer only if the page still shows the team it asked about, so a slow answer never lands on another team.
+// Each read applies its answer only if the page still shows the same showing of the team it asked about, so a slow answer never lands on
+// another team, or on the same team shown again since (A, then B, then A).
 async function readTeam() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/team?${q({ rig })}`);
-  if (st.rig === rig) st.team = keep(st.team, r);
+  // An answer for an earlier showing is dropped, and isn't news for this one: only an applied answer counts as Live.
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.team = keep(st.team, r);
+  st.hadWork ||= hasWork(st.team, st.work);
   return r.ok;
 }
 async function readWork() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/work?${q({ rig })}`);
-  if (st.rig === rig) st.work = keep(st.work, r);
+  if (st.rig !== rig || st.visit !== visit) return false;
+  const before = st.work;
+  st.work = keep(st.work, r);
+  st.hadWork ||= hasWork(st.team, st.work);
+  // Work taken up, handed on or closed: what finished is read now, not at its next 15 s tick.
+  if (workMoved(before, st.work)) {
+    st.movedAt = Date.now();
+    st.againTries = 0;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+    refresh(["outcomes"]);
+  }
   return r.ok;
 }
+// Another team, or the same one shown again: what was waiting for the last showing is dropped.
+function newVisit() {
+  st.visit++;
+  st.movedAt = 0;
+  st.againTries = 0;
+  clearTimeout(st.againTimer);
+  st.againTimer = 0;
+}
 async function readOverhead() {
-  const rig = st.rig;
+  const rig = st.rig,
+    visit = st.visit;
   if (!rig) return;
   const r = await get(`/api/observatory/overhead?${q({ rig, buckets: BUCKETS })}`);
-  if (st.rig === rig) st.overhead = keep(st.overhead, r);
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.overhead = keep(st.overhead, r);
   return r.ok;
 }
 async function readOutcomes() {
@@ -131,8 +192,46 @@ async function readOutcomes() {
       };
     return false;
   }
+  const visit = st.visit,
+    startedAt = Date.now();
   const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
-  if (st.rig === rig) st.outcomes = keep(st.outcomes, r);
+  if (st.rig !== rig || st.visit !== visit) return false;
+  st.outcomes = keep(st.outcomes, r);
+  // Work once seen stays seen for this showing: two answers can land out of order, and an older empty one mustn't offer the first task.
+  st.hadWork ||= sawWork(st.outcomes);
+  // This answer may come from before the work moved (a read already out, or the provider's shared answer): read once more when a read is
+  // sure to be fresh. A refresh skipped because this read was out comes back here, so nothing waits for the next 15 s tick.
+  const clock = moveClock(st.movedAt, startedAt, Date.now());
+  if (clock !== st.movedAt) {
+    // A read that began before the move: its answer is shared from now, so a follow-up timed from the move would get it again.
+    st.movedAt = clock;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+  }
+  // A failed read tries once more after the share window, once per move, armed from this failure: a timer left from earlier would fire into
+  // the provider's cached failure. A retry still waiting to run is armed again from this failure, not spent: only a retry that ran and
+  // failed ends the move's tries (its timer has cleared itself by then). That failure keeps the move; a read that answers fresh clears it.
+  if (!r.ok) {
+    if (st.againTimer) st.againTries = 0;
+    clearTimeout(st.againTimer);
+    st.againTimer = 0;
+  }
+  const again = outcomesAgainIn(
+    st.movedAt,
+    startedAt,
+    Date.now(),
+    OUTCOMES_SHARE_MS,
+    r.ok,
+    st.againTries,
+  );
+  if (!r.ok && again !== null) st.againTries += 1;
+  if (again === null) {
+    if (r.ok) st.movedAt = 0;
+  } else if (!st.againTimer)
+    st.againTimer = setTimeout(() => {
+      st.againTimer = 0;
+      refresh(["outcomes"]);
+    }, again);
   return r.ok;
 }
 
@@ -145,7 +244,7 @@ function drawHead() {
     ? list
         .map(
           (t) =>
-            `<option value="${esc(t.name)}"${t.name === st.rig ? " selected" : ""}>${esc(t.name)}${t.running ? "" : " (stopped)"}</option>`,
+            `<option value="${esc(t.name)}"${t.name === st.rig ? " selected" : ""}>${esc(teamName(t))}${t.running ? "" : " (stopped)"}</option>`,
         )
         .join("")
     : `<option>${st.teams ? (st.teams.ok ? "No teams" : "Couldn't read teams") : "Reading…"}</option>`;
@@ -185,7 +284,7 @@ const glow = (key, now, start = false) => {
 };
 
 function drawLead() {
-  const l = leadLine(st.team, st.outcomes, st.work);
+  const l = leadLine(st.team, st.outcomes, st.work, st.hadWork);
   const lead =
     st.team?.ok && st.team.seats.find((s) => String(s.logicalId).endsWith(".lead"))?.session;
   $("lead").innerHTML = st.team?.ok
@@ -197,6 +296,24 @@ function drawLead() {
         : esc(unreadable(st.teams, "the teams here"));
 }
 
+// Names hidden (a screen share, a film: drive {names: "hidden"}): every agent the page names reads as a letter, the same letter in its
+// row, in the Finished list and in How it's measured, in the rows' own order. Its address isn't put in a tooltip either.
+const hidden = () => viewState().namesHidden === true;
+function hiddenName(logicalId) {
+  const i = st.team?.ok ? inOrder(st.team.seats).findIndex((x) => x.logicalId === logicalId) : -1;
+  if (i < 0) return "An agent";
+  return `Agent ${String.fromCharCode(65 + (i % 26))}${i >= 26 ? Math.floor(i / 26) + 1 : ""}`;
+}
+
+/** Who finished a piece of work, by the same one name as its row (seatName), else its session's name. */
+function byName(session) {
+  const seat = st.team?.ok && st.team.seats.find((x) => x.session === session);
+  if (hidden()) return seat ? hiddenName(seat.logicalId) : "An agent";
+  const kernel = !!(st.teams?.ok && st.teams.teams.find((x) => x.name === st.rig)?.kernel);
+  return seat ? seatName(seat, { kernel }).name : String(session ?? "").split("@")[0];
+}
+/** How many pieces of work the team has finished, as far as the page has read (0 until it has). */
+const finishedCount = () => (st.outcomes?.ok ? st.outcomes.finished.length : 0);
 function drawTiles() {
   const ov = st.overhead;
   if (ov?.ok) {
@@ -212,8 +329,13 @@ function drawTiles() {
              (c) => `<li><b>${esc(pct(c.share))}</b><i class="k-${c.key}"></i>${esc(c.plain)}</li>`,
            )
            .join("")}</ul>
-         <p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""} <button class="obs-link" data-open="method">How it's measured</button></p>
+         ${
+           finishedCount() > 0
+             ? `<p class="obs-headline"><b>${esc(h.value)}</b> coordination overhead${h.young ? " so far" : ""}: coordinating and reading in, out of everything the team spent <button class="obs-link" data-open="method">How it's measured</button></p>
          <p class="obs-note">${esc(h.note)}</p>`
+             : `<p class="obs-note">${esc(OVERHEAD_WAITS)}</p>
+         <p class="obs-note">${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`
+         }`
       : `<p class="obs-note">${esc(h.words)}. ${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`;
   } else
     $("overhead").innerHTML =
@@ -230,7 +352,7 @@ function drawTiles() {
             .map((x) => {
               const isNew = !first && !seen.has(`done ${x.id}`);
               seen.set(`done ${x.id}`, true);
-              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.task ? `${x.task}: ${x.summary}` : x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.task || x.summary || x.id)}</span><small>${esc(String(x.by).split("@")[0])}</small></li>`;
+              return `<li class="${glow(`done ${x.id}`, Date.now(), isNew)}" title="${esc(x.task ? `${x.task}: ${x.summary}` : x.summary)}"><span class="tick" aria-hidden="true">✓</span><span class="what">${esc(x.task || x.summary || x.id)}</span><small>${esc(byName(x.by))}</small></li>`;
             })
             .join("")}</ul>`
         : "") + `<p class="obs-note">${esc(outcomesLine(o))}</p>`;
@@ -251,11 +373,17 @@ function drawSeats() {
   const now = Date.now();
   // A young team's per-agent shares are nearly all reading in: the calls show, the percentages wait for a settled reading.
   const young = st.overhead?.ok && teamHeadline(st.overhead).young;
+  // No overhead percentage, per agent or for the team, until the team has finished something ("100% coordination overhead" reads as nonsense
+  // over a team that has only read in); the split and the calls show from the start.
+  const shares = !young && finishedCount() > 0;
+  const kernel = !!(st.teams?.ok && st.teams.teams.find((x) => x.name === st.rig)?.kernel);
   const at = clock;
   const rows = inOrder(team.seats).map((s) => {
     const o = seatOverheadWords(ovSeats.get(s.logicalId));
     const bars = strip.get(s.logicalId);
-    const [pod, ...rest] = String(s.logicalId).split(".");
+    const { name, pod } = hidden()
+      ? { name: hiddenName(s.logicalId), pod: "" }
+      : seatName(s, { kernel });
     const task = doing(s, st.work);
     const plain = s.runtime === "terminal";
     const waits = s.session && (s.state.kind === "asked" || s.state.kind === "prompt");
@@ -276,10 +404,10 @@ function drawSeats() {
     const started = changed(`state ${s.logicalId}`, s.state.kind) && s.state.kind === "working";
     const tookUp = changed(`task ${s.logicalId}`, task) && !!task;
     return `<div class="obs-row${st.seat === s.logicalId ? " selected" : ""}${plain ? " plain" : ""}${glow(`seat ${s.logicalId}`, now, started || tookUp)}" data-seat="${esc(s.logicalId)}">
-      <div class="obs-who"><div class="obs-name" title="${esc(s.session ?? s.logicalId)}">${esc(rest.join(".") || pod)}${rest.length ? `<small>${esc(pod)}</small>` : ""}</div></div>
+      <div class="obs-who"><div class="obs-name"${hidden() ? "" : ` title="${esc(s.session ?? s.logicalId)}"`}>${esc(name)}${pod ? `<small>${esc(pod)}</small>` : ""}</div></div>
       <div class="obs-now"><div class="obs-state ${esc(s.state.cls)}"><span class="dot ${esc(s.state.cls)}" aria-hidden="true"></span>${waits ? `<a href="/agents/${encodeURIComponent(s.session)}" target="_top" data-focus="agent">${esc(stateWords(s.state, now))}</a>` : esc(stateWords(s.state, now))}</div>${task ? `<div class="obs-task" title="${esc(task)}">${esc(task)}</div>` : ""}</div>
       <div class="obs-stripcell">${stripHtml}</div>
-      <div class="obs-ov">${o.value ? `${young ? "" : `${esc(o.value)} overhead`}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
+      <div class="obs-ov">${o.value ? `${shares ? `${esc(o.value)} overhead` : ""}<small>${esc(o.note)}</small>` : bars ? `<small>${esc(o.note)}</small>` : ""}</div>
     </div>`;
   });
   const axis = series.length
@@ -309,15 +437,26 @@ function drawMethod() {
     A call that only reads or thinks takes the class of the next thing it does. Overhead is coordinating plus reading in, out of everything. It counts cost, not usefulness: coordinating that saves rework still counts.</p>
     <dl><dt>Overhead</dt><dd>${esc(m.headline)}</dd><dt>Unit</dt><dd>${esc(m.unit)}</dd><dt>Weight</dt><dd>${esc(m.weight)}</dd>
     ${CLASSES.map((c) => `<dt><i class="k-${c.key}" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px"></i>${esc(c.plain)}</dt><dd>${esc(c.says)}</dd>`).join("")}</dl>
-    <p class="obs-note">${m.limits.map(esc).join(" ")}</p>
+    <p class="obs-note">${m.limits.map(esc).join(" ")} ${esc(TERMINAL_WORK)}</p>
     <h2 style="margin-top:18px">This reading</h2>
     <p class="obs-note">From each agent's own transcript on this machine, since ${esc(new Date(ov.window.since).toLocaleString())}; read ${esc(new Date(ov.observedAt).toLocaleTimeString())}. Each call is classed from its tools as it is read; only counts and times are kept, and nothing an agent wrote is stored or shown.</p>
     <table><thead><tr><th>Seat</th><th>Calls</th>${CLASSES.map((c) => `<th>${esc(c.plain)}</th>`).join("")}<th>Overhead</th></tr></thead><tbody>${ov.seats
       .map((s) => {
         const o = seatOverheadWords(s);
+        // The overhead read carries ids only: the name comes from the same seat in the team read.
+        const seat = (st.team?.ok && st.team.seats.find((x) => x.logicalId === s.logicalId)) || s;
+        const nm = seatName(seat, {
+          kernel: !!st.teams?.ok && !!st.teams.teams.find((x) => x.name === st.rig)?.kernel,
+        });
+        // The table names a seat with its pod, so two pods' seats of the same name (two leads) stay apart.
+        const who = hidden()
+          ? hiddenName(s.logicalId)
+          : nm.pod
+            ? `${nm.name} · ${nm.pod}`
+            : nm.name;
         return s.shares
-          ? `<tr><td>${esc(s.logicalId)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
-          : `<tr><td>${esc(s.logicalId)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
+          ? `<tr><td>${esc(who)}${s.rough ? " (rough)" : ""}</td><td>${callsOf(s.tally)}</td>${CLASSES.map((c) => `<td>${pct(s.shares[c.key])}</td>`).join("")}<td>${pct(s.shares.overhead)}</td></tr>`
+          : `<tr><td>${esc(who)}</td><td colspan="${CLASSES.length + 2}" style="text-align:left">${esc(o.note)}</td></tr>`;
       })
       .join("")}${
       ov.team.shares
@@ -365,6 +504,7 @@ function draw() {
   drawTiles();
   drawSeats();
   drawNarration();
+  drawViews();
   if ($("method").open) drawMethod();
   refocus(spot);
 }
@@ -388,6 +528,45 @@ function closePanel() {
 document.addEventListener("click", (e) => {
   const open = e.target.closest?.("[data-open]");
   if (open) return openPanel(open.dataset.open);
+  if (e.target.closest?.("[data-remove-view]"))
+    return removeOpen()
+      .then(() => reportFocus())
+      .catch((err) => {
+        st.narration = `Not removed: ${err.message}`;
+        drawNarration();
+        reportFocus();
+      });
+  // The live view: a team's cluster opens it as a ring (and the team's detail below); "Every team" goes back; Now and Charts.
+  const cluster = e.target.closest?.("[data-team]");
+  if (cluster) {
+    const team = cluster.dataset.team;
+    openTeam(team);
+    return showTeam(team).then(() => (draw(), reportFocus()));
+  }
+  if (e.target.closest?.("[data-all]")) {
+    openTeam(null);
+    return reportFocus();
+  }
+  const tab = e.target.closest?.("[data-tab]");
+  if (tab) {
+    setTab(tab.dataset.tab);
+    return reportFocus();
+  }
+  const pick = e.target.closest?.("[data-view]");
+  if (pick) {
+    const id = pick.dataset.view;
+    return openView(id === viewState().view ? null : id, {
+      rig: st.rig,
+      startedAt: started(),
+      toTeam,
+    })
+      .then(() => reportFocus())
+      .catch((err) => {
+        st.narration = `Not shown: ${err.message}`;
+        drawNarration();
+        reportFocus();
+      });
+  }
   const row = e.target.closest?.(".obs-row[data-seat]");
   if (row) {
     st.seat = st.seat === row.dataset.seat ? null : row.dataset.seat;
@@ -401,6 +580,8 @@ async function showTeam(rig) {
   st.rig = rig;
   st.fixedTeam = true;
   st.team = st.work = st.overhead = st.outcomes = null;
+  st.hadWork = false;
+  newVisit();
   seen.clear();
   lit.clear();
   st.seat = null;
@@ -414,7 +595,23 @@ async function showTeam(rig) {
   await landed(readTeam());
 }
 
+/** A view about another team moves the page to that team, as opening the team would, and answers what the view reads it with. Only
+ *  while the open asking is still the person's (`current`): one they've passed by moving on leaves the page where they put it (null). */
+async function toTeam(team, { current = () => true, move = () => openTeam(team) } = {}) {
+  if (!(st.teams?.ok && st.teams.teams.some((t) => t.name === team))) await readTeams();
+  if (!(st.teams?.ok && st.teams.teams.some((t) => t.name === team)))
+    throw new Error(`no team "${team}" here`);
+  if (!current()) return null;
+  // The ring first (the open's own move), then the detail, as the team menu does: a pick the person makes while the detail reads then
+  // moves both, and passes the open.
+  move();
+  if (st.rig !== team) await showTeam(team);
+  return { rig: team, startedAt: started() };
+}
+
 $("team").addEventListener("change", async (e) => {
+  // The ring above and any chart open follow the team picked here, as they do for a team opened from the sky.
+  openTeam(e.target.value, { keepTab: true });
   await showTeam(e.target.value);
   draw();
   reportFocus();
@@ -497,10 +694,24 @@ every(POLL.overhead, ["overhead"]);
 every(POLL.outcomes, ["outcomes"]);
 every(POLL.teams, ["teams"]);
 setInterval(drawHead, 5000);
+// Every team and who is talking to whom, and the saved views: read with the page, then every 15 s.
+const started = () =>
+  (st.teams?.ok
+    ? Date.parse(st.teams.teams.find((t) => t.name === st.rig)?.startedAt ?? "")
+    : NaN) || null;
+setInterval(() => !document.hidden && readSky(), 15000);
+// A team's cluster opened from the keyboard, as from a click.
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-team]")) {
+    e.preventDefault();
+    e.target.closest("[data-team]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  }
+});
 
 // ---------------------------------------------------------------- the agent beside it: drive and focus
 
-/** Apply one drive op: { open: { team?, seat?, panel? }, say? }. Unknown teams or seats say so rather than silently doing nothing. */
+/** Apply one drive op: { open: { team?, seat?, panel? }, all?, tab?, view?, names?, say? }: a team opens as its ring, all: true shows
+ *  every team again, tab "now" or "charts", view opens a view the agent saved (null closes it), names: "hidden" keeps names off. Unknown teams or seats say so rather than silently doing nothing. */
 async function apply(op) {
   const open = op?.open && typeof op.open === "object" ? op.open : {};
   if (typeof open.team === "string" && open.team !== st.rig) {
@@ -512,6 +723,9 @@ async function apply(op) {
     // The person may have picked another team while the seats were read: the op is then out of date, not applied to that team.
     if (st.rig !== open.team) throw new Error(`superseded: the page moved to ${st.rig} meanwhile`);
   }
+  if (typeof open.team === "string") openTeam(open.team);
+  if (op.all === true) openTeam(null);
+  if (op.tab === "now" || op.tab === "charts") setTab(op.tab);
   if (open.seat !== undefined) {
     if (
       open.seat !== null &&
@@ -519,6 +733,18 @@ async function apply(op) {
     )
       throw new Error(`no seat "${open.seat}" in ${st.rig}`);
     st.seat = open.seat;
+  }
+  if (op.names === "hidden" || op.names === "shown") {
+    hideNames(op.names === "hidden");
+    // The whole page, not only the views: the team's rows and Finished name agents too (draw() below redraws them).
+    drawViews();
+  }
+  // A view the agent opens is the one it just made for the person, so it's marked as made just now.
+  if (op.view !== undefined) {
+    if (op.view !== null && typeof op.view !== "string")
+      throw new Error("a view is opened by its id");
+    await openView(op.view, { rig: st.rig, fresh: true, startedAt: started(), toTeam });
+    document.getElementById("views")?.scrollIntoView({ block: "nearest" });
   }
   if (open.panel === "method") openPanel("method");
   else if (open.panel === null) closePanel();
@@ -549,6 +775,10 @@ function reportFocus({ ifChanged = false } = {}) {
     calls: ov ? callsOf(ov.team.tally) : null,
     working: st.team?.ok ? workingLine(st.team.seats).words : null,
     finished: st.outcomes?.ok ? st.outcomes.finished.length : null,
+    ...viewState(),
+    // The page's last refusal (an op it couldn't apply, a view it couldn't draw or remove), so the agent that asked learns why: the drive
+    // answer only says the op was recorded.
+    ...(/^Not (applied|shown|removed): /.test(st.narration) ? { refused: st.narration } : {}),
     // The finished read stops at 500 rows across this machine: a count that may be short says so.
     ...(st.outcomes?.ok && st.outcomes.complete === false ? { finishedCapped: true } : {}),
   };
@@ -572,7 +802,9 @@ window.observatory = {
   // The drive channel starts listening at once, beside the first read, not after it: the SDK's first poll adopts whatever op is already
   // there as "before this page" and never applies it, so on a busy machine (a first round of 5-10 s) an agent's op sent just after
   // the page opened was recorded, acknowledged and then silently never applied.
-  refresh().then(reportFocus);
+  refresh()
+    .then(() => readSky())
+    .then(reportFocus);
   try {
     const { driveSurface } = await import("/signal.js");
     driveSurface({
@@ -583,6 +815,7 @@ window.observatory = {
         } catch (e) {
           st.narration = `Not applied: ${e.message}`;
           drawNarration();
+          reportFocus();
           throw e;
         }
       },

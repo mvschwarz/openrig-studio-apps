@@ -1,14 +1,15 @@
 # Observatory
 
-Watch a team of agents work. Open it right after you start a team and it shows that team, live:
+Watch your agent teams work, and ask the agent beside it for any chart about them.
 
-- **The first line:** the team in a sentence: who's working, who's waiting at a prompt, what's finished.
-- **Each agent:** its state in the same words and colours as Agents (Working, Waiting at a prompt, Needs you, Idle since, Offline),
-  the work it has in hand, and a strip of what its model spend went on over time.
-- **Finished:** work the team closed on the queue, with handoffs between agents counted as steps, not outcomes.
-- **Where the effort goes:** the split between doing the work, reading in (who it is, what it knows, restoring after a restart),
-  coordinating (messages, the queue, replying to each other) and talking with a person. Coordination overhead is reading in plus
-  coordinating.
+- **Now:** every team on this machine at once, each a cluster of dots, one per agent. An agent working now glows; a thin line joins
+  two agents while work passes between them, across teams too. No agent's name or address is drawn, so it's safe on a screen share.
+- **One team:** open a team and it shows as a ring, with the team itself below: the first line (who's working, who's waiting at a
+  prompt, what's finished), each agent in the same words and colours as Agents, the work in hand, **Finished**, and **Where the
+  effort goes** (doing the work, reading in, coordinating, talking with a person; coordination overhead is reading in plus
+  coordinating).
+- **Charts:** the charts the agent made because someone asked. Each is a small saved view: stacked bars over time ("week by week"),
+  one bar per agent, or lines, for the whole team or one agent, over the last hour up to the last 26 weeks.
 
 It reads; it never changes the team.
 
@@ -36,18 +37,27 @@ inside an agent aren't in its transcript, so their spend is on neither side.
 
 An OpenRig without `rig telemetry overhead` says so on the page ("update OpenRig") instead of showing a number.
 
-## Agent drive
+## The agent beside it
 
-An agent beside the page can point the person at something, through the SDK's `/api/drive` with surface `observatory`:
+Observatory brings a skill for the agent the person picks for it in Apps (`skills/answering-in-observatory`): it answers from what's on
+screen, and when there's no chart for a question it writes a view (`scripts/save-view.mjs`, checked against what Observatory can
+measure, saved to `<OpenRig home>/observatory/views/`), opens it, and reads the numbers back. A preference ("one line for keeping up
+with each other") is kept as a short note per person, `<OpenRig home>/observatory/what-<name>-likes.md`, and applied to the next chart. The person can remove a view under it.
+
+It drives the page through the SDK's `/api/drive` with surface `observatory` (`rig studio drive observatory '<op>'`):
 
 ```json
 { "surface": "observatory", "open": { "team": "cafe", "seat": "dev.impl", "panel": "method" }, "say": "This seat spends most on replies." }
 ```
 
-- `open.team`: a team on this machine; `open.seat`: one of its seats by logical id (`null` clears it);
+- `open.team`: a team on this machine (it opens as its ring); `open.seat`: one of its seats by logical id (`null` clears it);
   `open.panel`: `"method"` opens How it's measured, `null` closes it.
-- `say`: a line shown at the top of the page.
-- `refresh: true` reads everything again.
+- `all: true`: every team again. `tab`: `"now"` or `"charts"`.
+- `view`: a saved view's id opens it (marked "Made just now, because you asked"); `null` closes it.
+- `names`: `"hidden"` shows every agent as a letter everywhere on the page; `"shown"` brings names back.
+- `say`: a line shown at the top of the page. `refresh: true` reads everything again.
 
-An unknown team or seat is refused with a reason shown on the page. The page reports what's on screen through `/api/focus`:
-the team, the seat, the open panel, the team's overhead and call count, who's working and how many finished.
+An unknown team, seat or view is refused with a reason on the page, and the reason is in the focus too (`view.refused`), so the agent
+that asked learns why. The page reports what's on screen through `/api/focus`: the tab, every team or one team, the seat, the open
+panel, the team's overhead and call count, who's working, how many finished, and the open chart's first, latest, lowest and highest
+values (`view.chart`).

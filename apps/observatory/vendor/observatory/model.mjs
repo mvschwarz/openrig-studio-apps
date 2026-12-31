@@ -122,8 +122,11 @@ const everyone = (n) => (n === 2 ? "Both agents" : `All ${n} agents`);
  * The page's first line, the team in a sentence or two: who's working, who's waiting on the person, what's finished. A team that is up
  * with nothing to do says so (idle: true), so the page can offer the one next step.
  */
-export function leadLine(team, outcomes, work) {
-  if (!team?.ok) return { words: "", idle: false };
+export function leadLine(team, outcomes, work, hadWork = false) {
+  // Until the seats, the work and what finished have each answered once, the page is still reading: never a passing "Nobody is working
+  // right now." for a moment before the real line.
+  if (!team || !work || !outcomes) return { words: "Reading your team…", idle: false };
+  if (!team.ok) return { words: "", idle: false };
   const w = workingLine(team.seats);
   if (!w.of) return { words: "There are no agents in this team.", idle: false };
   const done = outcomes?.ok ? outcomes.finished.length : null;
@@ -146,12 +149,16 @@ export function leadLine(team, outcomes, work) {
   ).length;
   if (queued && !w.working)
     out.push(`${queued} ${queued === 1 ? "agent has" : "agents have"} work waiting.`);
-  // "Nothing to do" only when every read answered in full: an unread or capped queue isn't an empty one.
+  // "Nothing to do" only when every read answered in full: an unread or capped queue isn't an empty one. And never for a team that has
+  // had work (hadWork: the page saw some, taken or waiting) or has moved work between agents: the finished read comes slower than the seats
+  // and the work, so a team that has just finished can show idle seats and an empty queue for a few seconds before its finished work arrives.
   const idle =
     !w.working &&
     !w.waiting &&
     !queued &&
     done === 0 &&
+    !(outcomes?.handoffs > 0) &&
+    !hadWork &&
     outcomes?.complete !== false &&
     !!work?.ok &&
     !work.capped &&
@@ -164,6 +171,97 @@ export function leadLine(team, outcomes, work) {
   if (!out.length) out.push("Nobody is working right now.");
   if (done) out.push(`${done} piece${done === 1 ? "" : "s"} of work finished.`);
   return { words: out.join(" "), idle: false };
+}
+
+/**
+ * Whether the work read changed what an agent has in hand since the last one: a row taken up, handed on or closed. The page then reads
+ * what finished at once, rather than at its slower schedule, so the first line never says "nothing to do" over work that just finished.
+ */
+export function workMoved(before, after) {
+  if (!before?.ok || !after?.ok) return false;
+  const key = (x) => `${x.seat}\u0000${x.summary}\u0000${x.at ?? ""}`;
+  const a = new Set(before.items.map(key)),
+    b = new Set(after.items.map(key));
+  return a.size !== b.size || [...a].some((k) => !b.has(k));
+}
+
+/** How long the Observatory provider shares one read's answer (observatory-server.mjs once(): a pending read, or a settled one for 2 s). */
+export const OUTCOMES_SHARE_MS = 2000;
+/**
+ * After the work read moved at movedAt: whether the finished read that just landed (sent at startedAt) can predate the move, so the page
+ * must read what finished once more. The provider shares a read's answer for shareMs, and an outcomes read already out when the work moved
+ * answers from before it. Returns null when that read was sent far enough after the move (or nothing moved), else how long to wait until a read
+ * is sure to be fresh. ok false: that read failed, so again after a share window, once per move (tries: the retries already spent).
+ */
+export function outcomesAgainIn(
+  movedAt,
+  startedAt,
+  now,
+  shareMs = OUTCOMES_SHARE_MS,
+  ok = true,
+  tries = 0,
+) {
+  if (!movedAt) return null;
+  // A read that failed answered nothing: the page tries once more after a share window, once per move. A second failure returns null with
+  // nothing armed; the page keeps the move, and the next scheduled read that answers clears it (never a run of retries, a hidden tab's too).
+  if (!ok) return tries > 0 ? null : shareMs + 100;
+  if (startedAt >= movedAt + shareMs) return null;
+  return Math.max(0, movedAt + shareMs + 100 - now);
+}
+
+/**
+ * The move's clock, kept or restarted when a finished read lands: a read that began before the move answers from before it, and the
+ * provider shares that answer for OUTCOMES_SHARE_MS from when it settles (now), so a follow-up must wait from here, not from the move.
+ */
+export const moveClock = (movedAt, startedAt, now) =>
+  movedAt && startedAt < movedAt ? now : movedAt;
+
+/** Whether a finished read shows that work has happened: a handoff between agents, or something finished. Latched by the page for the
+ *  showing, so an older answer that lands later (an empty one) never offers the first task again. */
+export const sawWork = (o) =>
+  !!o?.ok && ((Number(o.handoffs) || 0) > 0 || (o.finished?.length ?? 0) > 0);
+
+/** Where the overhead percentage would be before the team has finished something, and why a team worked only through its terminals
+ *  never shows one (the gate reads finished work from the queue). */
+export const OVERHEAD_WAITS = "Overhead shows once the team finishes work from its queue.";
+export const TERMINAL_WORK =
+  "Work you give an agent by typing into its terminal doesn't count as finished here, so for a team worked only that way the page shows the split, not the overhead line. The table below still shows each share.";
+
+/** Whether these reads show the team with work: an agent has some in hand (the work read), or waiting for it (a seat's pending or assigned). */
+export function hasWork(team, work) {
+  if (work?.ok && work.items.length) return true;
+  return (
+    !!team?.ok &&
+    team.seats.some(
+      (s) =>
+        s.runtime !== "terminal" && ((s.work?.pending || 0) > 0 || (s.work?.assigned || 0) > 0),
+    )
+  );
+}
+
+/**
+ * One name for each thing, everywhere: the team's and each seat's own display name (its spec's label)
+ * when Core passes one; for the kernel, whose spec has none, its names here; otherwise the team's name and the seat's member name (with
+ * its pod beside it). Addresses and ids keep their own spelling.
+ */
+export const KERNEL_NAMES = Object.freeze({
+  team: "Advisor and Operator",
+  seats: Object.freeze({
+    "advisor.lead": "Advisor",
+    "operator.agent": "Operator",
+    "queue.worker": "Queue worker",
+    "operator.human": "You, at the terminal",
+  }),
+});
+export const teamName = (t) =>
+  t?.displayName || (t?.kernel ? KERNEL_NAMES.team : String(t?.name ?? ""));
+/** Returns { name, pod }: pod is "" when the name stands alone. */
+export function seatName(seat, { kernel = false } = {}) {
+  if (seat?.displayName) return { name: seat.displayName, pod: "" };
+  const id = String(seat?.logicalId ?? "");
+  if (kernel && KERNEL_NAMES.seats[id]) return { name: KERNEL_NAMES.seats[id], pod: "" };
+  const [pod, ...rest] = id.split(".");
+  return rest.length ? { name: rest.join("."), pod } : { name: pod, pod: "" };
 }
 
 /** The team as a person reads it: its lead first, then each pod's agents, and plain terminals last. */

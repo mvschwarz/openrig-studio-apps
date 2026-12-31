@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Context Architect</title>
+<!-- Context Architect: the roads an agent can follow from the file it reads first, where they stop, and what each agent was told. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0. -->
+<link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
+<link rel="stylesheet" href="/vendor/context-architect/context-architect.css?v=f77938788385ce7bcc8166260b9446416dbc2f71362d8f7d7d45a4e0e17c540a">
+</head>
+<body>
+<main>
+  <header class="ca-head">
+    <h1>Context Architect</h1>
+    <nav class="ca-tabs" role="tablist">
+      <button role="tab" id="tab-roads" aria-selected="true" aria-controls="roads">Roads</button>
+      <button role="tab" id="tab-told" aria-selected="false" aria-controls="told">What each agent was told</button>
+    </nav>
+  </header>
+  <section id="roads" role="tabpanel" aria-labelledby="tab-roads">
+    <div class="ca-roadbar">
+      <details class="or-menu left ca-pick" id="road-agent"><summary id="road-agent-name" aria-label="Agent">Reading…</summary>
+        <div class="or-menu-panel" id="road-agent-list" role="menu"></div></details>
+      <form id="road-ask" class="ca-ask"><label for="road-q" class="muted">How would it find out</label>
+        <input id="road-q" type="text" placeholder="a piece of knowledge, in a few words" autocomplete="off">
+        <button class="ca-go" type="submit">Ride the road</button></form>
+      <button class="ca-btn" id="road-many-go" type="button">Build me the roads</button>
+    </div>
+    <p id="road-try" class="ca-try"></p>
+    <section id="road-architect" class="ca-architect" aria-live="polite"></section>
+    <p id="road-architect-said" class="muted" aria-live="polite"></p>
+    <p id="road-lead" class="ca-lead" aria-live="polite">Reading your team…</p>
+    <section id="road-many" class="ca-build" aria-live="polite"></section>
+    <h2 id="road-verdict" class="ca-verdict" aria-live="polite" tabindex="-1"></h2>
+    <p id="road-why" class="ca-why"></p>
+    <div id="road-ride" class="ca-ride"></div>
+    <div id="road-quote" class="ca-quote"></div>
+    <div id="road-build" class="ca-build" aria-live="polite"></div>
+    <section class="ca-reach">
+      <h3 id="road-reach-h"></h3>
+      <p id="road-reach-line" class="muted"></p>
+      <div id="road-places" class="ca-places"></div>
+      <details id="road-more" hidden><summary id="road-more-label"></summary><div id="road-places-more" class="ca-places"></div></details>
+    </section>
+    <div class="ca-lists"><details id="road-dark"></details><details id="road-broken"></details><details id="road-unclear"></details></div>
+  </section>
+  <section id="told" role="tabpanel" aria-labelledby="tab-told" hidden>
+  <header class="ca-head">
+    <select id="team" aria-label="Team"><option>Reading…</option></select>
+  </header>
+  <p id="lead" class="ca-lead">Reading your team…</p>
+  <div class="ca-body">
+    <nav class="ca-agents" id="agents" aria-label="The team"></nav>
+    <section class="ca-main" id="main" aria-live="polite"></section>
+  </div>
+  </section>
+</main>
+<dialog id="who" aria-label="Who decides?">
+  <form method="dialog">
+    <p><b>Who decides?</b> It waits for them in Needs you, and their Accept applies it.</p>
+    <div id="who-list"></div>
+    <p><button class="ca-btn" value="ok">Put it in Needs you</button> <button class="ca-btn" value="">Not now</button></p>
+  </form>
+</dialog>
+<script type="module">
+  import { start } from "/vendor/context-architect/roads-view.mjs?v=d83d148f86fa5d3183d9998ac3e6742e5489f94071dc3c16097ebc2be96bd991";
+  const tabs = [["tab-roads", "roads"], ["tab-told", "told"]];
+  for (const [t, p] of tabs) document.getElementById(t).addEventListener("click", () => {
+    for (const [t2, p2] of tabs) { document.getElementById(t2).setAttribute("aria-selected", String(t2 === t)); document.getElementById(p2).hidden = p2 !== p; }
+  });
+  start();
+</script>
+<script type="module" src="/vendor/context-architect/context-architect.mjs?v=1446ab322a1e9411f81a963e22e07f24ae22a99159ceba901f385e06242795be"></script>
+</body>
+</html>

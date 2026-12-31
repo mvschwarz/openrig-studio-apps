@@ -1,0 +1,36 @@
+{
+  "package": "@openrig/studio-context-architect",
+  "run": {
+    "entry": "context-architect-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": [
+    "/api/context-architect/teams",
+    "/api/context-architect/team",
+    "/api/context-architect/seat",
+    "/api/context-architect/repair",
+    "/api/context-architect/people",
+    "/api/context-architect/check",
+    "/api/context-architect/propose",
+    "/api/context-architect/roads",
+    "/api/context-architect/ride",
+    "/api/context-architect/find",
+    "/api/context-architect/ask",
+    "/api/context-architect/road/suggest",
+    "/api/context-architect/road/propose",
+    "/api/context-architect/road/apply",
+    "/api/context-architect/road/undo",
+    "/api/context-architect/road/gaps",
+    "/api/context-architect/road/propose-many",
+    "/api/context-architect/road/gain",
+    "/api/context-architect/road/apply-many",
+    "/api/context-architect/road/undo-many",
+    "/api/context-architect/architect",
+    "/api/context-architect/architect/list",
+    "/api/context-architect/architect/start",
+    "/api/context-architect/architect/look",
+    "/api/context-architect/architect/report",
+    "/api/context-architect/architect/roads",
+    "/api/context-architect/architect/list/done"
+  ]
+}
