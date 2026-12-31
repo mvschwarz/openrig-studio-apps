@@ -1,0 +1,218 @@
+/* Contacts' page, after the kit (kit-app.css): the people, their bars, and today's suggestion. Dark only.
+   Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+   Orange marks the one thing this moment is about: someone gone quiet, and today's suggestion. Never orange for anything else. The lower
+   left stays free of anything that matters. */
+body {
+  margin: 0;
+  background: var(--or-base);
+  color: var(--or-text);
+  font: var(--or-body-size)/var(--or-body-lh) var(--or-sans);
+}
+.ct [hidden] {
+  display: none !important;
+}
+.ct {
+  padding: var(--or-space-5) var(--or-space-6) var(--or-space-8);
+  max-width: 1400px;
+}
+.ct-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--or-space-3) var(--or-space-4);
+  margin-bottom: var(--or-space-5);
+}
+.ct-title {
+  margin: 0;
+  font: 500 32px/40px var(--or-sans);
+}
+.ct-count {
+  color: var(--or-muted);
+}
+.ct-views {
+  display: inline-flex;
+  gap: var(--or-space-1);
+  margin-left: auto;
+  padding: 2px;
+  border-radius: var(--or-radius-control);
+  box-shadow: var(--or-edge);
+}
+.ct-views .or-btn {
+  border-color: transparent;
+  box-shadow: none;
+}
+.ct-views .or-btn[aria-pressed="true"] {
+  background: var(--or-raised);
+  color: var(--or-text);
+}
+.ct-views .or-btn[aria-pressed="false"] {
+  background: transparent;
+  color: var(--or-muted);
+}
+.ct-notice {
+  margin: 0 0 var(--or-space-4);
+  color: var(--or-muted);
+}
+
+/* Today's suggestion: the one orange card. */
+.ct-sug {
+  margin: 0 0 var(--or-space-5);
+  max-width: 640px;
+}
+.ct-sug-why {
+  margin: 0 0 var(--or-space-3);
+}
+.ct-sug-card {
+  padding: var(--or-space-4) var(--or-space-5);
+  border-radius: var(--or-radius-card);
+  background: var(--or-panel);
+  box-shadow: inset 0 0 0 1px var(--or-signal);
+}
+.ct-sug-ask {
+  margin: 0 0 var(--or-space-2);
+  font-weight: 600;
+}
+.ct-sug-draft {
+  margin: 0 0 var(--or-space-4);
+  overflow-wrap: anywhere;
+}
+.ct-sug-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--or-space-2);
+}
+
+/* The people: disc, name and who, the one line, the bar and how long. */
+.ct-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ct-row {
+  display: grid;
+  grid-template-columns: 56px minmax(160px, 1fr) minmax(0, 2fr) minmax(140px, 260px);
+  align-items: center;
+  gap: var(--or-space-4);
+  padding: var(--or-space-4) 0;
+  border-bottom: 1px solid var(--or-line);
+  cursor: pointer;
+}
+.ct-row:focus-visible {
+  outline: var(--or-focus);
+  outline-offset: 2px;
+}
+.ct-row.on .ct-name {
+  color: var(--or-signal);
+}
+.ct-disc {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  font-weight: 600;
+  color: #1b1b1b;
+  background: #e8c98a;
+}
+.ct-disc[data-hue="1"] {
+  background: #d9b39b;
+}
+.ct-disc[data-hue="2"] {
+  background: #a9cf9c;
+}
+.ct-disc[data-hue="3"] {
+  background: #9dbad0;
+}
+.ct-disc[data-hue="4"] {
+  background: #c1a9d8;
+}
+.ct-disc[data-hue="5"] {
+  background: #d3d19a;
+}
+.ct-who {
+  display: grid;
+  min-width: 0;
+}
+.ct-name {
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 26px;
+}
+.ct-sub {
+  color: var(--or-muted);
+}
+.ct-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ct-line.none {
+  color: var(--or-muted);
+}
+.ct-sug-wait {
+  margin: var(--or-space-3) 0 0;
+  color: var(--or-muted);
+  font-size: var(--or-meta-size);
+  line-height: var(--or-meta-lh);
+}
+.ct-when {
+  display: grid;
+  gap: var(--or-space-2);
+}
+.ct-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--or-raised);
+  overflow: hidden;
+}
+.ct-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: #7fbf7f;
+}
+.ct-bar.warn i {
+  background: #d9c06b;
+}
+.ct-bar.quiet i {
+  background: var(--or-signal);
+}
+.ct-since {
+  color: var(--or-muted);
+  font-size: var(--or-meta-size);
+  line-height: var(--or-meta-lh);
+}
+.ct-empty {
+  padding: var(--or-space-5) 0;
+  color: var(--or-muted);
+  max-width: 640px;
+}
+
+/* A phone: the line under the name, the bar under that. */
+@media (max-width: 640px) {
+  .ct {
+    padding: var(--or-space-4) var(--or-space-4) var(--or-space-8);
+  }
+  .ct-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: var(--or-space-2) var(--or-space-3);
+  }
+  .ct-disc {
+    width: 44px;
+    height: 44px;
+    grid-row: span 3;
+    align-self: start;
+  }
+  .ct-line,
+  .ct-when {
+    grid-column: 2;
+  }
+  .ct-views {
+    margin-left: 0;
+  }
+}
+
+/* The suggestion's words in the notice, selected, when the page couldn't copy them. */
+.ct-notice-words {
+  color: var(--or-text);
+}

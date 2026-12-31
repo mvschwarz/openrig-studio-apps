@@ -1,0 +1,8 @@
+{
+  "package": "@openrig/studio-contacts",
+  "run": {
+    "entry": "contacts-server.mjs",
+    "args": ["--port", "{{port}}"]
+  },
+  "verbs": ["/api/contacts/list", "/api/contacts/change"]
+}

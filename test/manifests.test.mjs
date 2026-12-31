@@ -32,6 +32,7 @@ const verbMatches = (declared, wanted) =>
 test("the public set is exactly these apps and providers", () => {
   assert.deepEqual(APPS.map((a) => a.id).sort(), [
     "accounts",
+    "contacts",
     "content",
     "context-architect",
     "files",
@@ -41,6 +42,7 @@ test("the public set is exactly these apps and providers", () => {
     "terminal",
   ]);
   assert.deepEqual(PROVIDERS.map((p) => p.name).sort(), [
+    "studio-contacts",
     "studio-context-architect",
     "studio-hello",
     "studio-host",

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Contacts</title>
+<!-- Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+     The people who matter to you: who's going quiet, the one thing worth knowing about each, and how long it's been. The agent beside the
+     app remembers what you tell it and suggests one thing a day at most, as words you copy; nothing is ever sent from here. -->
+<link rel="stylesheet" href="/vendor/theme16/kit-app.css?v=de4ff16652aa46b898c5011019de6c26cdecc25089744bfcf7b38d420cdc7aaf">
+<link rel="stylesheet" href="/vendor/contacts/contacts.css?v=bf1cd063433f5adbd1426577946238d3b56a9e70c06af716142ac125c42c3b6d">
+</head>
+<body class="or-app">
+<main class="ct">
+  <div class="ct-head">
+    <h1 class="ct-title">Contacts</h1>
+    <span class="ct-count" id="count" role="status"></span>
+    <div class="ct-views" id="views" role="group" aria-label="Show">
+      <button class="or-btn small" type="button" data-view="quiet" aria-pressed="true">Going quiet</button>
+      <button class="or-btn small" type="button" data-view="all" aria-pressed="false">Everyone</button>
+    </div>
+  </div>
+  <p class="ct-notice" id="notice" role="status" hidden></p>
+  <section class="ct-sug" id="sug" aria-label="Today's suggestion" hidden></section>
+  <ul class="ct-list" id="list" aria-label="People"></ul>
+</main>
+<script type="module">
+import { rowsOf, countLine, barOf, sinceWords, lineOf, initials } from "/vendor/contacts/view.mjs?v=7fae8883ff590d2aab1b1c7cf37b4ab3f2ca5d6f45311c9fe99c83c6f81f8a21";
+
+const SURFACE = "contacts";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const state = { list: null, marker: null, view: "quiet", selected: null, why: "", flash: null, busy: false };
+// A short message after something the person (or the agent) did: it outlives the reload that follows the change, and goes after a while.
+// With words, they're shown and selected, so the person can copy them with the keyboard when the page can't.
+function flash(text, words) {
+  const f = { text, words };
+  state.flash = f;
+  setTimeout(() => { if (state.flash === f) { state.flash = null; draw(); } }, words ? 30_000 : 8_000);
+}
+
+async function api(path, init) {
+  try {
+    const res = await fetch(path, { cache: "no-store", ...init });
+    const body = await res.json().catch(() => ({}));
+    return { status: res.status, ...body, ok: res.ok && body.ok !== false };
+  } catch {
+    return { ok: false, status: 0, error: "Studio couldn't be reached." };
+  }
+}
+const change = (ops, extra = {}) => api("/api/contacts/change", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ops, ...extra }) });
+const personOf = (id) => (state.list?.people ?? []).find((p) => p.id === id) ?? null;
+
+// ---- what the agent beside the app sees: the header's crumb (the drawer's "You're on …" line) and the focus record
+let lastHeader = "", lastFocus = "";
+function tell() {
+  const p = personOf(state.selected);
+  const header = JSON.stringify({ t: "header", title: "Contacts", ...(p ? { crumb: p.name } : {}) });
+  if (header !== lastHeader) {
+    lastHeader = header;
+    try { window.parent.postMessage(JSON.parse(header), location.origin); } catch { /* no shell around this page */ }
+  }
+  const focus = JSON.stringify({ surface: SURFACE, selection: p ? [{ kind: "person", id: p.id, title: p.name }] : [], view: { mode: state.view }, by: SURFACE });
+  if (focus !== lastFocus) {
+    lastFocus = focus;
+    fetch("/api/focus", { method: "POST", headers: { "content-type": "application/json" }, body: focus }).catch(() => {});
+  }
+}
+
+function row(p, now) {
+  const bar = barOf(p, now), line = lineOf(p, now);
+  return `<li class="ct-row${p.id === state.selected ? " on" : ""}" data-person="${esc(p.id)}" tabindex="0" aria-current="${p.id === state.selected}">
+    <span class="ct-disc" aria-hidden="true" data-hue="${[...p.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 6}">${esc(initials(p.name))}</span>
+    <span class="ct-who"><b class="ct-name">${esc(p.name)}</b>${p.who ? `<span class="ct-sub">${esc(p.who)}</span>` : ""}</span>
+    <span class="ct-line${line ? "" : " none"}">${esc(line || "Nothing noted yet.")}</span>
+    <span class="ct-when"><span class="ct-bar ${bar.tone}" aria-hidden="true"><i style="width:${Math.round(bar.fill * 100)}%"></i></span><span class="ct-since">${esc(sinceWords(p, now))}</span></span>
+  </li>`;
+}
+function sugCard() {
+  const s = state.list?.suggestion, p = s ? personOf(s.person) : null;
+  if (!s || !p) return "";
+  return `${s.why ? `<p class="ct-sug-why">${esc(s.why)}</p>` : ""}<div class="ct-sug-card"><p class="ct-sug-ask">${esc(s.ask)}</p>
+    <p class="ct-sug-draft">“${esc(s.draft)}”</p>
+    <div class="ct-sug-acts"><button class="or-btn primary" type="button" data-copy="${esc(s.id)}">Copy it</button><button class="or-btn" type="button" data-reword="${esc(s.id)}"${s.reword ? " disabled" : ""}>${s.reword ? "Asked for another…" : "Say it differently"}</button><button class="or-btn quiet" type="button" data-dismiss="${esc(s.id)}">Not now</button></div>${
+      s.reword ? `<p class="ct-sug-wait">The agent beside this app writes another the next time it looks. To hurry it, tell it in <b>Talk to</b>.</p>` : ""}</div>`;
+}
+function draw() {
+  const had = document.activeElement?.closest?.("[data-person]")?.dataset.person ?? null;
+  const l = state.list, now = Date.now();
+  $("count").textContent = l ? countLine(l, now) : "";
+  for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
+  const rows = l ? rowsOf(l, state.view, now) : [];
+  $("list").innerHTML = !l ? "" : rows.length ? rows.map((p) => row(p, now)).join("")
+    : `<li class="ct-empty">${l.people.length ? "No one's going quiet. Everyone you keep up with is in Everyone." : "No one yet. Tell the agent beside this app about the people who matter to you: “June runs the pottery studio; we talk every few weeks.”"}</li>`;
+  const sug = sugCard();
+  $("sug").innerHTML = sug; $("sug").hidden = !sug;
+  const note = $("notice"), msg = state.why || state.flash?.text || "";
+  note.textContent = msg; note.hidden = !msg;
+  if (!state.why && state.flash?.words) {
+    const w = document.createElement("span");
+    w.className = "ct-notice-words";
+    w.textContent = `“${state.flash.words}”`;
+    note.append(" ", w);
+    const range = document.createRange(); range.selectNodeContents(w); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  }
+  if (had) document.querySelector(`[data-person="${CSS.escape(had)}"]`)?.focus();
+  tell();
+}
+
+async function load() {
+  const r = await api(`/api/contacts/list${state.marker ? `?since=${encodeURIComponent(state.marker)}` : ""}`);
+  if (!r.ok) state.why = r.status === 0 ? "Studio couldn't be reached. Your contacts are safe on this machine; this page tries again." : `Your contacts couldn't be read: ${r.error ?? "try again"}`;
+  else {
+    state.why = "";
+    if (r.changed !== false) { state.list = r; if (state.selected && !personOf(state.selected)) state.selected = null; }
+    state.marker = r.marker ?? state.marker;
+  }
+  const key = `${state.marker}|${state.why}`;
+  if (key !== state.drawn) { state.drawn = key; draw(); }
+}
+async function watch() { await load(); setTimeout(watch, document.hidden ? 5000 : 1500); }
+
+// ---- the person: pick a row, switch views, and answer the suggestion (copy the words; ask for others; not now)
+async function answer(id, outcome) {
+  const r = await change([{ op: "answer-suggestion", id, outcome }]);
+  if (!r.ok) flash(r.error ?? "That didn't save.");
+  return load();
+}
+async function copy(words) {
+  try { await navigator.clipboard.writeText(words); return true; } catch { return false; /* no clipboard here: the notice shows the words, selected */ }
+}
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-view],[data-person],[data-copy],[data-reword],[data-dismiss]");
+  if (!t) return;
+  if (t.dataset.view) { state.view = t.dataset.view; return draw(); }
+  if (t.dataset.copy) {
+    const s = state.list?.suggestion;
+    const copied = s ? await copy(s.draft) : false;
+    if (copied) flash("Copied. Send it the way you usually talk to them.");
+    else flash("This page couldn't copy. The words are selected: copy them with your keyboard, then send them the way you usually talk to them.", s?.draft);
+    return answer(t.dataset.copy, "copied");
+  }
+  if (t.dataset.reword) return answer(t.dataset.reword, "reworded");
+  if (t.dataset.dismiss) return answer(t.dataset.dismiss, "dismissed");
+  if (t.dataset.person) { state.selected = state.selected === t.dataset.person ? null : t.dataset.person; draw(); }
+});
+document.addEventListener("keydown", (e) => {
+  const t = e.target.closest?.("[data-person]");
+  if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); t.click(); }
+});
+
+// ---- the agent beside the app: the SDK's drive channel (newest op wins). A change is carried by this page, marked as the agent's (Studio
+// takes writes only from its page); the list remembers the last one it applied, so one sent while the page was closed lands once.
+let driveMarker = null, applied = 0, baseline = true, pollWait = 1000;
+async function pollOnce() {
+  const q = new URLSearchParams({ surface: SURFACE, ...(driveMarker ? { since: driveMarker } : {}), ...(applied ? { applied: String(applied) } : {}) });
+  const r = await api(`/api/drive?${q}`);
+  if (r.ok && r.changed !== false && r.op) {
+    const gen = Number(r.op.gen) || 0;
+    const pendingChange = r.op.op === "change" && state.list && r.marker && state.list.driveApplied !== r.marker;
+    if ((!baseline && gen > applied) || (baseline && pendingChange)) {
+      const op = r.op;
+      if (op.op === "select") {
+        state.selected = personOf(op.person) ? op.person : null;
+        // the agent pointed at someone this view doesn't show: show everyone, so the person sees who it means
+        if (state.selected && state.list && !rowsOf(state.list, state.view, Date.now()).some((p) => p.id === state.selected)) state.view = "all";
+      }
+      if (op.op === "view" && (op.view === "quiet" || op.view === "all")) state.view = op.view;
+      if (op.op === "refresh") await load();
+      if (op.op === "change" && Array.isArray(op.ops)) {
+        const done = await change(op.ops, { note: typeof op.note === "string" ? op.note : undefined, as: "agent", drive: r.marker });
+        if (!done.ok) flash(`The agent's change didn't apply: ${done.error ?? "try again"}`);
+        await load();
+      }
+      draw();
+    }
+    applied = Math.max(applied, gen);
+  }
+  if (r.ok) { driveMarker = r.marker ?? driveMarker; baseline = false; }
+  pollWait = r.status === 404 || r.status === 0 ? 5000 : 1000;
+}
+async function poll() {
+  try { await pollOnce(); } catch (e) { console.error("Contacts: the drive channel", e); }
+  setTimeout(poll, pollWait);
+}
+
+draw();
+watch().then(poll);
+</script>
+</body>
+</html>
