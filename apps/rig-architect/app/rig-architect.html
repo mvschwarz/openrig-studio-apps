@@ -8,7 +8,7 @@
      Design a team of agents from OpenRig's public rigs on a canvas, by talking to an agent beside the app or by picking from the Library,
      then start it on this machine and watch its seats come up. The canvas is the Agents graph (Core's own layout, vendored). -->
 <link rel="stylesheet" href="/vendor/theme16/tokens.css?v=2de20b50f60bf91e2cdcbaea2649c5a2628168eedc5afd3e77509f5ebc407a0a">
-<link rel="stylesheet" href="/vendor/charts/charts.css?v=479b8310f28d40c87b874d47a072441599d5e96e230e824ff4d98a784405a41c">
+<link rel="stylesheet" href="/vendor/charts/charts.css?v=ab4f48b024adb98feb13f213f424838a6d5a15b2cfa5401df7397a2cd9fd434e">
 <style>
   /* Self-contained: the Studio's theme tokens where the page finds them, these values where it doesn't. */
   .or-app { --c-base:var(--or-base, #121212); --c-bg:var(--or-bg, #151513); --c-text:var(--or-text, #ece9e2); --c-muted:var(--or-muted, #a19d94);
@@ -183,7 +183,7 @@
 </section>
 <script type="module">
 import { checkView, viewChart, viewWindow, VIEW_WINDOWS } from "/vendor/charts/view-model.mjs?v=c25d8680a65c7a815927256040148e8e9c2f421311b0272abbd6fde22b4a9b71";
-import { barChart } from "/vendor/charts/bars.mjs?v=0d8342651dd06ea3a48f26e0de0b3f36076f8dc29f7bee52fa30583ab235dc84";
+import { barChart } from "/vendor/charts/bars.mjs?v=6242e7c565fd20ebf601aeb1866dc42a4e33ec6a59ae007e584442e80e7c47ce";
 import { installCanvas } from "/vendor/rig-architect/graph-canvas.js?v=e5c65b7e309bdbeb7cc297606273ead1fb46ac1d0931b99a12a6d0520549deb6";
 import { applyOp, rigTitle, seatName, teamTitle, restartsWhich, KERNEL_WORDS, startsFrom, canvasHtml, cardClass, changeNote, clock, designKey, drawable, headcount, litPods, miniTeam, architectCard, runLine, signIns, starters, stateWord, teamDiff, withCopies, withRemoved, withRuntime, watchable, watchNote, RUNTIME_WORD, runningView } from "/vendor/rig-architect/view.js?v=c3c35ba340cc3a15d5ccb5e0753a3d7f95ceabb2e62f6db49bdd7e74ce11ba3a";
 
