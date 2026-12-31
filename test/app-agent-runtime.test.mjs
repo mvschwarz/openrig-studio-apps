@@ -97,3 +97,24 @@ test("Look now is held while its look hasn't reported, and asks again once it ha
   assert.equal(sent.length, 2);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a look that reports before send acknowledges is already complete", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "app-agent-fast-report-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let sent = 0;
+  const f = running(dir, {
+    rig: async (args) => {
+      if (args[0] === "ps") return { ok: true, value: [{ name: "acme-app", status: "running" }] };
+      if (args[0] !== "send") return { ok: false };
+      sent++;
+      // The recipient can finish while the sender still waits for the CLI's acknowledgement.
+      f.tick(10);
+      f.r.report({ line: "Look complete." });
+      f.tick(10);
+      return { ok: true, value: {} };
+    },
+  });
+  assert.equal((await f.r.look()).ok, true);
+  assert.equal((await f.r.look()).already, undefined);
+  assert.equal(sent, 2, "a completed look must not hold the next click");
+});

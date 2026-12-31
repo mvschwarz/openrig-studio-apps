@@ -421,11 +421,12 @@ export function appAgentRuntime({
         const reportedAt = Date.parse(st.last?.at ?? "") || 0;
         if (now() - lookedAt < LOOK_HELD_MS && reportedAt < lookedAt)
           return { ok: true, status: 200, already: true, needs: st.needs };
+        const askedAt = now();
         const r = await rig(
           ["send", agent.seat, lookMessage(studioOf(null, env.STUDIO_ALLOWED_ORIGINS)), "--json"],
           { timeout: 30_000 },
         );
-        if (r.ok) lookedAt = now();
+        if (r.ok) lookedAt = askedAt;
         return r.ok
           ? { ok: true, status: 200, needs: st.needs }
           : { ok: false, status: 503, why: w.unreachable };

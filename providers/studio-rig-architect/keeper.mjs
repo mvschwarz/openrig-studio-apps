@@ -15,7 +15,7 @@ export const ARCHITECT_SEAT = `architect-lead@${ARCHITECT_RIG}`;
 /** Once a day; the first wake comes a full day after it starts (Look now asks at once). */
 export const DAILY_SECONDS = 86_400;
 export const LOOK_MESSAGE =
-  "Look at the running rigs, as your rig-architect skill says: read each one's signals for the last 7 days, propose only where what happened gives a reason, and report once.";
+  "Look at the running rigs, as your rig-architect skill says: read each one's signals for the last 7 days, propose only where what happened gives a reason, and report once for this look, even if you already reported earlier today. Finish this request with a fresh POST to /api/rig-architect/architect/report.";
 /** The look, with where Studio answers: a conversation that resumed remembers the address it was first told, and Studio's internal
  *  one changes when Studio restarts, so every look says it again (Studio's own address doesn't change). */
 export const lookMessage = (studio) =>
