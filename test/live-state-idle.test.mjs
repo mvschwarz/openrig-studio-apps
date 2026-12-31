@@ -1,5 +1,5 @@
 // The live rig state companion refreshes only while someone is looking (the runtime's .watched mark), and as before with no mark.
-// From the patch in issue #5609. Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,7 +18,15 @@ after(() => scratch.forEach((d) => fs.rmSync(d, { recursive: true, force: true }
 
 const marker = (dir, ageMs) => {
   const f = path.join(dir, ".watched");
-  fs.writeFileSync(f, "");
+  fs.writeFileSync(
+    f,
+    JSON.stringify({
+      version: 1,
+      checkedAt: Date.now(),
+      readers: 0,
+      lastReadAt: ageMs === 0 ? Date.now() : null,
+    }),
+  );
   const t = new Date(Date.now() - ageMs);
   fs.utimesSync(f, t, t);
 };
