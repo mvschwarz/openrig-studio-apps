@@ -74,23 +74,28 @@ export function cleanReport(body, at) {
 /** The most roads one list from the architect carries (as "Build me the roads"). */
 export const LIST_MAX = 60;
 
-/** The most agents the architect keeps a list for at once: past it, the oldest list goes. */
-export const LISTS_MAX = 50;
-
 /**
  * The architect's lists, one per agent: the roads it proposes for that agent, kept as it sent them (never as checked proposals: those
  * don't outlive the provider). The page checks them again when the person opens one, and Add checks once more. A new list for an agent
- * replaces only that agent's; every other agent's list stays until the person is done with it. Each list has its own id, so finishing
- * a review clears only the list that was reviewed, never a newer one sent meanwhile.
+ * replaces only that agent's; every other agent's list stays until the person is done with it, however many agents have one. Each list
+ * has its own id, so finishing a review clears only the list that was reviewed, never a newer one sent meanwhile. A saved file that
+ * can't be read is unknown, not empty: nothing is written over it, and each call says it couldn't be read.
  */
 export function architectLists(dir) {
   const file = path.join(dir, "lists.json");
+  /** -> every agent's list by session; {} when there's no file yet; null when the file is there but can't be read as lists. */
   const read = () => {
+    let text;
     try {
-      const all = JSON.parse(fs.readFileSync(file, "utf8"));
-      return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+      text = fs.readFileSync(file, "utf8");
+    } catch (e) {
+      return /** @type {any} */ (e)?.code === "ENOENT" ? {} : null;
+    }
+    try {
+      const all = JSON.parse(text);
+      return all && typeof all === "object" && !Array.isArray(all) ? all : null;
     } catch {
-      return {};
+      return null;
     }
   };
   const write = (all) => {
@@ -99,35 +104,45 @@ export function architectLists(dir) {
     fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
     fs.renameSync(tmp, file);
   };
-  const newest = (all) =>
-    Object.values(all).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const unread = { ok: false, unread: true };
   return {
     /** Every agent's list, newest first. */
-    all: () => newest(read()),
+    all() {
+      const all = read();
+      if (!all) return unread;
+      return {
+        ok: true,
+        lists: Object.values(all).sort((a, b) => String(b.at).localeCompare(String(a.at))),
+      };
+    },
     /** @param {string} session */
-    get: (session) => read()[session] ?? null,
+    get(session) {
+      const all = read();
+      return all ? { ok: true, list: all[session] ?? null } : unread;
+    },
     set(list) {
       const all = read();
+      if (!all) return unread;
       all[list.session] = list;
-      write(
-        Object.fromEntries(
-          newest(all)
-            .slice(0, LISTS_MAX)
-            .map((l) => [l.session, l]),
-        ),
-      );
-      return list;
+      write(all);
+      return { ok: true, list };
     },
     /** The person is done with the list they reviewed: it goes only if it's still that one. @param {string} session @param {string} id */
     done(session, id) {
       const all = read();
-      if (!all[session] || all[session].id !== id) return { cleared: false, kept: !!all[session] };
+      if (!all) return unread;
+      if (!all[session] || all[session].id !== id)
+        return { ok: true, cleared: false, kept: !!all[session] };
       delete all[session];
       write(all);
-      return { cleared: true };
+      return { ok: true, cleared: true };
     },
   };
 }
+
+/** What every list call says while the saved lists can't be read: nothing was changed. */
+const UNREAD =
+  "The architect's saved lists couldn't be read just now, so nothing was changed. Try again in a moment.";
 
 /** A list as the architect sends it: one agent's session, its roads (only the fields a road has), and who asked, if anyone. -> null if
  *  it isn't one. */
@@ -197,10 +212,19 @@ export function createArchitect({
     state: async () => {
       const s = await runtime.state();
       if (!s.ok) return s;
-      return { ...s, lists: lists.all().map(summary) };
+      const all = lists.all();
+      return all.ok
+        ? { ...s, lists: all.lists.map(summary) }
+        : { ...s, lists: [], listsUnread: true };
     },
     /** @param {string} session */
-    list: (session) => (SESSION.test(String(session ?? "")) ? lists.get(String(session)) : null),
+    list: (session) => {
+      if (!SESSION.test(String(session ?? ""))) return { ok: true, status: 200, list: null };
+      const r = lists.get(String(session));
+      return r.ok
+        ? { ok: true, status: 200, list: r.list }
+        : { ok: false, status: 503, why: UNREAD };
+    },
     setList: (body) => {
       const l = cleanList(body, new Date(now()).toISOString());
       if (!l)
@@ -209,11 +233,10 @@ export function createArchitect({
           status: 400,
           why: `Send { session, roads: [{ file, afterLine or replaceLine, text, why }] }, at most ${LIST_MAX} roads.`,
         };
-      return {
-        ok: true,
-        status: 200,
-        list: lists.set({ ...l, id: crypto.randomBytes(6).toString("hex") }),
-      };
+      const r = lists.set({ ...l, id: crypto.randomBytes(6).toString("hex") });
+      return r.ok
+        ? { ok: true, status: 200, list: r.list }
+        : { ok: false, status: 503, why: UNREAD };
     },
     // The person is done with one agent's list (added, or Not now): the one they reviewed, by its id. A newer list for that agent stays.
     doneList: (body) => {
@@ -225,7 +248,8 @@ export function createArchitect({
           status: 400,
           why: "Send { session, id } of the list that was reviewed.",
         };
-      return { ok: true, status: 200, ...lists.done(session, id) };
+      const r = lists.done(session, id);
+      return r.ok ? { status: 200, ...r } : { ok: false, status: 503, why: UNREAD };
     },
   };
 }

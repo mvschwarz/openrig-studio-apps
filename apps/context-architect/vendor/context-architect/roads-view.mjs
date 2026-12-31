@@ -11,7 +11,7 @@ import {
   roadLayout,
   shortLabel,
   shortName,
-} from "/vendor/context-architect/roads-model.mjs?v=2043c6a19c0ffb58a52f24cf0e298b1b864541bc55ad17cdc79e35e20cc5ae64";
+} from "/vendor/context-architect/roads-model.mjs?v=16c6acc61768b9977fc2e2fb96ce6d063d9690cde6ce97abb94a877025537a6e";
 import {
   areaSvg,
   routeSvg,
@@ -507,7 +507,8 @@ function drawArchitect() {
           `<p class="muted">${esc(W.archListFor(l.roads, String(l.session).split("@")[0]))} <button class="ca-btn arch-open" data-session="${esc(l.session)}" type="button">${esc(W.archOpen)}</button></p>`,
       )
       .join("");
-  el.innerHTML = head + list;
+  el.innerHTML =
+    head + list + (a.listsUnread ? `<p class="muted">${esc(W.archListsUnread)}</p>` : "");
   $("arch-start")?.addEventListener("click", async () => {
     /** @type {HTMLButtonElement} */ ($("arch-start")).disabled = true;
     const r = await postJson(`${API}/architect/start`, {});
@@ -525,8 +526,11 @@ function drawArchitect() {
   // The architect's list opens in the same review as any list: checked again now, and written only by the person's Add.
   // The review remembers which list it opened, so finishing it never clears a newer one sent meanwhile.
   $("arch-review")?.addEventListener("click", async () => {
-    const agent = st.agent;
+    const agent = st.agent,
+      gen = reviewGen;
     const g = await getJson(`${API}/architect/list?session=${encodeURIComponent(agent)}`);
+    // The person moved to another agent, or opened another review, while it was read: this list doesn't open over that.
+    if (st.agent !== agent || reviewGen !== gen) return;
     if (g.ok && g.list?.session === agent)
       proposeRoads(g.list.roads, "architect", [], { session: g.list.session, id: g.list.id });
   });
@@ -708,6 +712,8 @@ async function writeRoads(ids) {
   const reachedNow = () =>
     new Set((st.summary?.dots ?? []).filter((d) => d.step !== null).map((d) => d.file));
   const before = reachedNow();
+  // The review this Add is for, as it is now: another may open while the write is on its way, and this one's result is its own.
+  const review = { by: many.by, from: many.from, roads: many.roads, gen: reviewGen };
   const a = await postJson(`${API}/road/apply-many`, { ids });
   // Nothing was written: the list stays as it was, and Add can be pressed again.
   if (!a.ok) {
@@ -715,9 +721,9 @@ async function writeRoads(ids) {
     if (again) again.disabled = false;
     return ($("many-said").textContent = say(a));
   }
-  if (many.by === "architect") architectListDone(many.from);
+  if (review.by === "architect") architectListDone(review.from);
   const refused = a.refused.map((r) => {
-    const road = many.roads.find((x) => x.id === r.id);
+    const road = review.roads.find((x) => x.id === r.id);
     return `<li>${esc(W.manyRefused(shortName(road?.file ?? ""), r.detail))}</li>`;
   });
   const count0 = st.summary?.counts?.reached ?? 0;
@@ -725,13 +731,16 @@ async function writeRoads(ids) {
   const lit = new Set([...reachedNow()].filter((f) => !before.has(f)));
   if (st.summary?.ok) drawPlaces(lit);
   const gained = (st.summary?.counts?.reached ?? count0) - count0;
-  // An earlier Add's result (shown above a kept list) stays, with its own Undo, above this one.
+  // An earlier Add's result (shown above a kept list) stays, with its own Undo, above this one. If another review opened meanwhile,
+  // this result goes on top of it, with its Undo, and that review stays as it is.
   const earlier = [...el.querySelectorAll(".many-done")];
-  el.innerHTML = `<div class="many-done"><p>${esc(W.manyAdded(a.written.length, gained))}${a.batch ? ` <button class="ca-btn many-undo" type="button">${esc(W.undo)}</button>` : ""}${heldButton()}</p>
+  const result = `<div class="many-done"><p>${esc(W.manyAdded(a.written.length, gained))}${a.batch ? ` <button class="ca-btn many-undo" type="button">${esc(W.undo)}</button>` : ""}${heldButton()}</p>
     ${refused.length ? `<ul class="muted">${refused.join("")}</ul>` : ""}<p class="muted done-said" aria-live="polite"></p></div>`;
+  if (reviewGen === review.gen) el.innerHTML = result;
+  else el.insertAdjacentHTML("afterbegin", result);
   // The result keeps its own lines: a list the agent sends later is drawn below it, and an Undo changes only this part.
   const done = /** @type {HTMLElement} */ (el.querySelector(".many-done"));
-  el.prepend(...earlier);
+  if (reviewGen === review.gen) el.prepend(...earlier);
   $("many-next")?.addEventListener("click", showHeld);
   $("road-reach-h").scrollIntoView({ block: "start", behavior: "smooth" });
   // How many of the written roads are in the files an Undo couldn't put back (they stay).

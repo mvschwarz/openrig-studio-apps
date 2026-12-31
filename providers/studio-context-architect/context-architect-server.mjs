@@ -282,10 +282,8 @@ const server = http.createServer(async (req, res) => {
         if (!get) return send(res, 405, { ok: false, error: "GET only" });
         if (url.pathname.endsWith("/list")) {
           // One agent's list: the one the person opens, with the id its review finishes by.
-          return send(res, 200, {
-            ok: true,
-            list: architect.list(url.searchParams.get("session")),
-          });
+          const { status, ...out } = architect.list(url.searchParams.get("session"));
+          return send(res, status, out);
         }
         const { status, ...out } = await architect.state();
         return send(res, out.ok ? 200 : (status ?? 503), out);

@@ -263,7 +263,7 @@ test("the architect's report and list: kept as sent, checked for shape, and show
     ],
   });
   assert.equal(set.ok, true);
-  assert.deepEqual(a.list("dev-impl@acme").roads, [
+  assert.deepEqual(a.list("dev-impl@acme").list.roads, [
     {
       file: "/p/SPEC.md",
       afterLine: null,
@@ -292,8 +292,8 @@ test("the architect's report and list: kept as sent, checked for shape, and show
   assert.equal(card.last.line, "Every road I checked still leads where it says.");
   // A walk leaves a list for every agent it fixes: a second agent's list keeps the first one's (red before: it replaced it).
   const lee = a.setList({ session: "dev-lee@acme", roads: [{ file: "/p/x.md", text: "y" }] });
-  assert.equal(a.list("dev-impl@acme").id, set.list.id);
-  assert.equal(a.list("dev-lee@acme").id, lee.list.id);
+  assert.equal(a.list("dev-impl@acme").list.id, set.list.id);
+  assert.equal(a.list("dev-lee@acme").list.id, lee.list.id);
   assert.deepEqual((await a.state()).lists.map((l) => l.session).sort(), [
     "dev-impl@acme",
     "dev-lee@acme",
@@ -301,7 +301,7 @@ test("the architect's report and list: kept as sent, checked for shape, and show
   // A newer list for the same agent replaces only that agent's.
   const lee2 = a.setList({ session: "dev-lee@acme", roads: [{ file: "/p/x.md", text: "z" }] });
   assert.notEqual(lee2.list.id, lee.list.id);
-  assert.equal(a.list("dev-lee@acme").roads[0].text, "z");
+  assert.equal(a.list("dev-lee@acme").list.roads[0].text, "z");
   // Finishing the review of the older list (Not now or Add) leaves the newer one (red before: done deleted whatever was on disk).
   assert.deepEqual(a.doneList({ session: "dev-lee@acme", id: lee.list.id }), {
     ok: true,
@@ -309,19 +309,63 @@ test("the architect's report and list: kept as sent, checked for shape, and show
     cleared: false,
     kept: true,
   });
-  assert.equal(a.list("dev-lee@acme").id, lee2.list.id);
+  assert.equal(a.list("dev-lee@acme").list.id, lee2.list.id);
   // Finishing the one on disk clears it, and only that agent's.
   assert.equal(a.doneList({ session: "dev-lee@acme", id: lee2.list.id }).cleared, true);
-  assert.equal(a.list("dev-lee@acme"), null);
-  assert.equal(a.list("dev-impl@acme").id, set.list.id);
+  assert.equal(a.list("dev-lee@acme").list, null);
+  assert.equal(a.list("dev-impl@acme").list.id, set.list.id);
   assert.equal(a.doneList({ session: "dev-impl@acme" }).status, 400);
   assert.equal(a.doneList({ session: "dev-impl@acme", id: set.list.id }).cleared, true);
   assert.deepEqual((await a.state()).lists, []);
-  assert.equal(a.list("not a seat"), null);
+  assert.equal(a.list("not a seat").list, null);
   assert.equal(
     cleanList({ session: "dev-impl@acme", roads: [{ file: "a", text: "b" }], for: "nobody" }, "T")
       .for,
     undefined,
   );
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("the architect's lists: every agent's stays until it's done, however many; a list file that can't be read is never written over", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ca-lists-"));
+  const a = createArchitect({ rig: async () => ({ ok: true, value: [] }), env: { HOME: home } });
+  const file = path.join(home, ".openrig", "context-architect", ".architect", "lists.json");
+  const saved = () => Object.keys(JSON.parse(fs.readFileSync(file, "utf8"))).length;
+  const road = [{ file: "/p/x.md", text: "y" }];
+  // 51 agents, each with a list: all 51 stay (red before: the oldest went), and finishing one leaves the other 50.
+  const ids = [];
+  for (let i = 0; i < 51; i++)
+    ids.push(a.setList({ session: `seat${i}@acme`, roads: road }).list.id);
+  assert.equal(saved(), 51);
+  assert.equal(a.list("seat0@acme").list.id, ids[0]);
+  assert.equal(a.doneList({ session: "seat7@acme", id: ids[7] }).cleared, true);
+  assert.equal(saved(), 50);
+  assert.equal(a.list("seat0@acme").list.id, ids[0]);
+  // A list file that's there but can't be read, or isn't lists: nothing is saved over it, and every call says so.
+  const good = fs.readFileSync(file);
+  const spoilt = [
+    { bytes: good, mode: 0 },
+    { bytes: Buffer.from("[1, 2]"), mode: 0o600 },
+    { bytes: Buffer.from("{ half"), mode: 0o600 },
+  ];
+  for (const { bytes, mode } of spoilt) {
+    fs.writeFileSync(file, bytes);
+    fs.chmodSync(file, mode);
+    const c = a.setList({ session: "dev-new@acme", roads: road });
+    assert.equal(c.ok, false);
+    assert.equal(c.status, 503);
+    assert.match(c.why, /couldn't be read/);
+    assert.equal(a.doneList({ session: "seat0@acme", id: ids[0] }).status, 503);
+    assert.equal(a.list("seat0@acme").status, 503);
+    fs.chmodSync(file, 0o600);
+    // Red before: the next save wrote only the new list over every agent's.
+    assert.deepEqual(fs.readFileSync(file), bytes);
+  }
+  // With the file readable again everything is there; with no file at all, the first list is saved.
+  fs.writeFileSync(file, good);
+  assert.equal(saved(), 50);
+  fs.rmSync(file);
+  assert.equal(a.setList({ session: "dev-new@acme", roads: road }).ok, true);
+  assert.equal(saved(), 1);
   fs.rmSync(home, { recursive: true, force: true });
 });

@@ -134,7 +134,24 @@ test("the Roads view writes only through the road verbs, a person's Accept; it n
     card,
     /proposeRoads\(g\.list\.roads, "architect", \[\], \{ session: g\.list\.session, id: g\.list\.id \}\)/,
   );
-  assert.match(page, /if \(many\.by === "architect"\) architectListDone\(many\.from\);/);
+  // An Add finishes the list it was pressed for, even if another review opened while it was written, and its result never replaces
+  // that review; a list read late doesn't open over another agent or another review.
+  assert.match(
+    page,
+    /const review = \{ by: many\.by, from: many\.from, roads: many\.roads, gen: reviewGen \};\s*const a = await postJson\(`\$\{API\}\/road\/apply-many`/,
+  );
+  assert.match(page, /if \(review\.by === "architect"\) architectListDone\(review\.from\);/);
+  assert.match(page, /const road = review\.roads\.find/);
+  assert.match(
+    page,
+    /if \(reviewGen === review\.gen\) el\.innerHTML = result;\s*else el\.insertAdjacentHTML\("afterbegin", result\);/,
+  );
+  assert.doesNotMatch(page, /architectListDone\(many\.from\)/);
+  assert.match(
+    card,
+    /const agent = st\.agent,\s*gen = reviewGen;[\s\S]*if \(st\.agent !== agent \|\| reviewGen !== gen\) return;/,
+  );
+  assert.match(page, /a\.listsUnread \? `<p class="muted">\$\{esc\(W\.archListsUnread\)\}<\/p>`/);
   assert.match(page, /Object\.assign\(many, \{ roads: m\.roads, by, from \}\)/);
   assert.match(
     page,

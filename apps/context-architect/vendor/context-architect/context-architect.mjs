@@ -24,7 +24,7 @@ import {
   unreadableWords,
   whoDecides,
 } from "/vendor/context-architect/model.mjs?v=8c7ea49df19f8233d5a1ed6f1d4bf4b26fa9683cc18bf978cc22369329273eae";
-import { applyRoads } from "/vendor/context-architect/roads-view.mjs?v=502992dc97a52002352d8944444c1a4a8b1cc8979cabd63ca89ed312c6809edc";
+import { applyRoads } from "/vendor/context-architect/roads-view.mjs?v=d8545618499d9fa641654ae32f04ec2bbb4eaa03ecf1154227480533d8063444";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
