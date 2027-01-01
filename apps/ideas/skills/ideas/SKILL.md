@@ -59,7 +59,8 @@ To move what they see: `rig studio drive ideas '{"op":"select","idea":"<id>"}'`,
 If the person gives you notes from before the board, read every file in the requested set. Find each distinct idea, including the
 person's own statements, quotes, principles and questions, not only concrete features or tasks. A sentence such as "We're building a
 seed library, not another shop" is an idea too. Keep its actual words as the source excerpt and the day it was said as `saidAt`
-("2026-03-11"); a day-only note has no invented time. Do not make up missing dates or treat someone else's quote as the person's belief.
+("2026-03-11"); a day-only note has no invented time. Do not make up missing dates or treat someone else's quote as the person's belief:
+for a note with no date, send its idea without `saidAt`, and the board keeps it without a day (never the day you imported it).
 
 Check the index and the close ideas before adding anything. Finish reading the set and check the coverage before calling the import
 complete; report any unread file or uncertain passage instead of silently treating a partial selection as the whole import. Record
@@ -92,7 +93,8 @@ Read each waiting talk (`GET /api/ideas/talk`), and the board (`GET /api/ideas/b
    to four words the map shows for it ("Seasonal menu", "Two cooks", "Swap day").
 3. **Distinguish a restatement from an extension.** Only a true restatement of the same idea stays on the old card: leave an exact
    repeat alone, or correct/clarify that card without changing its original source and day. A new mechanism, application, consequence
-   or missing half is a **new card**, with today's words and day, even when it builds on an older idea. Keep the old card intact and use
+   or missing half is a **new card**, in the talk's own words, and its `saidAt` is the talk's `at` (the day it was said, even when you
+   handle the talk later), even when it builds on an older idea. Keep the old card intact and use
    rule 6's `builds-on` link with both quotes; tell the person what was already there and what is new (rule 8). Shared vocabulary or a
    broad older idea is not enough to merge them. If the relationship is uncertain, keep the new card separate and draw nothing.
 4. **Hedged is tentative.** "Maybe", "we'll see", "I don't know what would happen": add it with `"state": "tentative"`.
