@@ -209,7 +209,6 @@ test("the held notice hides when clear; Send back distinguishes a required corre
   const { c } = run(REPLY("ok"), "ok");
   const noteFor = (hold) =>
     html.match(/decide\(r, "rewrite", \{ note: `([^`]*)`, \.\.\./)[1].replace("${hold}", hold);
-  const r = (reply, header = "") => ({ piece: Piece.parsePiece(REPLY(reply, { header })) });
   const noTarget = { piece: Piece.parsePiece(REPLY("Yes.").replace(/target-url:.*\n/, "")) };
   for (const hold of [c.holdOf(noTarget)]) {
     const note = noteFor(hold);
