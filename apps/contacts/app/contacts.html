@@ -43,7 +43,7 @@
   <ul class="ct-list" id="list" aria-label="People"></ul>
 </main>
 <script type="module">
-import { rowsOf, countLine, barOf, sinceWords, lineOf, initials } from "/vendor/contacts/view.mjs?v=7fae8883ff590d2aab1b1c7cf37b4ab3f2ca5d6f45311c9fe99c83c6f81f8a21";
+import { rowsOf, countLine, barOf, sinceWords, lineOf, initials } from "/vendor/contacts/view.mjs?v=17bb6edc3e6a3907dbf05c4820cd56203dfa1a8ee5c72d7142c0abc9e2b6d161";
 
 const SURFACE = "contacts";
 const $ = (id) => document.getElementById(id);
@@ -91,7 +91,7 @@ function row(p, now) {
     <span class="ct-disc" aria-hidden="true" data-hue="${[...p.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 6}">${esc(initials(p.name))}</span>
     <span class="ct-who"><b class="ct-name">${esc(p.name)}</b>${p.who ? `<span class="ct-sub">${esc(p.who)}</span>` : ""}</span>
     <span class="ct-line${line ? "" : " none"}">${esc(line || "Nothing noted yet.")}</span>
-    <span class="ct-when"><span class="ct-bar ${bar.tone}" aria-hidden="true"><i style="width:${Math.round(bar.fill * 100)}%"></i></span><span class="ct-since">${esc(sinceWords(p, now))}</span></span>
+    <span class="ct-when"><span class="ct-bar ${bar.tone}" aria-hidden="true"><i style="width:${Math.round(bar.fill * 100)}%"></i></span>${sinceWords(p, now) ? `<span class="ct-since">${esc(sinceWords(p, now))}</span>` : ""}</span>
   </li>`;
 }
 function sugCard() {
@@ -117,11 +117,13 @@ function draw() {
   const note = $("notice"), msg = [state.why, state.driveWhy, state.flash?.text].filter(Boolean).join(" ");
   note.textContent = msg; note.hidden = !msg;
   if (!state.why && state.flash?.words) {
-    const w = document.createElement("span");
+    // The draft's words in quote marks; only the words are selected, so a copy pastes the message, not the marks around it.
+    const w = document.createElement("span"), words = document.createElement("span");
     w.className = "ct-notice-words";
-    w.textContent = `“${state.flash.words}”`;
+    words.textContent = state.flash.words;
+    w.append("“", words, "”");
     note.append(" ", w);
-    const range = document.createRange(); range.selectNodeContents(w); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    const range = document.createRange(); range.selectNodeContents(words); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
   }
   if (had) document.querySelector(`[data-person="${CSS.escape(had)}"]`)?.focus();
   tell();
@@ -175,12 +177,29 @@ document.addEventListener("keydown", (e) => {
 
 // ---- manual notes remain usable without an agent. Drafts stay with their person while someone looks at another row.
 const drafts = new Map();
+// Kept in this browser too (who's picked, and each person's unsaved note), so a reload doesn't lose them; gone once saved. Storage that's
+// blocked or missing (a private window) only means nothing comes back.
+const DRAFTS_KEY = "contacts:drafts";
+const keepDrafts = () => { try { localStorage.setItem(DRAFTS_KEY, JSON.stringify({ selected: state.selected, drafts: Object.fromEntries(drafts) })); } catch { /* nothing kept */ } };
+const noteNow = () => { if (state.selected) drafts.set(state.selected, { text: $("record-text").value, kind: $("record-kind").value, date: $("record-date").value }); keepDrafts(); };
+function restoreDrafts() {
+  let kept = null; try { kept = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "null"); } catch { kept = null; }
+  if (!kept || typeof kept !== "object") return;
+  for (const [id, d] of Object.entries(kept.drafts ?? {})) if (d && typeof d === "object") drafts.set(id, { text: String(d.text ?? ""), kind: String(d.kind ?? "talked"), date: String(d.date ?? "") });
+  if (typeof kept.selected === "string" && kept.selected) {
+    state.selected = kept.selected;
+    const d = drafts.get(kept.selected);
+    $("record-text").value = d?.text ?? ""; $("record-kind").value = d?.kind || "talked"; $("record-date").value = d?.date ?? "";
+  }
+}
+for (const id of ["record-text", "record-kind", "record-date"]) $(id).addEventListener("input", noteNow);
 function pickPerson(id, toggle = true) {
   if (state.busy) return;
   if (state.selected) drafts.set(state.selected, { text: $("record-text").value, kind: $("record-kind").value, date: $("record-date").value });
   state.selected = toggle && state.selected === id ? null : id;
   const draft = drafts.get(state.selected);
   $("record-text").value = draft?.text ?? ""; $("record-kind").value = draft?.kind ?? "talked"; $("record-date").value = draft?.date ?? "";
+  keepDrafts();
   draw();
   if (toggle && state.selected) $("record-text").focus();
 }
@@ -212,7 +231,7 @@ $("record").addEventListener("submit", async (e) => {
   try {
     const r = await change([op]);
     if (!r.ok) { flash(r.error ?? "That note didn't save. Your words are still here."); draw(); return; }
-    drafts.delete(owner); $("record-text").value = ""; $("record-date").value = ""; await load();
+    drafts.delete(owner); $("record-text").value = ""; $("record-date").value = ""; keepDrafts(); await load();
   } finally { busy(false); }
 });
 
@@ -266,6 +285,7 @@ async function poll() {
   setTimeout(poll, pollWait);
 }
 
+restoreDrafts();
 draw();
 watch().then(poll);
 </script>

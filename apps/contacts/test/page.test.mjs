@@ -6,11 +6,12 @@ import fs from "node:fs";
 import vm from "node:vm";
 import * as view from "../vendor/contacts/view.mjs";
 
-function page() {
+function page(options = {}) {
   const elements = new Map(),
     listeners = {},
     calls = [],
-    timers = [];
+    timers = [],
+    selected = [];
   let rejectDrive = false;
   let now = Date.UTC(2026, 11, 31),
     readFails = false,
@@ -68,10 +69,23 @@ function page() {
         return [];
       },
       createElement() {
-        return element("created");
+        // A fresh node each time, with the children it's given (a string or a node), so a test can read what was selected.
+        const kids = [];
+        return {
+          className: "",
+          textContent: "",
+          kids,
+          append(...x) {
+            kids.push(...x);
+          },
+        };
       },
       createRange() {
-        return { selectNodeContents() {} };
+        return {
+          selectNodeContents(node) {
+            selected.push(node);
+          },
+        };
       },
       addEventListener(k, fn) {
         listeners[k] = fn;
@@ -80,6 +94,7 @@ function page() {
     getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
     window: { parent: { postMessage() {} } },
     location: { origin: "http://localhost" },
+    ...(options.storage ? { localStorage: options.storage } : {}),
     navigator: {
       clipboard: {
         async writeText() {
@@ -172,6 +187,7 @@ function page() {
     set drive(v) {
       drive = v;
     },
+    selected,
     get posts() {
       return calls.filter((c) => c.url === "/api/contacts/change");
     },
@@ -319,4 +335,55 @@ test("a conversation summary over its bound is kept for editing rather than trun
   assert.equal(p.posts.length, 0);
   assert.equal(p.element("record-text").value.length, 401);
   assert.match(p.element("notice").textContent, /400/);
+});
+
+test("a blocked clipboard selects only the draft's words, never the quote marks around them", async () => {
+  const p = page();
+  p.list.people = [{ id: "maya", name: "Maya", notes: [], talks: [] }];
+  p.list.suggestion = {
+    id: "sug-one",
+    person: "maya",
+    ask: "Call?",
+    draft: "Free for a catch-up?",
+  };
+  await p.app.load();
+  await p.click({ copy: "sug-one" });
+  const node = p.selected.at(-1);
+  assert.ok(node, "the words are selected");
+  assert.equal(node.textContent, "Free for a catch-up?", "exactly the draft, without “ ”");
+});
+
+test("a person with nothing noted says so once: 'Nothing noted yet.' under the name, and no time beside the bar", async () => {
+  const p = page();
+  p.list.people = [{ id: "rosa", name: "Rosa Lind", notes: [], talks: [] }];
+  await p.app.load();
+  await p.click({ view: "all" }); // a new person is in Everyone (nobody's going quiet yet)
+  const h = p.element("list").innerHTML;
+  assert.match(h, /Nothing noted yet\./);
+  assert.doesNotMatch(h, /Not noted yet/);
+  assert.doesNotMatch(h, /<span class="ct-since">/, "no empty time beside the bar");
+});
+
+test("a half-typed note comes back after a reload, with its person picked", async () => {
+  const kept = new Map(),
+    storage = {
+      getItem: (k) => kept.get(k) ?? null,
+      setItem: (k, v) => kept.set(k, String(v)),
+      removeItem: (k) => kept.delete(k),
+    };
+  const p = page({ storage });
+  p.list.people = [{ id: "maya", name: "Maya" }];
+  await p.app.load();
+  await p.click({ person: "maya" });
+  p.element("record-text").value = "Bring the garden plan";
+  p.element("record-text").input?.({});
+  const q = page({ storage });
+  q.list.people = [{ id: "maya", name: "Maya" }];
+  await q.app.load();
+  assert.equal(q.app.state.selected, "maya", "its person is picked again");
+  assert.equal(
+    q.element("record-text").value,
+    "Bring the garden plan",
+    "with the words typed before the reload",
+  );
 });
