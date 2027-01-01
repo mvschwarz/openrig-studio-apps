@@ -325,10 +325,22 @@ test("our view is never called Herdr: no Herdr in its words, its page or its age
   const guide = readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8");
   assert.doesNotMatch(words, /Herdr/);
   assert.doesNotMatch(guide, /Herdr/);
-  // The page names Herdr once, where it really is Herdr: a Studio whose terminals run in the real Herdr gets new terminal ids when it restarts.
-  assert.deepEqual(page.match(/[^\n]*Herdr[^\n]*/g), [
-    page.match(/[^\n]*a Herdr restart gives every terminal a new one[^\n]*/)[0],
-  ]);
+  // The page names Herdr only where it really is Herdr: the real Herdr's own view (#herdr, its frame and session, opening a rig or agent
+  // there) and the note that a Herdr restart gives terminals new ids. Never the agents view.
+  // A line that says Herdr belongs with the real Herdr's code (#herdr, asksHerdr, herdrFrame, openInHerdr…) or names it in words.
+  const real =
+    /herdr|[a-z]Herdr|Herdr's (view|frame)|Herdr (on this computer|in Studio|session|again|restart)|(desktop|started|a) Herdr/;
+  const named = page.match(/[^\n]*Herdr[^\n]*/g) ?? [];
+  assert.ok(named.length > 0);
+  for (const line of named) assert.match(line, real, line.trim());
+  assert.doesNotMatch(
+    page.slice(
+      page.indexOf('if (m === "agents" && !agentsView && core)'),
+      page.indexOf('if (m === "agents" && !agentsView && core)') + 400,
+    ),
+    /Herdr/,
+    "the agents view's own code never says Herdr",
+  );
   // The module says what it isn't, and its one Core route keeps Core's own name.
   assert.deepEqual(html.match(/Herdr/g), ["Herdr", "Herdr", "Herdr"]);
   assert.match(html, /"\/api\/studio\/terminal\/herdr"/);
