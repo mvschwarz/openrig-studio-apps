@@ -14,6 +14,7 @@
 // (whoami's identity, then the machine's only rig), because the floor and the sidebar sit on one screen and must not answer
 // that question differently.
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { rigJson } from "../lib/local-daemon.mjs";
 
@@ -257,14 +258,24 @@ export async function writeLiveState(outDir, options = {}) {
   WRITTEN.set(target, gen);
   fs.mkdirSync(dir, { recursive: true });
   const next = JSON.stringify(state, null, 2) + "\n";
-  // Only write on change: an unchanged rewrite fires the runtime's file watcher
-  // and makes the floor look busier than the rig is.
+  // Keep content changes as the change signal. Rechecking identical state only
+  // updates the observation record, whose hash ties its time to these bytes.
+  let same = false;
   try {
-    if (fs.readFileSync(target, "utf8") === next) return state;
+    same = fs.readFileSync(target, "utf8") === next;
   } catch {
     /* first write */
   }
-  fs.writeFileSync(target, next);
+  if (!same) fs.writeFileSync(target, next);
+  const observed = path.join(dir, ".factory-state-observed");
+  fs.writeFileSync(
+    observed + ".tmp",
+    JSON.stringify({
+      collectedAt: new Date().toISOString(),
+      sha256: createHash("sha256").update(next).digest("hex"),
+    }),
+  );
+  fs.renameSync(observed + ".tmp", observed);
   return state;
 }
 
@@ -272,6 +283,34 @@ export async function writeLiveState(outDir, options = {}) {
 // has finished, never on a fixed clock: a clock starts a new refresh while a
 // slow one is still reading, which is how an older answer could land last.
 // `interval` 0 runs once. `schedule`/`cancel` are the timer, swappable in tests.
+// Only a recent, explicit zero-reader observation can pause collection. Missing,
+// unreadable, legacy, malformed or expired evidence means unknown, not zero.
+// A null reader count also means unknown during runtime startup/reconnect grace.
+// The runtime renews this record on its existing stream heartbeat. If it dies
+// or can neither update nor remove a record, that evidence expires to unknown.
+const PRESENCE_FOR = 60000,
+  READ_FOR = 30000,
+  LOOK_EVERY = 1000;
+const watched = (outDir) => {
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(outDir, ".watched"), "utf8"));
+    const now = Date.now();
+    if (
+      p.version !== 1 ||
+      !Number.isInteger(p.readers) ||
+      p.readers < 0 ||
+      !Number.isFinite(p.checkedAt) ||
+      p.checkedAt > now ||
+      now - p.checkedAt >= PRESENCE_FOR ||
+      !(p.lastReadAt === null || (Number.isFinite(p.lastReadAt) && p.lastReadAt <= p.checkedAt))
+    )
+      return true;
+    return p.readers > 0 || (p.lastReadAt !== null && now - p.lastReadAt < READ_FOR);
+  } catch {
+    return true;
+  }
+};
+
 export function startLiveState(
   outDir,
   options = {},
@@ -290,7 +329,12 @@ export function startLiveState(
       // leaves the last-written state on screen looking current.
       log.error(`live-state: ${e.message}`);
     }
-    if (!stopped && interval > 0) timer = schedule(tick, interval);
+    if (!stopped && interval > 0) timer = schedule(next, interval);
+  };
+  const next = () => {
+    if (stopped) return;
+    if (watched(outDir)) return tick();
+    timer = schedule(next, Math.min(LOOK_EVERY, interval));
   };
   const first = tick();
   return {

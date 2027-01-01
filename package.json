@@ -23,7 +23,7 @@
   },
   "openrig": {
     "requires": {
-      "studioSdk": ">=0.9.0-pre.5 <0.10.0",
+      "studioSdk": ">=0.9.0-pre.7 <0.10.0",
       "studioContract": "v1.0"
     },
     "apps": [
