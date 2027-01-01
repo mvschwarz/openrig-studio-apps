@@ -75,6 +75,7 @@ function page(options = {}) {
     },
     location: { origin: "http://localhost" },
     navigator: { language: "en-US" },
+    ...(options.storage ? { localStorage: options.storage } : {}),
     window: { SpeechRecognition: Speech, parent: { postMessage() {} } },
     setTimeout(fn) {
       timers.set(++n, fn);
@@ -426,4 +427,65 @@ test("an older card shows its day while today's card keeps the date quiet", asyn
   assert.match(old, /class="ib-card-when"[^>]*>11 Mar/);
   assert.doesNotMatch(today, /class="ib-card-when"/);
   assert.match(today, /class="ib-sr"[^>]*>Today,/);
+});
+
+test("a blocked or missing microphone is said as that, with the Type box open, never silence", async () => {
+  for (const error of ["not-allowed", "service-not-allowed", "audio-capture"]) {
+    const p = page();
+    await p.app.load();
+    p.app.openSay();
+    p.app.rec.onerror({ error });
+    assert.equal(p.element("say").hidden, false, `${error}: the Type box is open`);
+    assert.match(
+      p.element("sayhint").textContent,
+      /microphone/i,
+      `${error}: it says the microphone`,
+    );
+  }
+});
+
+test("Talk that hears nothing at all (no audio starts) says so after a few seconds and offers typing", async () => {
+  const p = page();
+  await p.app.load();
+  p.app.openSay();
+  assert.equal(p.element("listen").hidden, false, "listening");
+  // The browser never starts its audio: the page's own wait runs out.
+  for (const fn of [...p.timers.values()]) fn();
+  assert.equal(p.element("say").hidden, false, "the Type box is open");
+  assert.match(p.element("sayhint").textContent, /microphone|hear/i);
+  // Audio that started is never cut short by that wait.
+  const q = page();
+  await q.app.load();
+  q.app.openSay();
+  q.app.rec.onaudiostart?.();
+  for (const fn of [...q.timers.values()]) fn();
+  assert.equal(q.element("listen").hidden, false, "still listening once audio started");
+});
+
+test("typed words not yet added come back after a reload, and go once added or cancelled", async () => {
+  const kept = new Map(),
+    storage = {
+      getItem: (k) => kept.get(k) ?? null,
+      setItem: (k, v) => kept.set(k, String(v)),
+      removeItem: (k) => kept.delete(k),
+    };
+  const p = page({ storage });
+  await p.app.load();
+  p.element("type").click();
+  p.element("said").value = "A lending shelf by the door";
+  p.element("said").input?.({});
+  const q = page({ storage });
+  await q.app.load();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(q.element("say").hidden, false, "the Type box is open again");
+  assert.equal(
+    q.element("said").value,
+    "A lending shelf by the door",
+    "with the words typed before the reload",
+  );
+  q.app.closeSay();
+  const r = page({ storage });
+  await r.app.load();
+  await new Promise((res) => setImmediate(res));
+  assert.equal(r.element("said").value, "", "cancelled: nothing comes back");
 });

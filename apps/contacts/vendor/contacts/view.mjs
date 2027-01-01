@@ -53,10 +53,11 @@ export function barOf(p, now) {
   };
 }
 
-/** How long it's been, in words: "Today", "Yesterday", "5 days", "11 weeks", "4 months", "Over a year"; "Not noted yet". */
+/** How long it's been, in words: "Today", "Yesterday", "5 days", "11 weeks", "4 months", "Over a year"; "" with no talk yet (the row's
+ *  line under the name already says "Nothing noted yet."). */
 export function sinceWords(p, now) {
   const d = daysSince(p, now);
-  if (d === null) return "Not noted yet";
+  if (d === null) return "";
   if (d === 0) return "Today";
   if (d === 1) return "Yesterday";
   if (d < 14) return `${d} days`;

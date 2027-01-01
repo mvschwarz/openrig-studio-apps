@@ -446,3 +446,27 @@ test("an undated idea keeps no day: the board and index.md never give it the day
   assert.match(idx, /^- undated · no day · no group · Keep a jar of spare seeds$/m);
   assert.match(idx, /^- dated · 2026-03-11 · no group · Swap day in spring$/m);
 });
+
+test("notes.md, the keeper's file: made private (0600) when the board makes it; one the keeper wrote keeps its own mode", async () => {
+  const root = fresh(),
+    s = store(root);
+  await s.change([{ op: "add-idea", title: "Swap day in spring", saidAt: "2026-03-11" }], "agent");
+  const notes = path.join(root, "notes.md");
+  assert.equal(fs.statSync(notes).mode & 0o777, 0o600, "made private with the board's first write");
+  fs.rmSync(notes);
+  fs.writeFileSync(notes, "The person dismissed the kiln link.\n", { mode: 0o644 });
+  await s.change(
+    [{ op: "add-idea", title: "Seed packets by hand", saidAt: "2026-03-12" }],
+    "agent",
+  );
+  assert.equal(
+    fs.statSync(notes).mode & 0o777,
+    0o644,
+    "a file the keeper made keeps the mode it gave it",
+  );
+  assert.equal(
+    fs.readFileSync(notes, "utf8"),
+    "The person dismissed the kiln link.\n",
+    "its words are never touched",
+  );
+});

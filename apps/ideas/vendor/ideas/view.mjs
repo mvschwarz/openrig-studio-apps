@@ -128,11 +128,13 @@ export function mapOf(board, { now, selected = null, width = 1400 } = {}) {
   // On the map a long title is cut short ("…"), shorter inside a group's circle so a big group still fits the screen; the card and the
   // dot's hover carry it whole.
   const short = (t, max = MAXCH) => (t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t);
+  // An idea in no group is named at most as wide as the map allows (a phone's box is narrower than a long name).
+  const LOOSE_MAX = Math.max(12, Math.min(MAXCH, Math.floor((width - 2 * PAD - 40) / CH)));
   // The keeper's few words for it when it gave them ("Two cooks"), else its title cut short.
   const labelOf = (i) =>
     i.short
       ? short(i.short, MAXCH)
-      : short(i.title, i.group && groups.some((g) => g.id === i.group) ? INCH : MAXCH);
+      : short(i.title, i.group && groups.some((g) => g.id === i.group) ? INCH : LOOSE_MAX);
   // The map names the ideas that matter now: the picked one, the ones a drawn line joins, today's; the rest are quiet
   // dots in their group. A small board (12 or fewer) names them all.
   const linked = new Set(drawn(board).flatMap((c) => [c.from, c.to]));
@@ -207,8 +209,13 @@ export function mapOf(board, { now, selected = null, width = 1400 } = {}) {
   const looseAll = ideas.filter((i) => !groups.some((g) => g.id === i.group)),
     loose = looseAll.filter(named);
   const looseTop = circles.length ? top + rowH + GAP : PAD + 40;
-  const looseW = Math.max(240, ...loose.map((i) => short(i.title).length * CH + 60));
-  const PER = 10;
+  const looseW = Math.max(
+    Math.min(240, width - 2 * PAD),
+    ...loose.map((i) => labelOf(i).length * CH + 60),
+  );
+  // Columns of ten, as many as the width holds; on a phone one longer column, so every name stays on the screen.
+  const looseCols = Math.max(1, Math.floor((width - PAD - 20) / looseW));
+  const PER = Math.max(10, Math.ceil(loose.length / looseCols));
   loose.forEach((i, k) =>
     nodes.push({
       id: i.id,
@@ -236,7 +243,7 @@ export function mapOf(board, { now, selected = null, width = 1400 } = {}) {
     ...dots.map((d) => d.y + PAD),
   );
   const widest = Math.max(
-    480,
+    Math.min(480, width),
     ...circles.map((c) => c.cx + c.r + PAD),
     ...nodes.map((n) => n.x + labelOf(n.i).length * CH + 40),
   );

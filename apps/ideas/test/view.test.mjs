@@ -384,3 +384,27 @@ test("an idea with no day sorts after the dated ones and shows no day, never 1 J
   );
   assert.equal(saidWords(undefined, NOW), "");
 });
+
+test("on a phone, ideas in no group fit the width the map is given: today's new one included, never cut off at the right", () => {
+  const b = { groups: [], ideas: [], connections: [] };
+  // Twelve, so every one is named (a bigger board names only the ones that matter now).
+  for (let k = 0; k < 11; k++)
+    b.ideas.push({
+      id: `old${k}`,
+      title: `An idea about the bakery's spring menu, number ${k}`,
+      saidAt: at(2026, 10, 1),
+    });
+  b.ideas.push({
+    id: "today",
+    title: "Weigh each loaf at the counter, the way the old shop did",
+    saidAt: at(2026, 11, 30, 9, 0),
+  });
+  const m = mapOf(b, { now: NOW, width: 358 });
+  assert.ok(m.w <= 358, `the map is ${m.w} wide in a 358 px box`);
+  const t = m.nodes.find((n) => n.id === "today");
+  assert.ok(t, "today's idea is named on the map");
+  for (const n of m.nodes)
+    assert.ok(n.x + n.label.length * 9.5 + 20 <= 358, `${n.id} (${n.label}) fits`);
+  // A wide screen keeps its columns of ten.
+  assert.ok(new Set(mapOf(b, { now: NOW, width: 1400 }).nodes.map((n) => n.x)).size > 1);
+});

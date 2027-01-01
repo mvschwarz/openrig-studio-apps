@@ -55,7 +55,8 @@ test("the bar and its words", () => {
     [0, 1, 5, 14, 49, 77, 120, 400].map((d) => sinceWords({ lastTalked: ago(d) }, NOW)),
     ["Today", "Yesterday", "5 days", "2 weeks", "7 weeks", "11 weeks", "4 months", "Over a year"],
   );
-  assert.equal(sinceWords({}, NOW), "Not noted yet");
+  // Nothing noted yet is said once, on the line under the name: beside the bar there's no time until there's a talk.
+  assert.equal(sinceWords({}, NOW), "");
 });
 
 test("the one line: a date coming up first, else the newest note, else the last thing said", () => {

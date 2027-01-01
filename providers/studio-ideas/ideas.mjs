@@ -85,6 +85,13 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
       itmp = `${idx}.${process.pid}`;
     fs.writeFileSync(itmp, indexOf(b), { mode: 0o600 });
     fs.renameSync(itmp, idx);
+    // notes.md is the keeper's own file (its lessons about the person): made, private (0600), when it isn't there yet. One that's there is
+    // the keeper's, so its mode and its words are left as they are.
+    try {
+      fs.closeSync(fs.openSync(path.join(root, "notes.md"), "wx", 0o600));
+    } catch {
+      /* already there, or the rest is written */
+    }
   };
   const marker = (b) => `r${b.rev}`;
   const pending = () => {
