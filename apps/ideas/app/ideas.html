@@ -36,7 +36,7 @@
   <section class="ib-map" id="map" aria-label="Map" hidden></section>
 </main>
 <script type="module">
-import { columnsOf, countLine, goesWith, saidWords, isToday, mapSvg, shown } from "/vendor/ideas/view.mjs?v=9359c9ff1288a3c36f250fdb83293b7c843f1e10c08f405dba4ef44be1b73f9d";
+import { columnsOf, countLine, goesWith, saidWords, isToday, mapSvg, shown } from "/vendor/ideas/view.mjs?v=ab8f8d21d69a0c9e2c74d09b60b66b85b3e0be94bedf58122049095358920b5c";
 
 const SURFACE = "ideas";
 const $ = (id) => document.getElementById(id);
@@ -195,13 +195,23 @@ document.addEventListener("drop", async (e) => {
 
 // ---- talking: the browser's own speech recognition where it has one, else typing; what's said is kept as said, for the agent
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, heard = "", live = "", finishing = false, finishTimer = null;
+let rec = null, heard = "", live = "", finishing = false, finishTimer = null, audioTimer = null;
+// A blocked or missing microphone, in the browser's words for it.
+const MIC_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture"]);
+const MIC_WHY = "Studio can't use a microphone here (it's blocked or missing). Type instead; your words are kept here.";
+// Typed words not yet added, kept in this browser so a reload doesn't lose them (gone once added or cancelled). Storage that's blocked or
+// missing (a private window) only means no draft comes back.
+const DRAFT_KEY = "ideas:draft";
+const draftGet = () => { try { return localStorage.getItem(DRAFT_KEY) ?? ""; } catch { return ""; } };
+const draftSet = (v) => { try { if (v) localStorage.setItem(DRAFT_KEY, v); else localStorage.removeItem(DRAFT_KEY); } catch { /* no draft kept */ } };
+// How long Talk waits for the browser to start hearing before it says so.
+const AUDIO_WAIT_MS = 6000;
 async function sendTalk(text) {
   if (!text || state.busy) return false;
   state.busy = true;
   for (const id of ["saygo", "saycancel", "talk", "type", "said"]) $(id).disabled = true;
   const r = await api("/api/ideas/talk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
-  if (r.ok) closeSay();
+  if (r.ok) { draftSet(""); closeSay(); }
   state.busy = false;
   for (const id of ["saygo", "saycancel", "talk", "type", "said"]) $(id).disabled = false;
   if (!r.ok) { state.captureWhy = r.error ?? "What you said didn't save. Try again."; draw(); return false; }
@@ -211,6 +221,7 @@ async function sendTalk(text) {
 }
 function detachSpeech() {
   clearTimeout(finishTimer); finishTimer = null; finishing = false;
+  clearTimeout(audioTimer); audioTimer = null;
   if (rec) {
     const old = rec; rec = null;
     old.onresult = old.onerror = old.onend = null;
@@ -246,9 +257,15 @@ function openSay() {
       $("heard").textContent = live || "Listening…";
       if (live.length > 20000) typed("This is more than 20,000 characters. Your words are here: split them into shorter pieces before adding.");
     };
-    speech.onerror = () => {
-      if (rec === speech) typed("Speech couldn't continue. Your words are kept here; type to continue.");
+    speech.onerror = (ev) => {
+      if (rec !== speech) return;
+      typed(MIC_ERRORS.has(ev?.error) ? MIC_WHY : "Speech couldn't continue. Your words are kept here; type to continue.");
     };
+    // A browser that never starts hearing (no microphone, or one it can't use, without an error) would leave Talk silent: said after a wait.
+    speech.onaudiostart = () => { if (rec === speech) { clearTimeout(audioTimer); audioTimer = null; } };
+    audioTimer = setTimeout(() => {
+      if (rec === speech && !live && !heard) typed("Nothing was heard. If your microphone is blocked or missing, type instead; your words are kept here.");
+    }, AUDIO_WAIT_MS);
     speech.onend = async () => {
       if (rec !== speech) return;
       if (!finishing) return typed("Speech stopped. Your words are kept here; type to continue.");
@@ -262,6 +279,7 @@ function openSay() {
   draw();
 }
 function closeSay() {
+  draftSet("");
   detachSpeech(); state.talking = false; $("say").hidden = true; $("listen").hidden = true;
   live = ""; heard = ""; draw(); $("talk").focus();
 }
@@ -279,6 +297,7 @@ $("type").addEventListener("click", () => {
   typed();
 });
 $("saycancel").addEventListener("click", closeSay);
+$("said").addEventListener("input", () => draftSet($("said").value));
 $("say").addEventListener("submit", async (e) => {
   e.preventDefault();
   await sendTalk($("said").value.trim());
@@ -339,6 +358,9 @@ async function pollOnce() {
   pollWait = r.status === 404 || r.status === 0 ? 5000 : 1000;
 }
 
+// Words typed before a reload and not yet added: the Type box opens with them.
+function restoreDraft() { const d = draftGet(); if (d) { typed("Your words from before are here."); $("said").value = d; } }
+restoreDraft();
 draw();
 // The board first, then the drive channel, so a change sent while the page was closed is checked against what the board has applied.
 watch().then(poll);
