@@ -76,7 +76,7 @@
 <div id="status"><p class="cover">Checking your terminal…</p></div>
 <div id="screen"></div>
 <script type="module">
-import * as T from "/vendor/terminal/terminal.js?v=830b714cac1b3ce48577821f58d65afc3ba4e8156f55fce87a3fa6acfeab46dd";
+import * as T from "/vendor/terminal/terminal.js?v=55abe726a4185d2c966a2e3be5410991655e5b9fae41c9fae5023ff71ad3d66b";
 import { coreStudioHere, mountCorePanes, unmountCorePanes } from "/vendor/terminal/core-panes.js?v=771b08a81aad6bef5eeb1367c8dbfcbe0f89945ba19dd1130e4b25919f7d6736";
 
 const status = document.getElementById("status"), screen = document.getElementById("screen");
@@ -92,17 +92,72 @@ let core = false;
 let view = null, task = null;
 // The shell's frame and the agents' view (its line, its grid of terminals, and the agents with nothing to show here), each kept while open.
 let shellFrame = null, agentsView = null, bar = null, grid = null, members = null;
+// Herdr on this computer (#herdr, the place's /team/), its own frame beside the shell, kept while open like the shell's.
+let herdrFrame = null;
+// What the last "Herdr in Studio" open did (Studio's Open in sends #herdr&rig=…&seat=…), said under Herdr's view; the address asked once.
+let herdrSaid = "", herdrAsked = "", herdrStarting = false;
+const postOpen = async (body) => {
+  try {
+    const r = await fetch("/api/studio/terminal/open-all", { method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", body: JSON.stringify(body), signal: AbortSignal.timeout(35000) });
+    return await r.json().catch(() => null);
+  } catch { return null; }
+};
+// Once Herdr's view is up, what the address asks for is opened in it (once per address): its attach may have just started Herdr.
+const openAsked = async (g) => {
+  const target = T.herdrTarget(location.hash);
+  if (!target || herdrAsked === location.hash) return;
+  herdrAsked = location.hash;
+  const said = await T.openInHerdr(target, postOpen);
+  if (g !== gen) return;
+  herdrSaid = said;
+  if (state === "open" && (mode === "herdr" || team)) show("open");
+};
+// Herdr in Studio asked while Herdr isn't running (its place serves no /team/ yet): Studio starts Herdr's server on this ask, and the page
+// says so, reads the place about once a second until Herdr's view is set up (HERDR_START_MS), then opens it, where openAsked runs.
+const HERDR_START_MS = 30000;
+const startHerdr = async (g) => {
+  const target = T.herdrTarget(location.hash);
+  if (!target || herdrStarting || herdrAsked === location.hash) return;
+  herdrStarting = true; herdrSaid = T.HERDR_OPEN_WORDS.starting; show("open");
+  const r = await postOpen({ ...target, inStudio: true });
+  if (g !== gen) { herdrStarting = false; return; }
+  if (!(r?.ok === true || r?.kind === "herdr_down")) { herdrStarting = false; herdrAsked = location.hash; herdrSaid = T.HERDR_OPEN_WORDS.failed(typeof r?.why === "string" ? r.why : ""); return show("open"); }
+  for (const until = Date.now() + HERDR_START_MS; Date.now() < until; ) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    if (g !== gen) { herdrStarting = false; return; }
+    const p = await readPlace();
+    if (g !== gen) { herdrStarting = false; return; }
+    if (p.status === 200 && T.availOf(p.body, location.hash).herdr) {
+      herdrStarting = false; herdrSaid = ""; avail = T.availOf(p.body, location.hash);
+      return openMode("herdr", g, p.body);
+    }
+  }
+  herdrStarting = false; herdrAsked = location.hash; herdrSaid = T.HERDR_OPEN_WORDS.late; show("open");
+};
+// Herdr's frame holds its connection only while it's on screen (T.herdrHeld): otherwise it's blank, so the attach ends and a desktop Herdr
+// gets its size back; back on screen it loads Herdr again (dataset.at). Studio keeping this app's frame hidden leaves the page no width.
+function holdHerdr() {
+  if (!herdrFrame) return;
+  const on = T.herdrHeld({ mode, hidden, pageHidden: document.hidden, width: document.documentElement?.clientWidth });
+  const to = on ? herdrFrame.dataset.at : "about:blank";
+  if (to && herdrFrame.src !== to) herdrFrame.src = to;
+}
+if (typeof ResizeObserver === "function" && document.documentElement) new ResizeObserver(() => holdHerdr()).observe(document.documentElement);
+// Full screen and keyboard lock work only on a page of its own (never inside Studio's frame), and keyboard lock only where the browser has it.
+const framed = (() => { try { return window.top !== window; } catch { return true; } })();
+const lockable = typeof navigator !== "undefined" && typeof navigator.keyboard?.lock === "function";
 const tiles = new Map();   // tile key -> { el, head, frame, t, mode, pinned, gone, kept, note, url }
 // The last list read, what was in it before, whether the person asked to see more than fit, the last cap, and the line above the grid.
 let list = null, before = null, override = false, capNow = null, notes = [], listView = null, unread = false, unsupported = false;
-const views = () => (shellFrame ? 1 : 0) + (agentsView ? 1 : 0);
+const views = () => (shellFrame ? 1 : 0) + (agentsView ? 1 : 0) + (herdrFrame ? 1 : 0);
 const show = (s, place) => {
   state = s;
-  status.innerHTML = T.stateHtml(s, { reason: T.reasonOf(place), account, mode, both: avail.shell && avail.agents, inTask: !!view && !unsupported, team, local: place?.profile === "local", filesOnly: place?.workspace === "files" });
+  status.innerHTML = T.stateHtml(s, { reason: T.reasonOf(place), account, mode, choices: T.MODES.filter((m) => avail[m]), inTask: !!view && !unsupported, team, local: place?.profile === "local", filesOnly: place?.workspace === "files",
+    full: { framed, lockable, href: `${location.pathname ?? ""}#${mode}` }, said: mode === "herdr" || team || herdrStarting ? herdrSaid : "" });
 };
 const forgetAgents = () => { if (core && agentsView) unmountCorePanes(); agentsView = bar = grid = members = null; tiles.clear(); list = before = listView = capNow = task = null; override = unread = unsupported = false; notes = []; };
 // Remove every view: the frames go, which closes their connections (a shell ends; the agents keep running).
-const close = () => { clearInterval(timer); timer = null; forgetAgents(); shellFrame = null; screen.replaceChildren(); screen.hidden = false; };
+const close = () => { clearInterval(timer); timer = null; forgetAgents(); shellFrame = herdrFrame = null; screen.replaceChildren(); screen.hidden = false; };
 // { status, body, signInEnded }, or { status: 0 } when it didn't answer in time. A 401, or a 403 a sign-in front end marks with its
 // x-openrig-front-door header, is the sign-in refused.
 async function readJson(url) {
@@ -362,8 +417,16 @@ function openMode(m, g, body) {
     shellFrame = document.createElement("iframe"); shellFrame.dataset.mode = "shell";
     shellFrame.title = team ? "All terminals" : T.MODE_NAMES.shell;
     shellFrame.src = T.terminalOf(body) || T.teamOf(body);
-    shellFrame.addEventListener("load", () => reload(g));
+    // The team's terminal is this computer's Herdr session too (no terminal of your own beside it): what #herdr asks opens in it.
+    shellFrame.addEventListener("load", () => { reload(g); if (team) void openAsked(g); });
     screen.append(shellFrame);
+  }
+  if (m === "herdr" && !herdrFrame) {
+    herdrFrame = document.createElement("iframe"); herdrFrame.dataset.mode = "herdr";
+    herdrFrame.title = T.MODE_NAMES.herdr;
+    herdrFrame.src = herdrFrame.dataset.at = T.herdrOf(body);
+    herdrFrame.addEventListener("load", () => { if (herdrFrame?.src !== "about:blank") { reload(g); void openAsked(g); } });
+    screen.append(herdrFrame);
   }
   if (m === "agents" && !agentsView && core) {
     agentsView = document.createElement("div"); agentsView.id = "agents"; agentsView.dataset.mode = "agents";
@@ -381,6 +444,8 @@ function openMode(m, g, body) {
     readTiles(g, true);
   }
   if (shellFrame) shellFrame.hidden = m !== "shell";
+  if (herdrFrame) herdrFrame.hidden = m !== "herdr";
+  holdHerdr();
   if (agentsView) agentsView.hidden = m !== "agents";
   // Hidden (it can come on while a read is out, or a check falls back to the other view): made and kept connected, never shown.
   if (hidden) { screen.hidden = true; return show("hidden"); }
@@ -393,7 +458,7 @@ async function start() {
   const g = ++gen;
   close();
   view = T.viewOf(location.hash);
-  mode = T.modeFor(T.asksAgents(location.hash) ? "agents" : "shell", avail);
+  mode = T.modeFor(T.askedOf(location.hash), avail);
   if (hidden) return show("hidden");
   show("checking");
   const r = await readPlace();
@@ -401,12 +466,14 @@ async function start() {
   if (r.status === 200) { account = T.accountOf(r.body) || account; avail = T.availOf(r.body, location.hash); teamUrl = r.body?.team ?? null; }
   // Set only by the newest start: a start that a newer one replaced never changes it.
   if (r.status === 200 && !avail.agents) { const here = await coreStudioHere(); if (g !== gen) return; core = here; avail.agents = here; }
-  mode = T.modeFor(T.asksAgents(location.hash) ? "agents" : "shell", avail);
+  mode = T.modeFor(T.askedOf(location.hash), avail);
   const s = T.stateOf({ ...r, set: r.status === 200 && avail[mode] });
   if (s !== "open") return show(s, r.body);
   if (hidden) return show("hidden");
   openMode(mode, g, r.body);
   timer = setInterval(() => { if (!document.hidden) recheck(g, "timer"); }, T.CHECK_MS);
+  // Asked for Herdr (Studio's Herdr in Studio), which isn't set up here yet, beside a terminal of your own: Studio may start it.
+  if (T.asksHerdr(location.hash) && !avail.herdr && avail.shell) void startHerdr(g);
 }
 // While open: the sign-in refused -> remove everything and say so; a mode no longer set up -> remove its view (and show the other, or
 // say it); the agents' list is read again. A check that didn't answer leaves things open. Only the newest check acts.
@@ -420,8 +487,10 @@ async function recheck(g, list = "event") {
   avail = T.availOf(r.body, location.hash); teamUrl = r.body?.team ?? null;
   if (core) avail.agents = true;
   if (shellFrame && !avail.shell) { shellFrame.remove(); shellFrame = null; }
+  if (herdrFrame && !avail.herdr) { herdrFrame.remove(); herdrFrame = null; }
   if (agentsView && !avail.agents) { agentsView.remove(); forgetAgents(); }
   if (!views()) { gen++; close(); return show("notset", r.body); }
+  if (mode === "herdr" && !herdrFrame) return openMode(shellFrame ? "shell" : "agents", g, r.body);
   if (mode === "shell" && !shellFrame) return openMode("agents", g, r.body);
   if (mode === "agents" && !agentsView) return openMode("shell", g, r.body);
   if (agentsView && !core) { paths = T.agentsOf(r.body); if (list !== "none") readTiles(g, list === "timer"); }
@@ -430,6 +499,18 @@ async function recheck(g, list = "event") {
 addEventListener("focus", () => { if (views()) recheck(gen); });
 // A different task (or none) in the address: the agents' view starts again for it. An open shell is its own view and stays.
 addEventListener("hashchange", async () => {
+  // #herdr: Herdr's view beside what's open (the shell keeps its session), made from a fresh read of the place.
+  // Already on Herdr's view (a new rig or agent from Studio's Open in): open that one in it.
+  if (T.asksHerdr(location.hash) && state === "open" && ((mode === "herdr" && herdrFrame) || (team && shellFrame))) return void openAsked(gen);
+  if (T.asksHerdr(location.hash) && ["open", "hidden"].includes(state) && mode !== "herdr") {
+    const g = gen;
+    if (herdrFrame) { openMode("herdr", g); return void openAsked(g); }
+    const r = await readPlace();
+    if (g === gen && r.status === 200 && !T.availOf(r.body, location.hash).herdr && T.availOf(r.body, location.hash).shell) return void startHerdr(g);
+    if (g !== gen || r.status !== 200 || !T.availOf(r.body, location.hash).herdr) return recheck(g);
+    avail = T.availOf(r.body, location.hash);
+    return openMode("herdr", g, r.body);
+  }
   const next = T.viewOf(location.hash), agents = T.asksAgents(location.hash);
   if (next === view && !(agents && mode !== "agents")) return;
   if (!shellFrame || !["open", "hidden"].includes(state) || !agents) return start();
@@ -440,16 +521,21 @@ addEventListener("hashchange", async () => {
   if (g !== gen || r.status !== 200 || !(core || T.availOf(r.body, location.hash).agents)) return recheck(g);
   openMode("agents", g, r.body);
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && views()) recheck(gen); });
+document.addEventListener("visibilitychange", () => { holdHerdr(); if (!document.hidden && views()) recheck(gen); });
 status.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
   if (b.dataset.act === "retry") start();
+  else if (b.dataset.act === "fullscreen") {
+    // The person's click: full screen for the whole page, then the keyboard (where the browser has keyboard lock), so keys like Ctrl+W
+    // reach the terminal. A refusal leaves the page as it was.
+    try { await document.documentElement.requestFullscreen?.(); if (lockable) await navigator.keyboard.lock(); } catch { /* refused: as it was */ }
+  }
   else if (b.dataset.act === "signin") (window.top || window).location.reload();
   else if (b.dataset.act === "mode" && T.MODES.includes(b.dataset.mode) && avail[b.dataset.mode] && state === "open") {
     // The other mode's view is made the first time from a fresh read of the place (its paths come from there).
     const g = gen, m = b.dataset.mode;
-    if ((m === "shell" && shellFrame) || (m === "agents" && agentsView)) return openMode(m, g);
+    if ((m === "shell" && shellFrame) || (m === "agents" && agentsView) || (m === "herdr" && herdrFrame)) return openMode(m, g);
     const r = await readPlace();
     if (g !== gen || r.status !== 200 || !(T.availOf(r.body, location.hash)[m] || (m === "agents" && core))) return recheck(g);
     openMode(m, g, r.body);
@@ -457,6 +543,7 @@ status.addEventListener("click", async (e) => {
 });
 // Hidden on: hide the open views (they stay connected) or open none. Off again: show the same ones, or start.
 function hiddenChanged() {
+  holdHerdr();
   if (hidden) { if (state !== "hidden") { screen.hidden = true; show("hidden"); } }
   else if (state === "hidden") { if (views()) { screen.hidden = false; show("open"); for (const x of tiles.values()) drawHead(x); drawBar(); } else start(); }
 }

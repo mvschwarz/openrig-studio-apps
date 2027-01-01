@@ -6,7 +6,8 @@
 //   ttyd listener, tools/start-terminal.mjs in the SDK). Closing the page ends that shell; each visit starts a new one.
 // - `agents`: { watch, type }, the paths of the team's agents' terminals, one per tile. A Studio serves them only behind a sign-in
 //   (server hooks), so on a Studio reached only from this computer both are null and this page is the shell alone.
-// - `team`: the team's shared terminal, opened when there is neither a terminal of your own nor the agents view.
+// - `team`: the team's shared terminal, opened when there is neither a terminal of your own nor the agents view. On a Studio on this
+//   computer with Herdr and ttyd installed, it's this computer's own Herdr session (`herdr session attach`), offered as Herdr (#herdr).
 //
 // The agents view. Each agent's terminal is a tile, from the Studio's list at /api/agents/terminals. A tile watches (read only); Type
 // is the person's click, and when that terminal is already open somewhere else the tile says so: Take over is a separate, explicit
@@ -35,6 +36,23 @@ export const SETUP = [
 export const TEAM_LINE =
   "Your team's terminal, shared with anyone else who has it open. Typing here goes straight to your agents.";
 export const TEAM_ENDS = "Closing this page leaves them running.";
+// Herdr as it runs on this computer, beside a terminal of your own: the same session a desktop Herdr shows.
+export const HERDR_LINE =
+  "Herdr, as it runs on this computer: your spaces and agents, with Herdr's own keys behind its prefix.";
+export const HERDR_ENDS = "Closing this page leaves Herdr and your agents running.";
+// Herdr fits its panes to the smallest screen it's open on, and has no setting for the one typing; this page lets go while hidden.
+export const HERDR_SIZE =
+  "While Herdr is also open on this computer's screen, both show it at the smaller size. Closing this page gives it back.";
+// Full screen: the browser keeps keys like Ctrl+W, Ctrl+T and Ctrl+N for itself. In full screen on a page of its own, a browser with
+// keyboard lock (Chrome, Edge) hands them to the terminal instead; it needs the page on its own, never inside Studio's frame.
+export const FULL_LABEL = "Full screen";
+export const FULL_KEYS =
+  "In full screen, keys like Ctrl+W, Ctrl+T and Ctrl+N go to the terminal. Hold Esc to leave full screen.";
+export const FULL_NO_LOCK =
+  "This browser keeps keys like Ctrl+W and Ctrl+T for itself, even in full screen. In Chrome or Edge, full screen sends them to the terminal.";
+export const FULL_OWN = "Open on its own page";
+export const FULL_OWN_WHY =
+  "Full screen, and keys like Ctrl+W and Ctrl+T, work on the terminal's own page.";
 export const AGENTS_LINE =
   "Your team's agents, live. What you type goes to the agent whose tile you're typing in.";
 // A task view shows the agents on that task, who may include agents from another team.
@@ -69,8 +87,8 @@ export const ENSURE_MS = 20000;
 // How long a tile that left the list stays while the person has the keyboard in it. Pinned and typed-in tiles stay without a limit.
 export const FOCUS_HOLD_S = 12;
 export const TILE_MODES = ["watch", "type", "takeover"];
-export const MODES = ["shell", "agents"];
-export const MODE_NAMES = { shell: "Your terminal", agents: "Agents" };
+export const MODES = ["shell", "agents", "herdr"];
+export const MODE_NAMES = { shell: "Your terminal", agents: "Agents", herdr: "Herdr" };
 
 const plainPath = (p) =>
   typeof p === "string" &&
@@ -96,6 +114,10 @@ export const teamOf = (place) =>
   /^\/team\//.test(place.team + "/")
     ? place.team
     : null;
+
+/** Herdr on this computer (the place's /team/), offered as its own view beside a terminal of your own: a plain /team/ path, else null. */
+export const herdrOf = (place) =>
+  plainPath(place?.team) && /^\/team\//.test(place.team + "/") ? place.team : null;
 
 /** place.account when it is an https address (the "Sign in again" link), else null. */
 export const accountOf = (place) =>
@@ -126,14 +148,101 @@ export function viewOf(hash) {
   return v && QITEM_VIEW.test(v) ? v : null;
 }
 export const asksAgents = (hash) => /^#?agents(&|$)/.test(String(hash || ""));
+export const asksHerdr = (hash) => /^#?herdr(&|$)/.test(String(hash || ""));
+// What #herdr&rig=<rig>&seat=<agent> asks Herdr to show: a rig, or one agent of it (Studio's "Open in" › Herdr in Studio). Names are
+// checked as Studio checks them, so a bad one opens nothing rather than more.
+const HERDR_RIG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const HERDR_SEAT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}@[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+/** { rig, seat? } from a #herdr address, else null. @param {string} hash */
+export function herdrTarget(hash) {
+  if (!asksHerdr(hash)) return null;
+  const q = {};
+  for (const part of String(hash)
+    .replace(/^#?herdr&?/, "")
+    .split("&")) {
+    const i = part.indexOf("=");
+    if (i <= 0) continue;
+    try {
+      q[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1));
+    } catch {
+      return null;
+    }
+  }
+  if (typeof q.rig !== "string" || !HERDR_RIG.test(q.rig)) return null;
+  if (q.seat === undefined) return { rig: q.rig };
+  return HERDR_SEAT.test(q.seat) ? { rig: q.rig, seat: q.seat } : null;
+}
+// Opening it: the Herdr view's attach starts Herdr's server when none runs, so Studio's open is asked again while Herdr isn't answering
+// yet (herdr_down), about once a second for up to 15 s.
+export const HERDR_OPEN_TRIES = 15;
+export const HERDR_OPEN_EVERY_MS = 1000;
+export const HERDR_OPEN_WORDS = Object.freeze({
+  focused: (name) => `${name} was already open in Herdr. It's in front now.`,
+  opened: (name) => `Opened ${name} in Herdr, in its own space.`,
+  rig: (name) => `Opened ${name} in Herdr.`,
+  rigSome: (name) =>
+    `Opened ${name} in Herdr. Some of its agents weren't running, so they're not in it.`,
+  notRunning: (name) =>
+    `${name} isn't running, so Herdr has nothing to show. Start it, then open it again.`,
+  late: "Herdr didn't answer in time, so nothing was opened. Open it again from Studio in a moment.",
+  // Herdr in Studio asked while Herdr isn't running: Studio starts it, and the view opens when it's up.
+  starting: "Starting Herdr on this computer. It opens here in a moment.",
+  failed: (why) => `Herdr couldn't open it${why ? `: ${why.replace(/\.$/, "")}` : ""}.`,
+});
+/** Asks Studio to show target in Herdr's session, and says what happened in one line. post: (body) => Studio's answer or null. */
+export async function openInHerdr(
+  target,
+  post,
+  {
+    tries = HERDR_OPEN_TRIES,
+    every = HERDR_OPEN_EVERY_MS,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  } = {},
+) {
+  const name = target.seat ? target.seat.split("@")[0] : target.rig;
+  for (let i = 0; i < tries; i++) {
+    const r = await post({ ...target, inStudio: true });
+    if (r?.ok === true)
+      return target.seat
+        ? r.focused === true
+          ? HERDR_OPEN_WORDS.focused(name)
+          : r.opened > 0
+            ? HERDR_OPEN_WORDS.opened(name)
+            : HERDR_OPEN_WORDS.notRunning(name)
+        : // A rig: opened counts panes Herdr added, absent the agents that weren't running. Nothing added and nobody absent means its
+          // space was already open, and Studio brought it to the front.
+          r.opened > 0
+          ? r.absent > 0
+            ? HERDR_OPEN_WORDS.rigSome(name)
+            : HERDR_OPEN_WORDS.rig(name)
+          : r.absent > 0
+            ? HERDR_OPEN_WORDS.notRunning(name)
+            : HERDR_OPEN_WORDS.focused(name);
+    if (r && r.kind !== "herdr_down")
+      return HERDR_OPEN_WORDS.failed(typeof r.why === "string" ? r.why : "");
+    if (i < tries - 1) await sleep(every);
+  }
+  return HERDR_OPEN_WORDS.late;
+}
+/** Whether Herdr's view holds its connection now: only while it's what's on screen. Herdr sizes its session to the smallest screen
+ *  attached, so a connection kept in the background (another view in front, the tab in the background, the page hidden, or Studio keeping
+ *  the app's frame hidden behind another app, which leaves the page no width) would keep a desktop Herdr small. Letting go gives the
+ *  desktop its size back; coming back attaches again. A width that can't be read isn't taken as hidden. */
+export const herdrHeld = ({ mode, hidden = false, pageHidden = false, width } = {}) =>
+  mode === "herdr" && !hidden && !pageHidden && !(typeof width === "number" && width <= 0);
+/** The view the page's address asks for: "agents", "herdr" or the shell. */
+export const askedOf = (hash) =>
+  asksAgents(hash) ? "agents" : asksHerdr(hash) ? "herdr" : "shell";
 // An embedded agents view (#agents&only=agents) never falls back to a shell.
 export const agentsOnly = (hash) =>
   asksAgents(hash) && String(hash).replace(/^#/, "").split("&").includes("only=agents");
 
-/** What the place offers this page: { shell, agents } (the shell is your terminal or, failing that, the team's). */
+/** What the place offers this page: { shell, agents, herdr } (the shell is your terminal or, failing that, the team's; Herdr only beside a
+ *  terminal of your own, since without one /team/ already is the shell view). */
 export const availOf = (place, hash = "") => ({
   shell: !agentsOnly(hash) && (!!terminalOf(place) || !!teamOf(place)),
   agents: !!agentsOf(place),
+  herdr: !agentsOnly(hash) && !!terminalOf(place) && !!herdrOf(place),
 });
 
 /**
@@ -148,22 +257,32 @@ export function stateOf(r) {
   return set ? "open" : "notset";
 }
 
-/** Which mode opens: the one asked for (#agents, else the shell) when it's set up, else the other one that is. avail = { shell, agents }. */
+/** Which mode opens: the one asked for (#agents, #herdr, else the shell) when it's set up, else the first that is (shell, agents, Herdr).
+ *  avail = { shell, agents, herdr }. */
 export function modeFor(asked, avail) {
-  const want = asked === "agents" ? "agents" : "shell",
-    other = want === "agents" ? "shell" : "agents";
-  return avail?.[want] ? want : avail?.[other] ? other : want;
+  const want = MODES.includes(asked) ? asked : "shell";
+  return avail?.[want] ? want : (MODES.find((m) => avail?.[m]) ?? want);
 }
 
 const button = (act, label, cls = "or-btn btn primary", extra = "") =>
   `<button type="button" class="${cls}" data-act="${act}"${extra}>${esc(label)}</button>`;
 const chip = (act, label, on, extra = "") =>
   button(act, label, `or-btn small chip${on ? " on" : ""}`, ` aria-pressed="${on}"${extra}`);
-// The switch between the two, only when both are set up.
-const switchHtml = (mode, both) =>
-  !both
+// The switch between the views that are set up, only when there's more than one.
+const switchHtml = (mode, choices) =>
+  choices.length < 2
     ? ""
-    : `<p class="modes" role="group" aria-label="Show">${MODES.map((m) => chip("mode", MODE_NAMES[m], m === mode, ` data-mode="${m}"`)).join("")}</p>`;
+    : `<p class="modes" role="group" aria-label="Show">${MODES.filter((m) => choices.includes(m))
+        .map((m) => chip("mode", MODE_NAMES[m], m === mode, ` data-mode="${m}"`))
+        .join("")}</p>`;
+
+/** The full-screen control for a terminal of one frame (the shell or Herdr). framed: the page is inside Studio's frame, where neither full
+ *  screen nor keyboard lock works, so it offers the page on its own (href) instead. lockable: the browser has keyboard lock. */
+export function fullscreenHtml({ framed = false, lockable = false, href = "" } = {}) {
+  if (framed)
+    return `<p class="meta"><a class="or-btn small" href="${esc(href)}" target="_blank" rel="noopener">${esc(FULL_OWN)}</a> ${esc(FULL_OWN_WHY)}</p>`;
+  return `<p class="meta">${button("fullscreen", FULL_LABEL, "or-btn small")} ${esc(lockable ? FULL_KEYS : FULL_NO_LOCK)}</p>`;
+}
 
 /** The words, and the one action, for each state, for the shell (mode "shell") or the agents view (mode "agents"). */
 export function stateHtml(
@@ -173,18 +292,24 @@ export function stateHtml(
     account = null,
     mode = "shell",
     both = false,
+    choices = null,
+    full = null,
+    said = "",
     inTask = false,
     team = false,
     local = false,
     filesOnly = false,
   } = {},
 ) {
-  const A = mode === "agents";
+  const A = mode === "agents",
+    H = mode === "herdr";
+  const ch = choices ?? (both ? ["shell", "agents"] : []);
+  const fs = full && !A ? fullscreenHtml(full) : "";
   const box = (cls, lead, rest = "") =>
-    `<section class="next${cls ? ` ${cls}` : ""}" id="tstate" data-state="${state}" data-mode="${A ? "agents" : "shell"}"><p class="lead">${esc(lead)}</p>${rest}</section>`;
+    `<section class="next${cls ? ` ${cls}` : ""}" id="tstate" data-state="${state}" data-mode="${A ? "agents" : H ? "herdr" : "shell"}"><p class="lead">${esc(lead)}</p>${rest}</section>`;
   switch (state) {
     case "checking":
-      return `<p class="cover" id="tstate" data-state="checking">${A ? "Checking your agents' view…" : "Checking your terminal…"}</p>`;
+      return `<p class="cover" id="tstate" data-state="checking">${A ? "Checking your agents' view…" : H ? "Checking Herdr…" : "Checking your terminal…"}</p>`;
     case "notset":
       // A files-only guest (the place's workspace is "files") gets no terminals by design: it IS set up, just not for them, so they're
       // told that, not "isn't set up yet".
@@ -256,9 +381,11 @@ export function stateHtml(
       );
     case "open":
       // The team terminal is shared and outlives this page, unlike a terminal of your own.
-      if (team && !A)
-        return `<div id="tstate" data-state="open" data-mode="shell" data-view="team"><p class="say-line">${esc(TEAM_LINE)}</p><p class="meta">${esc(TEAM_ENDS)}</p></div>`;
-      return `<div id="tstate" data-state="open" data-mode="${A ? "agents" : "shell"}">${switchHtml(A ? "agents" : "shell", both)}<p class="say-line">${esc(A ? (inTask ? TASK_LINE : AGENTS_LINE) : LINE)}</p><p class="meta">${esc(A ? `${AGENTS_ENDS} ${AGENTS_SIZE}` : ENDS)}</p></div>`;
+      if (team && !A && !H)
+        return `<div id="tstate" data-state="open" data-mode="shell" data-view="team"><p class="say-line">${esc(TEAM_LINE)}</p><p class="meta">${esc(TEAM_ENDS)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
+      if (H)
+        return `<div id="tstate" data-state="open" data-mode="herdr">${switchHtml("herdr", ch)}<p class="say-line">${esc(HERDR_LINE)}</p><p class="meta">${esc(`${HERDR_ENDS} ${HERDR_SIZE}`)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
+      return `<div id="tstate" data-state="open" data-mode="${A ? "agents" : "shell"}">${switchHtml(A ? "agents" : "shell", ch)}<p class="say-line">${esc(A ? (inTask ? TASK_LINE : AGENTS_LINE) : LINE)}</p><p class="meta">${esc(A ? `${AGENTS_ENDS} ${AGENTS_SIZE}` : ENDS)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
     default:
       return box(
         "warn",
