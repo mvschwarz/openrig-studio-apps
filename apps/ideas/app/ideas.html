@@ -36,7 +36,7 @@
   <section class="ib-map" id="map" aria-label="Map" hidden></section>
 </main>
 <script type="module">
-import { columnsOf, countLine, goesWith, saidWords, mapSvg, shown } from "/vendor/ideas/view.mjs?v=1200a6278f3a5a6bf730a8b4f6b67cb4b0e0dd3fcbd2e2add78d1bfea6b97dcf";
+import { columnsOf, countLine, goesWith, saidWords, isToday, mapSvg, shown } from "/vendor/ideas/view.mjs?v=9359c9ff1288a3c36f250fdb83293b7c843f1e10c08f405dba4ef44be1b73f9d";
 
 const SURFACE = "ideas";
 const $ = (id) => document.getElementById(id);
@@ -78,7 +78,7 @@ function card(i, now) {
   return `<li><article class="ib-card${sel ? " sel" : ""}${linked && !sel ? " lit" : ""}${i.state === "tentative" ? " maybe" : ""}" draggable="true" tabindex="0" data-idea="${esc(i.id)}"
       aria-current="${sel ? "true" : "false"}">${sel ? `<span class="ib-sr">Picked: </span>` : ""}
     <h3 class="ib-card-title">${esc(i.title)}</h3>
-    <p class="ib-sr">${esc(saidWords(i.saidAt, now))}${i.state === "tentative" ? " · not settled" : ""}</p>
+    <p class="${!isToday(i.saidAt, now) && saidWords(i.saidAt, now) ? "ib-card-when" : "ib-sr"}">${esc(saidWords(i.saidAt, now))}${i.state === "tentative" ? " · not settled" : ""}</p>
     ${i.source?.excerpt ? `<p class="ib-card-said" hidden>“${esc(i.source.excerpt)}”</p>` : ""}
     ${w ? `<div class="ib-card-goes${linked ? " lit" : ""}"><svg class="ib-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span title="${esc(w.why)}">${esc(w.words)}</span>${
       w.open ? `<span class="ib-card-keep"><button class="or-link" type="button" data-keep="${esc(w.link)}">Keep</button> <button class="or-link" type="button" data-dismiss="${esc(w.link)}">Dismiss</button></span>` : ""}</div>` : ""}

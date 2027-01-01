@@ -409,3 +409,21 @@ test("a rejected delivery waits until its persisted evidence can be read", async
   assert.ok(p.calls.some((c) => c.url.includes("applied=7")));
   assert.equal(store.board().driveRejections.length, 1);
 });
+
+test("an older card shows its day while today's card keeps the date quiet", async () => {
+  const p = page(),
+    now = new Date();
+  p.board.ideas = [
+    { id: "old", title: "A seed library", saidAt: `${now.getFullYear() - 1}-03-11`, state: "kept" },
+    { id: "today", title: "Saturday opening", saidAt: now.toISOString(), state: "kept" },
+  ];
+  await p.app.load();
+  const markup = p.element("board").innerHTML;
+  const old = markup.match(/<article[^>]*data-idea="old"[^]*?<\/article>/)?.[0];
+  const today = markup.match(/<article[^>]*data-idea="today"[^]*?<\/article>/)?.[0];
+  assert.ok(old);
+  assert.ok(today);
+  assert.match(old, /class="ib-card-when"[^>]*>11 Mar/);
+  assert.doesNotMatch(today, /class="ib-card-when"/);
+  assert.match(today, /class="ib-sr"[^>]*>Today,/);
+});

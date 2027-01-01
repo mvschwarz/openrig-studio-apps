@@ -1,6 +1,6 @@
 ---
 name: ideas
-description: Use when you look after a person's ideas in the Ideas app (you're the agent beside it), when they've talked and their words need to become idea cards, when they say where an idea belongs or ask how their ideas connect, or when you're woken by Ideas' wait script.
+description: Use when you look after a person's ideas in the Ideas app (you're the agent beside it), when they've talked and their words need to become idea cards, when they say where an idea belongs or ask how their ideas connect, or when checking the saved input waiting for you.
 ---
 
 # Looking after someone's ideas
@@ -56,15 +56,29 @@ To move what they see: `rig studio drive ideas '{"op":"select","idea":"<id>"}'`,
 
 ## Old notes, once
 
-If the person has notes from before the board (a file of old ideas), turn them into ideas once, each with the day it was said as its
-`saidAt` ("2026-03-11"), so a new idea can be joined to an old one ("you had half of this on 11 March"). Don't do it again; the index says
-what's there.
+If the person gives you notes from before the board, read every file in the requested set. Find each distinct idea, including the
+person's own statements, quotes, principles and questions, not only concrete features or tasks. A sentence such as "We're building a
+seed library, not another shop" is an idea too. Keep its actual words as the source excerpt and the day it was said as `saidAt`
+("2026-03-11"); a day-only note has no invented time. Do not make up missing dates or treat someone else's quote as the person's belief:
+for a note with no date, send its idea without `saidAt`, and the board keeps it without a day (never the day you imported it).
 
-## Being woken: run the wait script in the background
+Check the index and the close ideas before adding anything. Finish reading the set and check the coverage before calling the import
+complete; report any unread file or uncertain passage instead of silently treating a partial selection as the whole import. Record
+which sources you finished in `notes.md`, after their matching delivery receipts. Do not repeat a completed import or add duplicates
+when the person repeats the request. If they explicitly ask to fill a gap, add only the missing ideas with their original excerpts and
+days. Old and new ideas can then be joined with evidence from both.
 
-Nothing pushes work to you yet, so watch: run `node <this skill>/wait.mjs` in the background (in Claude Code, `run_in_background`). It
-exits, waking you, when talk is waiting, and prints it. Turn it into ideas (below), then run it again. It exits 2 after an hour of quiet:
-just run it again. With `--since <marker>` it also wakes you when the board changed (the person dragged a card).
+## Waiting for work
+
+Ideas does not push saved input into its chosen agent's conversation yet. The existing `node <this skill>/wait.mjs` checks for waiting
+talk and prints it, or, with `--since <marker>`, reports that the board changed. It exits 2 after an hour of quiet; run it again when
+continuing to look after the board. This is the existing waiter, not an instruction to start another sender or poller.
+
+- **Claude Code:** a background task started with `run_in_background` can notify your conversation when it ends. Read its actual result.
+- **Codex:** a background terminal ending does **not** resume an idle conversation. Do not promise that this waiter wakes you. Use its
+  result while actively processing the board; until app-to-agent push is available, the person must ask you to process saved input
+  when your conversation is idle. Saved input remains on the board while waiting.
+
 If saved input couldn't all be read, the waiter reports that error instead of calling it quiet. It may return readable talk with a
 warning about another file: process the readable input and surface the warning; never overwrite the unreadable original.
 
@@ -77,8 +91,12 @@ Read each waiting talk (`GET /api/ideas/talk`), and the board (`GET /api/ideas/b
 2. **Title each in their words,** short, as they'd say it ("The menu should change with the season"). Keep the words it came from as the
    source excerpt. Fix a name they corrected halfway ("Tuesday, sorry, Thursday"); use the corrected one. **Give it a `short` too:** the two
    to four words the map shows for it ("Seasonal menu", "Two cooks", "Swap day").
-3. **Don't add what's already there.** The same idea again isn't a new card: if it adds something, update the old one's body; if it's
-   the same, leave it.
+3. **Distinguish a restatement from an extension.** Only a true restatement of the same idea stays on the old card: leave an exact
+   repeat alone, or correct/clarify that card without changing its original source and day. A new mechanism, application, consequence
+   or missing half is a **new card**, in the talk's own words, and its `saidAt` is the talk's `at` (the day it was said, even when you
+   handle the talk later), even when it builds on an older idea. Keep the old card intact and use
+   rule 6's `builds-on` link with both quotes; tell the person what was already there and what is new (rule 8). Shared vocabulary or a
+   broad older idea is not enough to merge them. If the relationship is uncertain, keep the new card separate and draw nothing.
 4. **Hedged is tentative.** "Maybe", "we'll see", "I don't know what would happen": add it with `"state": "tentative"`.
 5. **Place it only when it's clear:** they said where it belongs ("that's for the Garden club"), or a group is plainly about the same
    thing. Otherwise leave it out of every group; it shows under New today.
@@ -115,6 +133,12 @@ sure}` (kinds: same, builds-on, goes-with, contradicts), `settle {id, state: kep
   a map. This app didn't have one. The bright line is the one I'd look at first."
 - **Research:** when an idea is an open question and they want outside views, ask before you send it anywhere. Their ideas are private.
   Send it through the network (`rig network peers`, then `rig network request`), and suggest it on the board with what came back.
+
+## The board is authoritative
+
+Talk history is a record of what was said, not a second board. Read it for evidence; do not restore an absent, dropped or merged card
+from old talk just because you found its words there. Process currently waiting input against the current board. Only an explicit
+request to restore an idea permits bringing it back.
 
 ## Never
 
