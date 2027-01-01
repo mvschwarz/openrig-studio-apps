@@ -194,6 +194,8 @@ test("Herdr is its own view wherever the Studio serves /team/ beside a terminal 
   const open = T.stateHtml("open", { mode: "herdr", choices: ["shell", "herdr"] });
   assert.match(open, /data-state="open" data-mode="herdr"/);
   assert.ok(open.includes(T.HERDR_LINE.replace(/'/g, "&#39;")));
+  // Shared with a desktop Herdr, which fits the smaller screen: said once, beside the view.
+  assert.ok(open.includes(`${T.HERDR_ENDS} ${T.HERDR_SIZE}`.replace(/'/g, "&#39;")));
   assert.match(open, /data-act="mode"[^>]*data-mode="shell"[^>]*>Your terminal</);
   assert.match(open, /aria-pressed="true" data-mode="herdr">Herdr</);
   assert.match(

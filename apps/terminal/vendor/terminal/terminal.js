@@ -40,6 +40,9 @@ export const TEAM_ENDS = "Closing this page leaves them running.";
 export const HERDR_LINE =
   "Herdr, as it runs on this computer: your spaces and agents, with Herdr's own keys behind its prefix.";
 export const HERDR_ENDS = "Closing this page leaves Herdr and your agents running.";
+// Herdr fits its panes to the smallest screen it's open on, and has no setting for the one typing; this page lets go while hidden.
+export const HERDR_SIZE =
+  "While Herdr is also open on this computer's screen, both show it at the smaller size. Closing this page gives it back.";
 // Full screen: the browser keeps keys like Ctrl+W, Ctrl+T and Ctrl+N for itself. In full screen on a page of its own, a browser with
 // keyboard lock (Chrome, Edge) hands them to the terminal instead; it needs the page on its own, never inside Studio's frame.
 export const FULL_LABEL = "Full screen";
@@ -305,7 +308,7 @@ export function stateHtml(
       if (team && !A && !H)
         return `<div id="tstate" data-state="open" data-mode="shell" data-view="team"><p class="say-line">${esc(TEAM_LINE)}</p><p class="meta">${esc(TEAM_ENDS)}</p>${fs}</div>`;
       if (H)
-        return `<div id="tstate" data-state="open" data-mode="herdr">${switchHtml("herdr", ch)}<p class="say-line">${esc(HERDR_LINE)}</p><p class="meta">${esc(HERDR_ENDS)}</p>${fs}</div>`;
+        return `<div id="tstate" data-state="open" data-mode="herdr">${switchHtml("herdr", ch)}<p class="say-line">${esc(HERDR_LINE)}</p><p class="meta">${esc(`${HERDR_ENDS} ${HERDR_SIZE}`)}</p>${fs}</div>`;
       return `<div id="tstate" data-state="open" data-mode="${A ? "agents" : "shell"}">${switchHtml(A ? "agents" : "shell", ch)}<p class="say-line">${esc(A ? (inTask ? TASK_LINE : AGENTS_LINE) : LINE)}</p><p class="meta">${esc(A ? `${AGENTS_ENDS} ${AGENTS_SIZE}` : ENDS)}</p>${fs}</div>`;
     default:
       return box(
