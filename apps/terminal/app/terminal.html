@@ -94,6 +94,24 @@ let view = null, task = null;
 let shellFrame = null, agentsView = null, bar = null, grid = null, members = null;
 // Herdr on this computer (#herdr, the place's /team/), its own frame beside the shell, kept while open like the shell's.
 let herdrFrame = null;
+// What the last "Herdr in Studio" open did (Studio's Open in sends #herdr&rig=…&seat=…), said under Herdr's view; the address asked once.
+let herdrSaid = "", herdrAsked = "";
+const postOpen = async (body) => {
+  try {
+    const r = await fetch("/api/studio/terminal/open-all", { method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", body: JSON.stringify(body), signal: AbortSignal.timeout(35000) });
+    return await r.json().catch(() => null);
+  } catch { return null; }
+};
+// Once Herdr's view is up, what the address asks for is opened in it (once per address): its attach may have just started Herdr.
+const openAsked = async (g) => {
+  const target = T.herdrTarget(location.hash);
+  if (!target || herdrAsked === location.hash) return;
+  herdrAsked = location.hash;
+  const said = await T.openInHerdr(target, postOpen);
+  if (g !== gen) return;
+  herdrSaid = said;
+  if (state === "open" && mode === "herdr") show("open");
+};
 // Herdr's frame holds its connection only while it's on screen (T.herdrHeld): otherwise it's blank, so the attach ends and a desktop Herdr
 // gets its size back; back on screen it loads Herdr again (dataset.at). Studio keeping this app's frame hidden leaves the page no width.
 function holdHerdr() {
@@ -113,7 +131,7 @@ const views = () => (shellFrame ? 1 : 0) + (agentsView ? 1 : 0) + (herdrFrame ? 
 const show = (s, place) => {
   state = s;
   status.innerHTML = T.stateHtml(s, { reason: T.reasonOf(place), account, mode, choices: T.MODES.filter((m) => avail[m]), inTask: !!view && !unsupported, team, local: place?.profile === "local", filesOnly: place?.workspace === "files",
-    full: { framed, lockable, href: `${location.pathname ?? ""}#${mode}` } });
+    full: { framed, lockable, href: `${location.pathname ?? ""}#${mode}` }, said: mode === "herdr" ? herdrSaid : "" });
 };
 const forgetAgents = () => { if (core && agentsView) unmountCorePanes(); agentsView = bar = grid = members = null; tiles.clear(); list = before = listView = capNow = task = null; override = unread = unsupported = false; notes = []; };
 // Remove every view: the frames go, which closes their connections (a shell ends; the agents keep running).
@@ -384,7 +402,7 @@ function openMode(m, g, body) {
     herdrFrame = document.createElement("iframe"); herdrFrame.dataset.mode = "herdr";
     herdrFrame.title = T.MODE_NAMES.herdr;
     herdrFrame.src = herdrFrame.dataset.at = T.herdrOf(body);
-    herdrFrame.addEventListener("load", () => { if (herdrFrame?.src !== "about:blank") reload(g); });
+    herdrFrame.addEventListener("load", () => { if (herdrFrame?.src !== "about:blank") { reload(g); void openAsked(g); } });
     screen.append(herdrFrame);
   }
   if (m === "agents" && !agentsView && core) {
@@ -457,9 +475,11 @@ addEventListener("focus", () => { if (views()) recheck(gen); });
 // A different task (or none) in the address: the agents' view starts again for it. An open shell is its own view and stays.
 addEventListener("hashchange", async () => {
   // #herdr: Herdr's view beside what's open (the shell keeps its session), made from a fresh read of the place.
+  // Already on Herdr's view (a new rig or agent from Studio's Open in): open that one in it.
+  if (T.asksHerdr(location.hash) && state === "open" && mode === "herdr" && herdrFrame) return void openAsked(gen);
   if (T.asksHerdr(location.hash) && ["open", "hidden"].includes(state) && mode !== "herdr") {
     const g = gen;
-    if (herdrFrame) return openMode("herdr", g);
+    if (herdrFrame) { openMode("herdr", g); return void openAsked(g); }
     const r = await readPlace();
     if (g !== gen || r.status !== 200 || !T.availOf(r.body, location.hash).herdr) return recheck(g);
     avail = T.availOf(r.body, location.hash);

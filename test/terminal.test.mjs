@@ -447,3 +447,124 @@ test("page: Herdr lets go when it isn't on screen, so a desktop Herdr gets its s
   await h.settle();
   assert.equal(herdr().src, "/team/");
 });
+
+// Studio's "Open in" › Herdr in Studio sends #herdr&rig=<rig>&seat=<agent>: once Herdr's view is up, that rig or agent is opened in it.
+test("herdrTarget reads a rig, or one agent of it, from #herdr; a bad name opens nothing rather than more", () => {
+  assert.deepEqual(T.herdrTarget("#herdr&rig=team&seat=lead%40team"), {
+    rig: "team",
+    seat: "lead@team",
+  });
+  assert.deepEqual(T.herdrTarget("#herdr&rig=team&seat=lead@team"), {
+    rig: "team",
+    seat: "lead@team",
+  });
+  assert.deepEqual(T.herdrTarget("#herdr&rig=research"), { rig: "research" });
+  for (const h of [
+    "#herdr",
+    "#herdr&seat=lead@team",
+    "#herdr&rig=../x",
+    "#herdr&rig=team&seat=lead",
+    "#herdr&rig=team&seat=a%20b@team",
+    "#herdr&rig=%E0%A4%A",
+    "#agents&rig=team",
+    "",
+  ])
+    assert.equal(T.herdrTarget(h), null, h);
+});
+
+test("openInHerdr asks again while Herdr's server is starting, then says what it did; another failure or no answer in time is said", async () => {
+  const sleep = async () => {};
+  const bodies = [];
+  let n = 0;
+  const said = await T.openInHerdr(
+    { rig: "team", seat: "lead@team" },
+    async (b) => {
+      bodies.push(b);
+      n++;
+      return n < 3
+        ? { ok: false, kind: "herdr_down" }
+        : { ok: true, opened: 1, absent: 0, focused: true };
+    },
+    { sleep },
+  );
+  assert.equal(said, T.HERDR_OPEN_WORDS.focused("lead"));
+  assert.equal(bodies.length, 3);
+  assert.deepEqual(bodies[0], { rig: "team", seat: "lead@team", inStudio: true });
+  assert.equal(
+    await T.openInHerdr(
+      { rig: "team", seat: "lead@team" },
+      async () => ({ ok: true, opened: 1, absent: 0, focused: false }),
+      { sleep },
+    ),
+    "Opened lead in Herdr, in its own space.",
+  );
+  assert.equal(
+    await T.openInHerdr(
+      { rig: "team", seat: "lead@team" },
+      async () => ({ ok: true, opened: 0, absent: 1, focused: false }),
+      { sleep },
+    ),
+    T.HERDR_OPEN_WORDS.notRunning("lead"),
+  );
+  assert.equal(
+    await T.openInHerdr({ rig: "research" }, async () => ({ ok: true, opened: 4, absent: 0 }), {
+      sleep,
+    }),
+    "Opened research in Herdr.",
+  );
+  assert.equal(
+    await T.openInHerdr(
+      { rig: "team" },
+      async () => ({ ok: false, why: "That isn't a rig on this machine." }),
+      { sleep },
+    ),
+    "Herdr couldn't open it: That isn't a rig on this machine.",
+  );
+  let tries = 0;
+  assert.equal(
+    await T.openInHerdr(
+      { rig: "team" },
+      async () => {
+        tries++;
+        return null;
+      },
+      { sleep, tries: 4 },
+    ),
+    T.HERDR_OPEN_WORDS.late,
+  );
+  assert.equal(tries, 4, "no answer is asked again too, up to the limit");
+});
+
+test("what the open did is said under Herdr's view, and nowhere else", () => {
+  const open = T.stateHtml("open", {
+    mode: "herdr",
+    choices: ["shell", "herdr"],
+    said: "Opened lead in Herdr, in its own space.",
+  });
+  assert.match(
+    open,
+    /<p class="meta" role="status" data-herdr-said>Opened lead in Herdr, in its own space\.<\/p>/,
+  );
+  assert.doesNotMatch(
+    T.stateHtml("open", { mode: "herdr", choices: ["shell", "herdr"] }),
+    /data-herdr-said/,
+  );
+  assert.doesNotMatch(
+    T.stateHtml("open", { mode: "shell", choices: ["shell", "herdr"], said: "x" }),
+    /data-herdr-said/,
+  );
+});
+
+test("the page opens what #herdr asks once Herdr's view has loaded, and again for a new address while it's open", async () => {
+  const { HTML } = await import("./terminal-page.mjs");
+  assert.match(
+    HTML,
+    /herdrFrame\.addEventListener\("load", \(\) => \{ if \(herdrFrame\?\.src !== "about:blank"\) \{ reload\(g\); void openAsked\(g\); \} \}\);/,
+  );
+  assert.match(
+    HTML,
+    /if \(T\.asksHerdr\(location\.hash\) && state === "open" && mode === "herdr" && herdrFrame\) return void openAsked\(gen\);/,
+  );
+  assert.match(HTML, /fetch\("\/api\/studio\/terminal\/open-all", \{ method: "POST"/);
+  assert.match(HTML, /said: mode === "herdr" \? herdrSaid : ""/);
+});

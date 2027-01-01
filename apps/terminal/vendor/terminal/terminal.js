@@ -149,6 +149,71 @@ export function viewOf(hash) {
 }
 export const asksAgents = (hash) => /^#?agents(&|$)/.test(String(hash || ""));
 export const asksHerdr = (hash) => /^#?herdr(&|$)/.test(String(hash || ""));
+// What #herdr&rig=<rig>&seat=<agent> asks Herdr to show: a rig, or one agent of it (Studio's "Open in" › Herdr in Studio). Names are
+// checked as Studio checks them, so a bad one opens nothing rather than more.
+const HERDR_RIG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const HERDR_SEAT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}@[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+/** { rig, seat? } from a #herdr address, else null. @param {string} hash */
+export function herdrTarget(hash) {
+  if (!asksHerdr(hash)) return null;
+  const q = {};
+  for (const part of String(hash)
+    .replace(/^#?herdr&?/, "")
+    .split("&")) {
+    const i = part.indexOf("=");
+    if (i <= 0) continue;
+    try {
+      q[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1));
+    } catch {
+      return null;
+    }
+  }
+  if (typeof q.rig !== "string" || !HERDR_RIG.test(q.rig)) return null;
+  if (q.seat === undefined) return { rig: q.rig };
+  return HERDR_SEAT.test(q.seat) ? { rig: q.rig, seat: q.seat } : null;
+}
+// Opening it: the Herdr view's attach starts Herdr's server when none runs, so Studio's open is asked again while Herdr isn't answering
+// yet (herdr_down), about once a second for up to 15 s.
+export const HERDR_OPEN_TRIES = 15;
+export const HERDR_OPEN_EVERY_MS = 1000;
+export const HERDR_OPEN_WORDS = Object.freeze({
+  focused: (name) => `${name} was already open in Herdr. It's in front now.`,
+  opened: (name) => `Opened ${name} in Herdr, in its own space.`,
+  rig: (name) => `Opened ${name} in Herdr.`,
+  notRunning: (name) =>
+    `${name} isn't running, so Herdr has nothing to show. Start it, then open it again.`,
+  late: "Herdr didn't answer in time, so nothing was opened. Open it again from Studio in a moment.",
+  failed: (why) => `Herdr couldn't open it${why ? `: ${why.replace(/\.$/, "")}` : ""}.`,
+});
+/** Asks Studio to show target in Herdr's session, and says what happened in one line. post: (body) => Studio's answer or null. */
+export async function openInHerdr(
+  target,
+  post,
+  {
+    tries = HERDR_OPEN_TRIES,
+    every = HERDR_OPEN_EVERY_MS,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  } = {},
+) {
+  const name = target.seat ? target.seat.split("@")[0] : target.rig;
+  for (let i = 0; i < tries; i++) {
+    const r = await post({ ...target, inStudio: true });
+    if (r?.ok === true)
+      return target.seat
+        ? r.focused === true
+          ? HERDR_OPEN_WORDS.focused(name)
+          : r.opened > 0
+            ? HERDR_OPEN_WORDS.opened(name)
+            : HERDR_OPEN_WORDS.notRunning(name)
+        : r.opened > 0
+          ? HERDR_OPEN_WORDS.rig(name)
+          : HERDR_OPEN_WORDS.notRunning(name);
+    if (r && r.kind !== "herdr_down")
+      return HERDR_OPEN_WORDS.failed(typeof r.why === "string" ? r.why : "");
+    if (i < tries - 1) await sleep(every);
+  }
+  return HERDR_OPEN_WORDS.late;
+}
 /** Whether Herdr's view holds its connection now: only while it's what's on screen. Herdr sizes its session to the smallest screen
  *  attached, so a connection kept in the background (another view in front, the tab in the background, the page hidden, or Studio keeping
  *  the app's frame hidden behind another app, which leaves the page no width) would keep a desktop Herdr small. Letting go gives the
@@ -219,6 +284,7 @@ export function stateHtml(
     both = false,
     choices = null,
     full = null,
+    said = "",
     inTask = false,
     team = false,
     local = false,
@@ -308,7 +374,7 @@ export function stateHtml(
       if (team && !A && !H)
         return `<div id="tstate" data-state="open" data-mode="shell" data-view="team"><p class="say-line">${esc(TEAM_LINE)}</p><p class="meta">${esc(TEAM_ENDS)}</p>${fs}</div>`;
       if (H)
-        return `<div id="tstate" data-state="open" data-mode="herdr">${switchHtml("herdr", ch)}<p class="say-line">${esc(HERDR_LINE)}</p><p class="meta">${esc(`${HERDR_ENDS} ${HERDR_SIZE}`)}</p>${fs}</div>`;
+        return `<div id="tstate" data-state="open" data-mode="herdr">${switchHtml("herdr", ch)}<p class="say-line">${esc(HERDR_LINE)}</p><p class="meta">${esc(`${HERDR_ENDS} ${HERDR_SIZE}`)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
       return `<div id="tstate" data-state="open" data-mode="${A ? "agents" : "shell"}">${switchHtml(A ? "agents" : "shell", ch)}<p class="say-line">${esc(A ? (inTask ? TASK_LINE : AGENTS_LINE) : LINE)}</p><p class="meta">${esc(A ? `${AGENTS_ENDS} ${AGENTS_SIZE}` : ENDS)}</p>${fs}</div>`;
     default:
       return box(
