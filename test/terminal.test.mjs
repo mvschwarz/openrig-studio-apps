@@ -535,6 +535,20 @@ test("openInHerdr asks again while Herdr's server is starting, then says what it
   assert.equal(tries, 4, "no answer is asked again too, up to the limit");
 });
 
+// Walked with Herdr 0.9.5: opening a rig already open in Herdr answered { ok: true, opened: 0, absent: 0 } and
+// brought its space to the front, yet the page said the rig "isn't running". Only agents that weren't running (absent) mean that.
+test("a rig already open in Herdr is said to be in front, and only a rig with no running agents is said not to be running", async () => {
+  const sleep = async () => {};
+  const rigSaid = (answer) => T.openInHerdr({ rig: "starter" }, async () => answer, { sleep });
+  assert.equal(await rigSaid({ ok: true, opened: 0, absent: 0 }), "starter was already open in Herdr. It's in front now.");
+  assert.equal(await rigSaid({ ok: true, opened: 2, absent: 0 }), "Opened starter in Herdr.");
+  assert.equal(
+    await rigSaid({ ok: true, opened: 1, absent: 1 }),
+    "Opened starter in Herdr. Some of its agents weren't running, so they're not in it.",
+  );
+  assert.equal(await rigSaid({ ok: true, opened: 0, absent: 2 }), T.HERDR_OPEN_WORDS.notRunning("starter"));
+});
+
 test("what the open did is said under Herdr's view, and nowhere else", () => {
   const open = T.stateHtml("open", {
     mode: "herdr",

@@ -180,6 +180,8 @@ export const HERDR_OPEN_WORDS = Object.freeze({
   focused: (name) => `${name} was already open in Herdr. It's in front now.`,
   opened: (name) => `Opened ${name} in Herdr, in its own space.`,
   rig: (name) => `Opened ${name} in Herdr.`,
+  rigSome: (name) =>
+    `Opened ${name} in Herdr. Some of its agents weren't running, so they're not in it.`,
   notRunning: (name) =>
     `${name} isn't running, so Herdr has nothing to show. Start it, then open it again.`,
   late: "Herdr didn't answer in time, so nothing was opened. Open it again from Studio in a moment.",
@@ -205,9 +207,15 @@ export async function openInHerdr(
           : r.opened > 0
             ? HERDR_OPEN_WORDS.opened(name)
             : HERDR_OPEN_WORDS.notRunning(name)
-        : r.opened > 0
-          ? HERDR_OPEN_WORDS.rig(name)
-          : HERDR_OPEN_WORDS.notRunning(name);
+        : // A rig: opened counts panes Herdr added, absent the agents that weren't running. Nothing added and nobody absent means its
+          // space was already open, and Studio brought it to the front.
+          r.opened > 0
+          ? r.absent > 0
+            ? HERDR_OPEN_WORDS.rigSome(name)
+            : HERDR_OPEN_WORDS.rig(name)
+          : r.absent > 0
+            ? HERDR_OPEN_WORDS.notRunning(name)
+            : HERDR_OPEN_WORDS.focused(name);
     if (r && r.kind !== "herdr_down")
       return HERDR_OPEN_WORDS.failed(typeof r.why === "string" ? r.why : "");
     if (i < tries - 1) await sleep(every);
