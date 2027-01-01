@@ -322,7 +322,7 @@ test("HTTP validation identifies a whole rejected delivery and a correction can 
   assert.equal((await corrected.json()).drive, "boot.8");
 });
 
-test("notes.md, the keeper's file, is kept private like the list: 0600, even after the keeper writes it with a looser mode", async () => {
+test("notes.md, the keeper's file: made private (0600) when the list makes it; one the keeper wrote keeps its own mode", async () => {
   const root = fresh(),
     s = store(root);
   await s.change([{ op: "add-person", name: "Tom Alder" }], "person");
@@ -333,8 +333,8 @@ test("notes.md, the keeper's file, is kept private like the list: 0600, even aft
   await s.change([{ op: "add-person", name: "June Park" }], "person");
   assert.equal(
     fs.statSync(notes).mode & 0o777,
-    0o600,
-    "a keeper's looser file is made private again",
+    0o644,
+    "a file the keeper made keeps the mode it gave it",
   );
   assert.equal(
     fs.readFileSync(notes, "utf8"),

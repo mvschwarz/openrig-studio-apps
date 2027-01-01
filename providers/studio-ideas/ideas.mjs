@@ -85,14 +85,12 @@ export function createStore({ root = ideasRoot(), now = () => Date.now() } = {})
       itmp = `${idx}.${process.pid}`;
     fs.writeFileSync(itmp, indexOf(b), { mode: 0o600 });
     fs.renameSync(itmp, idx);
-    // notes.md is the keeper's own file (its lessons about the person): kept as private as the rest, made if it isn't there yet, and
-    // made 0600 again if the keeper wrote it with a looser mode. Its words are never touched.
+    // notes.md is the keeper's own file (its lessons about the person): made, private (0600), when it isn't there yet. One that's there is
+    // the keeper's, so its mode and its words are left as they are.
     try {
-      const n = path.join(root, "notes.md");
-      fs.closeSync(fs.openSync(n, "a", 0o600));
-      fs.chmodSync(n, 0o600);
+      fs.closeSync(fs.openSync(path.join(root, "notes.md"), "wx", 0o600));
     } catch {
-      /* the rest is written */
+      /* already there, or the rest is written */
     }
   };
   const marker = (b) => `r${b.rev}`;

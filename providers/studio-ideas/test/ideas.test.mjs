@@ -447,7 +447,7 @@ test("an undated idea keeps no day: the board and index.md never give it the day
   assert.match(idx, /^- dated · 2026-03-11 · no group · Swap day in spring$/m);
 });
 
-test("notes.md, the keeper's file, is kept private like the board: 0600, even after the keeper writes it with a looser mode", async () => {
+test("notes.md, the keeper's file: made private (0600) when the board makes it; one the keeper wrote keeps its own mode", async () => {
   const root = fresh(),
     s = store(root);
   await s.change([{ op: "add-idea", title: "Swap day in spring", saidAt: "2026-03-11" }], "agent");
@@ -461,8 +461,8 @@ test("notes.md, the keeper's file, is kept private like the board: 0600, even af
   );
   assert.equal(
     fs.statSync(notes).mode & 0o777,
-    0o600,
-    "a keeper's looser file is made private again",
+    0o644,
+    "a file the keeper made keeps the mode it gave it",
   );
   assert.equal(
     fs.readFileSync(notes, "utf8"),
