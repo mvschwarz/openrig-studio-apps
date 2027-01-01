@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Observatory's provider: a team's seats now, its coordination overhead and what it finished, from this machine's OpenRig.
-// The Studio starts it with the port in provider.json and routes the verbs it declares there to it, on the Studio's own origin.
+// Observatory's provider: a team's seats now, its coordination overhead and what it finished, from this machine's OpenRig or a
+// registered host's. The Studio starts it with the port in provider.json and routes the verbs it declares there to it, on the
+// Studio's own origin.
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 //
 // Usage: node observatory-server.mjs --port <n>
@@ -11,7 +12,16 @@
 import http from "node:http";
 import { checked } from "../lib/admit.mjs";
 import { refuse } from "../lib/owner-check.mjs";
-import { teams, team, overhead, outcomes, work, history, talkNow } from "../lib/run-signals.mjs";
+import {
+  teams,
+  team,
+  overhead,
+  outcomes,
+  work,
+  history,
+  talkNow,
+  hosts,
+} from "../lib/run-signals.mjs";
 import { listViews, removeView } from "./views-store.mjs";
 
 const i = process.argv.indexOf("--port");
@@ -39,7 +49,15 @@ function once(key, read) {
 }
 
 const statusOf = (body) =>
-  body.ok ? 200 : body.reason === "bad-request" ? 400 : body.reason === "no-rig-cli" ? 503 : 502;
+  body.ok
+    ? 200
+    : body.reason === "bad-request"
+      ? 400
+      : body.reason === "no-rig-cli"
+        ? 503
+        : body.reason === "cross-host-unavailable"
+          ? 501
+          : 502;
 
 const server = http.createServer(async (req, res) => {
   // Every provider answers only this machine's own Studio (see ../lib/owner-check.mjs).
@@ -59,35 +77,54 @@ const server = http.createServer(async (req, res) => {
   const q = (k) => url.searchParams.get(k) ?? undefined;
   // Cache keys from the parsed values, so an absent rig and a rig literally named "undefined" never share an answer.
   const key = (...parts) => JSON.stringify(parts.map((p) => p ?? null));
+  // The host dimension of a request, read once. An absent host and "local" are this machine (and share its cache key); an
+  // invalid one keeps its own key and is refused by the read layer before any rig call.
+  const host = q("host");
+  const hostKey = host === undefined || host === null || host === "local" ? null : host;
   let body;
   try {
     switch (url.pathname) {
+      case "/api/observatory/hosts":
+        body = await once("hosts", () => hosts());
+        break;
       case "/api/observatory/teams":
-        body = await once("teams", () => teams());
+        body = await once(key("teams", hostKey), () => teams({ host }));
         break;
       case "/api/observatory/team":
-        body = await once(key("team", q("rig")), () => team(q("rig")));
+        body = await once(key("team", hostKey, q("rig")), () => team(q("rig"), { host }));
         break;
       case "/api/observatory/work":
-        body = await once(key("work", q("rig")), () => work(q("rig")));
+        body = await once(key("work", hostKey, q("rig")), () => work(q("rig"), { host }));
         break;
       case "/api/observatory/overhead":
-        body = await once(key("overhead", q("rig"), q("since"), q("until"), q("buckets")), () =>
-          overhead(q("rig"), { since: q("since"), until: q("until"), buckets: q("buckets") }),
+        body = await once(
+          key("overhead", hostKey, q("rig"), q("since"), q("until"), q("buckets")),
+          () =>
+            overhead(
+              q("rig"),
+              { since: q("since"), until: q("until"), buckets: q("buckets") },
+              { host },
+            ),
         );
         break;
       case "/api/observatory/outcomes":
-        body = await once(key("outcomes", q("rig"), q("since")), () =>
-          outcomes(q("rig"), { since: q("since") }),
+        body = await once(key("outcomes", hostKey, q("rig"), q("since")), () =>
+          outcomes(q("rig"), { since: q("since") }, { host }),
         );
         break;
       case "/api/observatory/history":
-        body = await once(key("history", q("rig"), q("since"), q("until"), q("buckets")), () =>
-          history(q("rig"), { since: q("since"), until: q("until"), buckets: q("buckets") }),
+        body = await once(
+          key("history", hostKey, q("rig"), q("since"), q("until"), q("buckets")),
+          () =>
+            history(
+              q("rig"),
+              { since: q("since"), until: q("until"), buckets: q("buckets") },
+              { host },
+            ),
         );
         break;
       case "/api/observatory/talk":
-        body = await once("talk", () => talkNow());
+        body = await once(key("talk", hostKey), () => talkNow({ host }));
         break;
       case "/api/observatory/views":
         body = await listViews();

@@ -37,6 +37,8 @@ const iso = (ms) => new Date(ms).toISOString();
 
 const vs = {
   rig: null,
+  // The host the sky and any chart read from: the page's picker decides it ("local" reads this machine as before).
+  host: "local",
   // The live view: every team ("all") or one team's ring ("team"), and which tab is showing.
   mode: "all",
   tab: "now",
@@ -64,16 +66,29 @@ async function get(path, init) {
   }
 }
 
-/** Read every team and its agents, who is talking to whom now, and the saved views, then draw. */
-export async function readSky() {
-  if (vs.inFlight) return;
+/** Read every team and its agents, who is talking to whom now, and the saved views, then draw. The host comes from the page's
+ *  picker: the sky shows that host's teams, and another host's read still out is dropped, never drawn over the new picker. */
+export async function readSky(host) {
+  if (vs.inFlight && vs.host === host) return;
   vs.inFlight = true;
+  const from = vs.host;
+  vs.host = host;
+  // Another host: its teams and lines aren't known yet, and the old host's constellation must not sit under the new picker.
+  if (host !== from) {
+    vs.teams = null;
+    vs.pairs = [];
+    vs.talkUnread = false;
+    vs.talkCapped = false;
+    drawViews();
+  }
   try {
+    const hq = host !== "local" ? { host } : {};
     const [teams, talk, list] = await Promise.all([
-      get("/api/observatory/teams"),
-      get("/api/observatory/talk"),
+      get(`/api/observatory/teams?${q(hq)}`),
+      get(`/api/observatory/talk?${q(hq)}`),
       get("/api/observatory/views"),
     ]);
+    if (vs.host !== host) return;
     // A read that failed keeps what was read before, and says so: never "Live" on an old answer, never "0 lines" for one not read.
     if (teams?.ok) {
       vs.teams = teams.teams;
@@ -140,17 +155,18 @@ export function setTab(tab) {
   drawViews();
 }
 
-/** Open a saved view by id, read what it needs for this team, and draw it; `fresh` marks one the agent just made. Throws when it can't. */
+/** Open a saved view by id, read what it needs for this team on the picker's host, and draw it; `fresh` marks one the agent just
+ *  made. Throws when it can't. */
 export async function openView(
   id,
-  { rig, fresh = false, startedAt = null, now = Date.now(), toTeam = null } = {},
+  { rig, host = "local", fresh = false, startedAt = null, now = Date.now(), toTeam = null } = {},
 ) {
   // Each open (and each close) is the latest the person asked for: one that's been passed by another, while its reads were out,
   // commits nothing, so a slow chart never replaces the view the person moved to.
   const ticket = ++openSeq;
   opening = id;
   let teamAt = teamSeq;
-  const current = () => ticket === openSeq && teamAt === teamSeq;
+  const current = () => ticket === openSeq && teamAt === teamSeq && vs.host === host;
   if (id === null) {
     vs.open = vs.chart = null;
     vs.why = "";
@@ -186,9 +202,10 @@ export async function openView(
     ),
   );
   const span = { rig, since: iso(w.since), until: iso(w.until), buckets: w.buckets };
+  const hq = host !== "local" ? { host } : {};
   const [ov, hist] = await Promise.all([
-    needs.has("overhead") ? get(`/api/observatory/overhead?${q(span)}`) : null,
-    needs.has("history") ? get(`/api/observatory/history?${q(span)}`) : null,
+    needs.has("overhead") ? get(`/api/observatory/overhead?${q({ ...span, ...hq })}`) : null,
+    needs.has("history") ? get(`/api/observatory/history?${q({ ...span, ...hq })}`) : null,
   ]);
   if (!current()) return null;
   const drawn = viewChart(c.view, ov, hist);
@@ -204,6 +221,16 @@ export async function openView(
   vs.tab = "charts";
   drawViews();
   return vs.open;
+}
+
+/** The open chart, closed without a fetch: a host switch must not leave one host's chart under another host's picker. */
+export function closeOpen() {
+  if (!vs.open && !vs.chart) return;
+  openSeq++;
+  opening = null;
+  vs.open = vs.chart = null;
+  vs.why = "";
+  drawViews();
 }
 
 /** Remove the open view, when the person asks: its file goes, and the list is read again. */

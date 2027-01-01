@@ -29,8 +29,30 @@ export const CLASSES = Object.freeze([
   },
 ]);
 
-/** A reading this young moves a lot: below this many model calls the page says so beside the number. */
+/** A read this young moves a lot: below this many model calls the page says so beside the number. */
 export const YOUNG_CALLS = 100;
+
+/** What a seat's overhead cell says while another host is picked: the reading can't follow the team there yet (no `--host` for
+ *  `rig telemetry overhead`), and "Not read yet" would read as a stalled poll for something that will never come. */
+export const CROSS_HOST_OVERHEAD = "Not measurable on another host yet";
+
+/** The scope said before the team's sentence when another host is picked. Local says nothing, so the local page reads exactly
+ *  as it did. */
+export const hostLeadPrefix = (host) => (host && host !== "local" ? `On ${host}: ` : "");
+
+/** The sentence for a view with no teams: local says "this machine" as before; a remote host names itself. */
+export const noTeamsWords = (host) =>
+  host && host !== "local"
+    ? `No team is running on ${host} yet. Start one there, and it shows up here.`
+    : "No team is running on this machine yet. Start one, and it shows up here.";
+
+/** A host option's words: the local entry reads "This machine"; a remote one is its id with the registry's probe in words
+ *  ("workstation (reachable)"), the probe being a hint the read itself proves or refuses. */
+export function hostOptionWords(h) {
+  if (!h || h.kind !== "remote") return "This machine";
+  const status = typeof h.status === "string" && h.status ? ` (${h.status})` : "";
+  return `${h.id}${status}`;
+}
 
 export const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "");
 
@@ -289,9 +311,11 @@ const UNMEASURED = Object.freeze({
   transcript_unreadable: "Not measured: its transcript couldn't be read",
 });
 
-/** What a seat's overhead cell says: its share, or why there is none (never 0% for "no reading"). */
-export function seatOverheadWords(s) {
-  if (!s) return { value: "", note: "Not read yet" };
+/** What a seat's overhead cell says: its share, or why there is none (never 0% for "no reading"). On another host the whole
+ *  overhead read is unavailable (no `--host` for it yet), so every cell says that rather than "Not read yet". */
+export function seatOverheadWords(s, host) {
+  const cross = host !== undefined && host !== null && host !== "local";
+  if (!s) return { value: "", note: cross ? CROSS_HOST_OVERHEAD : "Not read yet" };
   if (s.status === "measured" && s.shares) {
     const calls = callsOf(s.tally);
     // A share read from some of the seat's transcripts says so: the missing ones aren't in it.
@@ -413,15 +437,19 @@ export function focusTarget(key) {
   };
 }
 
-/** Why a source is missing, as one plain sentence for the page. */
-export function unreadable(answer, what) {
+/** Why a source is missing, as one plain sentence for the page. On another host the sentence names it; the cross-host overhead
+ *  gap has its own precise words, since "update OpenRig" would be advice for a different problem. */
+export function unreadable(answer, what, host) {
   if (!answer) return `Reading ${what}…`;
   if (answer.ok) return "";
+  if (answer.reason === "cross-host-unavailable")
+    return "Coordination overhead isn't measurable on another host yet: OpenRig's `rig telemetry overhead` has no --host option.";
   if (answer.reason === "no-rig-cli")
     return `OpenRig's rig command isn't available to this Studio, so ${what} can't be read.`;
   if (answer.reason === "reading")
     return "Still reading this team's history; the numbers show in a moment.";
   if (answer.reason === "not-supported")
     return `This OpenRig doesn't measure ${what} yet. Update OpenRig to see it.`;
-  return `${what[0].toUpperCase()}${what.slice(1)} couldn't be read just now${answer.detail ? ` (${answer.detail})` : ""}.`;
+  const where = host && host !== "local" ? ` on ${host}` : "";
+  return `${what[0].toUpperCase()}${what.slice(1)}${where} couldn't be read just now${answer.detail ? ` (${answer.detail})` : ""}.`;
 }

@@ -206,12 +206,15 @@ export function effortChart(ov) {
 export const NOT_YET =
   "Agents working or idle over time, and how full their context is over time: this OpenRig doesn't keep a history of those yet, so they aren't charted. The live view shows them now.";
 
-/** A read that failed, in words, for the place its chart would be. */
+/** A read that failed, in words, for the place its chart would be. A remote scope's overhead has its own words: the reading
+ *  comes from transcripts on another machine, and this OpenRig can't reach them yet. */
 export function unreadableWords(answer, what) {
   if (!answer) return `Reading ${what}…`;
   if (answer.ok) return "";
   if (answer.reason === "bad-request")
     return `This view asked for ${what} wrongly (${answer.detail ?? "a bad request"}).`;
+  if (answer.reason === "cross-host-unavailable")
+    return `${what[0].toUpperCase()}${what.slice(1)} isn't measurable on another host yet.`;
   if (answer.reason === "unsupported" || /update OpenRig/i.test(String(answer.detail ?? "")))
     return `This OpenRig can't give ${what} yet; update OpenRig.`;
   return `${what[0].toUpperCase()}${what.slice(1)} couldn't be read${answer.detail ? ` (${answer.detail})` : ""}.`;

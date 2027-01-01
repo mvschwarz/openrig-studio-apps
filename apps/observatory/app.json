@@ -16,6 +16,9 @@
     "hint": "a team live: who's working, coordination overhead, what's finished; the agent can drive it"
   },
   "calls": {
+    "/api/observatory/hosts": {
+      "required": true
+    },
     "/api/observatory/teams": {
       "required": true
     },

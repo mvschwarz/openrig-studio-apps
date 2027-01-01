@@ -2,7 +2,7 @@
 
 Watch your agent teams work, and ask the agent beside it for any chart about them.
 
-- **Now:** every team on this machine at once, each a cluster of dots, one per agent. An agent working now glows; a thin line joins
+- **Now:** every team of the picked host at once, each a cluster of dots, one per agent. An agent working now glows; a thin line joins
   two agents while work passes between them, across teams too. No agent's name or address is drawn, so it's safe on a screen share.
 - **One team:** open a team and it shows as a ring, with the team itself below: the first line (who's working, who's waiting at a
   prompt, what's finished), each agent in the same words and colours as Agents, the work in hand, **Finished**, and **Where the
@@ -13,16 +13,31 @@ Watch your agent teams work, and ask the agent beside it for any chart about the
 
 It reads; it never changes the team.
 
+## Other hosts
+
+The picker beside the team selector scopes the whole page to one host. **This machine** is the default and reads exactly as before;
+the other options come from the OpenRig host registry (`rig host list`), shown with the registry's probe in words — a hint, not a
+gate: picking an unreachable host attempts the read and says what failed. Each host keeps its own last good answers in memory
+(a switch back shows them, marked Last read when stale), and nothing about the picked host survives a reload. A host picker is
+the whole scope: there is deliberately no combined all-hosts list yet.
+
+Remote reads carry `--host <id>` on every `rig ps` and `rig queue list` they make. Two things are said plainly rather than shown
+wrongly: a host read that fails over an answer it kept shows the last good answer with a note, and **coordination overhead is not
+measurable on another host yet** (`rig telemetry overhead` has no `--host` option in OpenRig 0.8.x), so a remote host's effort
+tile, per-agent cells and effort chart say so instead of a zero. Saved views stay files of this machine and don't pin a host: a
+view draws its team as the picker has it.
+
 ## Where the numbers come from
 
-Everything comes from this machine's OpenRig, through its `rig` command:
+Everything comes from OpenRig, through its `rig` command — from this machine by default, or from the host the picker names:
 
 | What | Read with |
 | --- | --- |
+| The hosts that can be picked | `rig host list --json` (`GET /api/observatory/hosts`: id, kind, transport, status only) |
 | The teams here, newest first | `rig ps --json` |
 | Each agent's state | `rig ps --nodes --rig <team> --json --full` (Core's own arbitrated activity, as Agents reads it) |
 | The work each agent has in hand | `rig queue list --state in-progress --json` |
-| Coordination overhead | `rig telemetry overhead --rig <team> --json` |
+| Coordination overhead | `rig telemetry overhead --rig <team> --json` (this machine only) |
 | What finished | `rig queue list --state done --updated-since <start> --json` |
 
 **Coordination overhead** is measured per model call, from each agent's own transcript: every call is weighted by its cost
@@ -50,14 +65,16 @@ It drives the page through the SDK's `/api/drive` with surface `observatory` (`r
 { "surface": "observatory", "open": { "team": "cafe", "seat": "dev.impl", "panel": "method" }, "say": "This seat spends most on replies." }
 ```
 
-- `open.team`: a team on this machine (it opens as its ring); `open.seat`: one of its seats by logical id (`null` clears it);
+- `open.host`: a host from the picker (`"local"` is this machine); the team detail, the sky and the charts then read that host.
+  `open.team` names a team on that host, and an unknown host or team is refused with a reason, as below.
+- `open.team`: a team on the picked host (it opens as its ring); `open.seat`: one of its seats by logical id (`null` clears it);
   `open.panel`: `"method"` opens How it's measured, `null` closes it.
 - `all: true`: every team again. `tab`: `"now"` or `"charts"`.
 - `view`: a saved view's id opens it (marked "Made just now, because you asked"); `null` closes it.
 - `names`: `"hidden"` shows every agent as a letter everywhere on the page; `"shown"` brings names back.
 - `say`: a line shown at the top of the page. `refresh: true` reads everything again.
 
-An unknown team, seat or view is refused with a reason on the page, and the reason is in the focus too (`view.refused`), so the agent
-that asked learns why. The page reports what's on screen through `/api/focus`: the tab, every team or one team, the seat, the open
+An unknown team, seat, host or view is refused with a reason on the page, and the reason is in the focus too (`view.refused`), so the agent
+that asked learns why. The page reports what's on screen through `/api/focus`: the tab, every team or one team, the host, the seat, the open
 panel, the team's overhead and call count, who's working, how many finished, and the open chart's first, latest, lowest and highest
 values (`view.chart`).

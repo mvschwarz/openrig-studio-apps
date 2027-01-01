@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Observatory's provider: a running team's seats, its coordination overhead and what it finished, read from this machine's OpenRig."
+  "description": "Observatory's provider: a running team's seats, its coordination overhead and what it finished, read from this machine's OpenRig or a registered host's."
 }

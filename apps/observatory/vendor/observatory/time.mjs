@@ -14,7 +14,7 @@ import {
   NOT_YET,
   START_UNKNOWN,
   unreadableWords,
-} from "/vendor/observatory/time-model.mjs?v=c2b840f7b6d781fc361e54cfd3ee1a2f8c6a8f9dee97cabc737fe8ea1522406d";
+} from "/vendor/observatory/time-model.mjs?v=e8f14e7d45fd77851b24bfdc10cdd61b01d53511ba49f3783cf2d77fd282e162";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -31,6 +31,7 @@ const FOLLOW_MS = 1_000;
 const ts = {
   key: "start",
   rig: null,
+  host: null,
   history: null,
   overhead: null,
   startUnknown: false,
@@ -69,6 +70,12 @@ const teamNow = () => {
   const o = $("team")?.selectedOptions?.[0];
   return o?.hasAttribute("value") && o.value ? o.value : null;
 };
+/** The host the live view's picker shows, by the same rule as the team's. A page without the picker, or before its first draw
+ *  filled it, reads this machine: the picker only ever narrows the scope, never gates the reads. */
+const hostNow = () => {
+  const o = $("host")?.selectedOptions?.[0];
+  return (o?.hasAttribute("value") && o.value) || "local";
+};
 /** The team's name as the live view's picker shows it (one name per team), without its " (stopped)" mark; the id when there's no label. */
 const teamWords = () => {
   const o = $("team")?.selectedOptions?.[0];
@@ -78,37 +85,40 @@ const teamWords = () => {
   return t || teamNow();
 };
 
-/** The stored answers belong to ts.rig. When the picker shows another team (whoever changed it), drop them and make any read still
- *  out for the old team stale. Returns whether the team changed. */
+/** The stored answers belong to ts.rig on ts.host. When the picker shows another team, or the page another host (whoever changed
+ *  either), drop them and make any read still out for the old scope stale. Returns whether the scope changed. */
 function follow() {
   const rig = teamNow();
-  if (rig === ts.rig) return false;
+  const host = hostNow();
+  if (rig === ts.rig && host === ts.host) return false;
   ts.seq++;
-  Object.assign(ts, { rig, history: null, overhead: null, startUnknown: false });
+  Object.assign(ts, { rig, host, history: null, overhead: null, startUnknown: false });
   return true;
 }
 
 async function read() {
-  // A changed team is drawn at once (its name, and "Reading…" for its charts), never after its answers arrive.
+  // A changed scope is drawn at once (its name, and "Reading…" for its charts), never after its answers arrive.
   if (follow()) draw();
-  const rig = ts.rig;
+  const rig = ts.rig,
+    host = ts.host;
   if (!rig) return draw();
   if (document.hidden) return;
   const seq = ++ts.seq;
-  // An answer is kept only for the read that asked for it, while the view is open and the picker still shows that team.
-  const current = () => seq === ts.seq && open() && teamNow() === rig;
+  // An answer is kept only for the read that asked for it, while the view is open and the picker still shows that team and host.
+  const current = () => seq === ts.seq && open() && teamNow() === rig && hostNow() === host;
   const now = Date.now();
   // The team's start comes from the overhead read's own window (its default is when the team started).
   const w0 = windowFor(ts.key, now);
+  const hq = host !== "local" ? { host } : {};
   const ov = await get(
-    `/api/observatory/overhead?${q({ rig, buckets: w0.buckets, ...(ts.key === "start" ? {} : { since: iso(w0.since) }) })}`,
+    `/api/observatory/overhead?${q({ rig, buckets: w0.buckets, ...(ts.key === "start" ? {} : { since: iso(w0.since) }), ...hq })}`,
   );
   // A tab hidden meanwhile starts no second read; showing it again reads afresh (the visibilitychange handler below).
   if (!current() || document.hidden) return;
   const started = ov?.ok ? Date.parse(ov.window?.since) : NaN;
   const w = windowFor(ts.key, now, started);
   const h = await get(
-    `/api/observatory/history?${q({ rig, since: iso(w.since), until: iso(w.until), buckets: w.buckets })}`,
+    `/api/observatory/history?${q({ rig, since: iso(w.since), until: iso(w.until), buckets: w.buckets, ...hq })}`,
   );
   if (!current()) return;
   ts.overhead = ov;
@@ -144,8 +154,8 @@ function draw() {
     body.innerHTML = `<p class="obs-note">Pick a team above to see it over time.</p>`;
     return;
   }
-  // Answers held for another team are never drawn under this one's name: until this team's own read lands, it's still reading.
-  const mine = ts.rig === rig;
+  // Answers held for another team or host are never drawn under this picker's names: until this scope's own read lands, it's still reading.
+  const mine = ts.rig === rig && ts.host === hostNow();
   const history = mine ? ts.history : null,
     overhead = mine ? ts.overhead : null;
   const work = workCharts(history);

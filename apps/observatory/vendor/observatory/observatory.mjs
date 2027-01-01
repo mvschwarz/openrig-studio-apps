@@ -16,6 +16,9 @@ import {
   inOrder,
   leadLine,
   seatName,
+  hostLeadPrefix,
+  hostOptionWords,
+  noTeamsWords,
   OVERHEAD_WAITS,
   TERMINAL_WORK,
   teamName,
@@ -34,7 +37,7 @@ import {
   unreadable,
   upFor,
   workingLine,
-} from "/vendor/observatory/model.mjs?v=f5f830a01098ee517690e9832637daa2bf59e593fba30d6f93d432154eabd027";
+} from "/vendor/observatory/model.mjs?v=8e1edcbe46b28fe9d091f393e7af7ad46a4c6e7b87ec75406c7cff2c07b1f48e";
 import {
   readSky,
   openTeam,
@@ -45,7 +48,8 @@ import {
   hideNames,
   viewState,
   drawViews,
-} from "/vendor/observatory/views.mjs?v=c7888ce7ae283a507ef3147279a8757550a03a749e5debeefd14e3f3972b0ca9";
+  closeOpen,
+} from "/vendor/observatory/views.mjs?v=65cbebe406bae630ddd7eb5e61444d95018a88e08a99e9a33cf929a6133d96b8";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -57,6 +61,11 @@ const BUCKETS = 24;
 const POLL = { team: 3000, work: 6000, overhead: 6000, outcomes: 15000, teams: 15000 };
 
 const st = {
+  // The host the whole page is scoped to: "local" reads this machine as before (its requests carry no host at all); a picked
+  // host scopes every read, the sky and the Time view. Each host keeps its own last-good answers in st.saved, in memory only.
+  host: "local",
+  hosts: null,
+  saved: new Map(),
   teams: null,
   rig: null,
   team: null,
@@ -97,6 +106,9 @@ const q = (o) =>
   new URLSearchParams(
     Object.entries(o).filter(([, v]) => v !== undefined && v !== null),
   ).toString();
+// The picked host rides on every read once it isn't "local"; local requests keep the exact URLs they always had, so local
+// traffic and tests are unchanged.
+const hostQuery = (host) => (host && host !== "local" ? { host } : {});
 // What finished is read from the overhead window's start, or, when that read failed (an older OpenRig, a timeout), from when the
 // team started: Finished doesn't wait on the overhead read.
 const since = () =>
@@ -108,7 +120,10 @@ const since = () =>
 // Live mark then turns to "Last read" so the person sees it's not fresh. Each read says whether it brought a fresh answer.
 const keep = (prev, r) => (r.ok || !prev?.ok ? r : prev);
 async function readTeams() {
-  const teams = await get("/api/observatory/teams");
+  const host = st.host;
+  const teams = await get(`/api/observatory/teams?${q(hostQuery(host))}`);
+  // A host that was switched away while this was out answers nothing here: its list belongs to its own scope.
+  if (st.host !== host) return false;
   if (!teams.ok && st.teams?.ok) return false;
   st.teams = teams;
   const names = teams.ok ? teams.teams.map((t) => t.name) : [];
@@ -129,25 +144,34 @@ async function readTeams() {
   }
   return teams.ok;
 }
+// The host list is the one global read: it is not scoped by the picked host, so it feeds the picker wherever the page is. A
+// failed refresh keeps the last good list (the picker must not blank); the scope note says the refresh failed.
+async function readHosts() {
+  const r = await get("/api/observatory/hosts");
+  st.hosts = keep(st.hosts, r);
+  return r.ok;
+}
 // Each read applies its answer only if the page still shows the same showing of the team it asked about, so a slow answer never lands on
 // another team, or on the same team shown again since (A, then B, then A).
 async function readTeam() {
   const rig = st.rig,
+    host = st.host,
     visit = st.visit;
   if (!rig) return;
-  const r = await get(`/api/observatory/team?${q({ rig })}`);
-  // An answer for an earlier showing is dropped, and isn't news for this one: only an applied answer counts as Live.
-  if (st.rig !== rig || st.visit !== visit) return false;
+  const r = await get(`/api/observatory/team?${q({ rig, ...hostQuery(host) })}`);
+  // An answer for an earlier showing, or another host, is dropped, and isn't news for this one: only an applied answer counts as Live.
+  if (st.host !== host || st.rig !== rig || st.visit !== visit) return false;
   st.team = keep(st.team, r);
   st.hadWork ||= hasWork(st.team, st.work);
   return r.ok;
 }
 async function readWork() {
   const rig = st.rig,
+    host = st.host,
     visit = st.visit;
   if (!rig) return;
-  const r = await get(`/api/observatory/work?${q({ rig })}`);
-  if (st.rig !== rig || st.visit !== visit) return false;
+  const r = await get(`/api/observatory/work?${q({ rig, ...hostQuery(host) })}`);
+  if (st.host !== host || st.rig !== rig || st.visit !== visit) return false;
   const before = st.work;
   st.work = keep(st.work, r);
   st.hadWork ||= hasWork(st.team, st.work);
@@ -171,15 +195,19 @@ function newVisit() {
 }
 async function readOverhead() {
   const rig = st.rig,
+    host = st.host,
     visit = st.visit;
   if (!rig) return;
-  const r = await get(`/api/observatory/overhead?${q({ rig, buckets: BUCKETS })}`);
-  if (st.rig !== rig || st.visit !== visit) return false;
+  const r = await get(
+    `/api/observatory/overhead?${q({ rig, buckets: BUCKETS, ...hostQuery(host) })}`,
+  );
+  if (st.host !== host || st.rig !== rig || st.visit !== visit) return false;
   st.overhead = keep(st.overhead, r);
   return r.ok;
 }
 async function readOutcomes() {
   const rig = st.rig,
+    host = st.host,
     from = since();
   if (!rig) return;
   // Without a start time there is nothing to read from yet: said, not "Reading…" forever; each poll tries again.
@@ -194,8 +222,8 @@ async function readOutcomes() {
   }
   const visit = st.visit,
     startedAt = Date.now();
-  const r = await get(`/api/observatory/outcomes?${q({ rig, since: from })}`);
-  if (st.rig !== rig || st.visit !== visit) return false;
+  const r = await get(`/api/observatory/outcomes?${q({ rig, since: from, ...hostQuery(host) })}`);
+  if (st.host !== host || st.rig !== rig || st.visit !== visit) return false;
   st.outcomes = keep(st.outcomes, r);
   // Work once seen stays seen for this showing: two answers can land out of order, and an older empty one mustn't offer the first task.
   st.hadWork ||= sawWork(st.outcomes);
@@ -236,6 +264,31 @@ async function readOutcomes() {
 }
 
 // ---------------------------------------------------------------- drawing
+
+// The host picker: This machine first, then each registered host with its probe in words. A host the page is showing but the
+// refreshed list no longer has keeps its option, said as such: switching the page back by itself would move the person without
+// their say. Disabled only when the local option is the only one there can be.
+function drawHost() {
+  const sel = $("host");
+  const remotes = st.hosts?.ok ? st.hosts.hosts.filter((h) => h.kind !== "local") : null;
+  const lost = st.host !== "local" && remotes && !remotes.some((h) => h.id === st.host);
+  const options = [
+    `<option value="local"${st.host === "local" ? " selected" : ""}>This machine</option>`,
+  ];
+  if (remotes)
+    for (const h of remotes)
+      options.push(
+        `<option value="${esc(h.id)}"${h.id === st.host ? " selected" : ""}>${esc(hostOptionWords(h))}</option>`,
+      );
+  if (lost)
+    options.push(
+      `<option value="${esc(st.host)}" selected>${esc(st.host)} (no longer listed)</option>`,
+    );
+  sel.innerHTML = options.join("");
+  sel.disabled =
+    (remotes !== null && remotes.length === 0 && !lost) ||
+    (remotes === null && st.host === "local");
+}
 
 function drawHead() {
   const sel = $("team");
@@ -287,13 +340,14 @@ function drawLead() {
   const l = leadLine(st.team, st.outcomes, st.work, st.hadWork);
   const lead =
     st.team?.ok && st.team.seats.find((s) => String(s.logicalId).endsWith(".lead"))?.session;
+  const prefix = esc(hostLeadPrefix(st.host));
   $("lead").innerHTML = st.team?.ok
-    ? `${esc(l.words)}${l.idle ? ` <a href="/agents${lead ? `/${encodeURIComponent(lead)}` : ""}" target="_top">Give ${lead ? "the lead its" : "one a"} first task</a>` : ""}`
+    ? `${prefix}${esc(l.words)}${l.idle ? ` <a href="/agents${lead ? `/${encodeURIComponent(lead)}` : ""}" target="_top">Give ${lead ? "the lead its" : "one a"} first task</a>` : ""}`
     : st.rig || !st.teams
-      ? esc(unreadable(st.team, "your team"))
+      ? esc(unreadable(st.team, "your team", st.host))
       : st.teams.ok
-        ? `No team is running on this machine yet. Start one, and it shows up here.`
-        : esc(unreadable(st.teams, "the teams here"));
+        ? esc(noTeamsWords(st.host))
+        : esc(unreadable(st.teams, "the teams here", st.host));
 }
 
 // Names hidden (a screen share, a film: drive {names: "hidden"}): every agent the page names reads as a letter, the same letter in its
@@ -339,7 +393,7 @@ function drawTiles() {
       : `<p class="obs-note">${esc(h.words)}. ${esc(h.note)} <button class="obs-link" data-open="method">How it's measured</button></p>`;
   } else
     $("overhead").innerHTML =
-      `<p class="obs-problem">${esc(unreadable(ov, "coordination overhead"))}</p>`;
+      `<p class="obs-problem">${esc(unreadable(ov, "coordination overhead", st.host))}</p>`;
 
   const o = st.outcomes;
   if (o?.ok) {
@@ -379,7 +433,7 @@ function drawSeats() {
   const kernel = !!(st.teams?.ok && st.teams.teams.find((x) => x.name === st.rig)?.kernel);
   const at = clock;
   const rows = inOrder(team.seats).map((s) => {
-    const o = seatOverheadWords(ovSeats.get(s.logicalId));
+    const o = seatOverheadWords(ovSeats.get(s.logicalId), st.host);
     const bars = strip.get(s.logicalId);
     const { name, pod } = hidden()
       ? { name: hiddenName(s.logicalId), pod: "" }
@@ -426,7 +480,7 @@ function drawMethod() {
   const ov = st.overhead;
   const body = $("method-body");
   if (!ov?.ok) {
-    body.innerHTML = `<h2 tabindex="-1" id="method-title">How coordination overhead is measured</h2><p>${esc(unreadable(ov, "coordination overhead"))}</p>
+    body.innerHTML = `<h2 tabindex="-1" id="method-title">How coordination overhead is measured</h2><p>${esc(unreadable(ov, "coordination overhead", st.host))}</p>
     <p style="margin-top:16px"><button class="or-btn small" id="close-method">Close</button></p>`;
     $("close-method").onclick = () => closePanel();
     return;
@@ -473,6 +527,31 @@ function drawNarration() {
   n.textContent = st.narration;
 }
 
+// The small scope note under the picker, only when something true needs saying: the host list couldn't be read, work in hand
+// couldn't (its absence shows nowhere else — the captions would just be empty), or a remote host kept its last good answer over
+// a failed refresh. The normal local page stays bare.
+function drawScope() {
+  const note = $("scope-note");
+  const lines = [];
+  if (st.hosts && !st.hosts.ok)
+    lines.push(
+      `Couldn't read other hosts${st.hosts.detail ? ` (${st.hosts.detail})` : ""}. This machine is still shown.`,
+    );
+  if (st.work && !st.work.ok && st.team?.ok)
+    lines.push(`Work in hand couldn't be read${st.work.detail ? ` (${st.work.detail})` : ""}.`);
+  if (st.host !== "local") {
+    const failed = [st.teams, st.team, st.work, st.overhead, st.outcomes].find(
+      (a) => a && !a.ok && a.reason !== "cross-host-unavailable",
+    );
+    if (failed && (st.team?.ok || st.work?.ok || st.outcomes?.ok || st.teams?.ok))
+      lines.push(
+        `Showing the last read from ${st.host}; couldn't refresh (${failed.detail ?? failed.reason}).`,
+      );
+  }
+  note.hidden = !lines.length;
+  note.textContent = lines.join(" ");
+}
+
 // Where keyboard focus was, said so it survives a redraw: an element with an id, or the nth focusable inside a seat's row (a strip
 // bucket, the agent link). The redraws replace the markup every few seconds, and without this a keyboard user is thrown out each time.
 // Each control is found again by its own key (focusKey in model.mjs), never by its position: a row that gains a link before its
@@ -499,11 +578,13 @@ function refocus(spot) {
 
 function draw() {
   const spot = focusSpot();
+  drawHost();
   drawHead();
   drawLead();
   drawTiles();
   drawSeats();
   drawNarration();
+  drawScope();
   drawViews();
   if ($("method").open) drawMethod();
   refocus(spot);
@@ -557,6 +638,7 @@ document.addEventListener("click", (e) => {
     const id = pick.dataset.view;
     return openView(id === viewState().view ? null : id, {
       rig: st.rig,
+      host: st.host,
       startedAt: started(),
       toTeam,
     })
@@ -595,6 +677,50 @@ async function showTeam(rig) {
   await landed(readTeam());
 }
 
+/** The state that belongs to one host's showing, saved per host (in memory only) so a switch back shows its last good answers
+ *  at once, marked Last read when stale; a reload starts on this machine again. */
+const HOST_STATE = {
+  teams: null,
+  rig: null,
+  fixedTeam: false,
+  team: null,
+  work: null,
+  overhead: null,
+  outcomes: null,
+  readAt: 0,
+  seat: null,
+  hadWork: false,
+};
+
+/** Another host: the team detail, the sky and the Time view change scope together. The new host's own answers are read at once;
+ *  an old host's read still out is dropped by its own host guard, never waited for. */
+async function showHost(host) {
+  if (!host || host === st.host) return;
+  st.saved.set(st.host, Object.fromEntries(Object.keys(HOST_STATE).map((f) => [f, st[f]])));
+  const restore = st.saved.get(host);
+  st.saved.delete(host);
+  Object.assign(st, HOST_STATE);
+  if (restore) Object.assign(st, restore);
+  st.host = host;
+  newVisit();
+  // What changed is judged within one host's showing: another host's seats share logical ids (orch.lead) but not their history.
+  seen.clear();
+  lit.clear();
+  // The chart drawn for the old host closes (a view is read for one scope); the ring follows the restored or new team.
+  closeOpen();
+  followTeam(st.rig);
+  readSky(host).catch(() => {});
+  draw();
+  await landed(readTeams());
+  if (st.host !== host) return;
+  // Done once its seats are read, which is all a drive op needs to check a seat; the slower reads draw as they land.
+  Promise.all([landed(readWork()), landed(readOverhead())])
+    .then(() => landed(readOutcomes()))
+    .then(() => st.host === host && reportFocus())
+    .catch(() => {});
+  await landed(readTeam());
+}
+
 /** A view about another team moves the page to that team, as opening the team would, and answers what the view reads it with. Only
  *  while the open asking is still the person's (`current`): one they've passed by moving on leaves the page where they put it (null). */
 async function toTeam(team, { current = () => true, move = () => openTeam(team) } = {}) {
@@ -613,6 +739,11 @@ $("team").addEventListener("change", async (e) => {
   // The ring above and any chart open follow the team picked here, as they do for a team opened from the sky.
   openTeam(e.target.value, { keepTab: true });
   await showTeam(e.target.value);
+  draw();
+  reportFocus();
+});
+$("host").addEventListener("change", async (e) => {
+  await showHost(e.target.value);
   draw();
   reportFocus();
 });
@@ -643,6 +774,10 @@ document.addEventListener("pointerout", (e) => {
 // single guard the seat read, which fires first, made every other read skip, so overhead, outcomes and the team list were read
 // once at load and never again.
 const inFlight = new Set();
+// The host is part of the key: an in-flight read for one host must not skip the same read for another (a switch starts its own
+// reads; the old answer is dropped by the read's own guard). Keys are computed once, at the start, so a host switch mid-round
+// can't release the wrong ones. The host list itself is global.
+const inFlightKey = (k) => (k === "hosts" ? k : `${st.host}:${k}`);
 // Each answer is drawn as it lands, so the agents show while the slower reads (outcomes waits for the overhead window) are still out:
 // on a busy machine that is seconds sooner than drawing once at the end of the whole round.
 const landed = (read) =>
@@ -651,12 +786,20 @@ const landed = (read) =>
     draw();
     return fresh;
   });
-async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]) {
-  const todo = which.filter((k) => !inFlight.has(k));
+async function refresh(which = ["teams", "hosts", "team", "work", "overhead", "outcomes"]) {
+  const keys = new Map();
+  for (const k of which) {
+    const key = inFlightKey(k);
+    if (!inFlight.has(key)) {
+      keys.set(k, key);
+      inFlight.add(key);
+    }
+  }
+  const todo = [...keys.keys()];
   if (!todo.length) return;
-  for (const k of todo) inFlight.add(k);
   const fresh = [];
   try {
+    if (todo.includes("hosts")) fresh.push(await readHosts());
     if (todo.includes("teams")) {
       const was = st.rig;
       fresh.push(await readTeams());
@@ -665,9 +808,10 @@ async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]
       if (st.rig !== was) {
         draw();
         for (const k of ["team", "work", "overhead", "outcomes"])
-          if (!todo.includes(k) && !inFlight.has(k)) {
+          if (!todo.includes(k) && !inFlight.has(inFlightKey(k))) {
             todo.push(k);
-            inFlight.add(k);
+            keys.set(k, inFlightKey(k));
+            inFlight.add(keys.get(k));
           }
       }
     }
@@ -681,7 +825,7 @@ async function refresh(which = ["teams", "team", "work", "overhead", "outcomes"]
     if (todo.includes("outcomes")) fresh.push(await landed(readOutcomes()));
     if (fresh.some((x) => x === true)) st.readAt = Date.now();
   } finally {
-    for (const k of todo) inFlight.delete(k);
+    for (const key of keys.values()) inFlight.delete(key);
   }
   draw();
   // An agent beside the page sees the numbers as they change, not only after a click or an op.
@@ -694,12 +838,12 @@ every(POLL.overhead, ["overhead"]);
 every(POLL.outcomes, ["outcomes"]);
 every(POLL.teams, ["teams"]);
 setInterval(drawHead, 5000);
-// Every team and who is talking to whom, and the saved views: read with the page, then every 15 s.
+// Every team and who is talking to whom, and the saved views: read with the page, then every 15 s, on the picked host.
 const started = () =>
   (st.teams?.ok
     ? Date.parse(st.teams.teams.find((t) => t.name === st.rig)?.startedAt ?? "")
     : NaN) || null;
-setInterval(() => !document.hidden && readSky(), 15000);
+setInterval(() => !document.hidden && readSky(st.host), 15000);
 // A team's cluster opened from the keyboard, as from a click.
 document.addEventListener("keydown", (e) => {
   if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-team]")) {
@@ -714,6 +858,22 @@ document.addEventListener("keydown", (e) => {
  *  every team again, tab "now" or "charts", view opens a view the agent saved (null closes it), names: "hidden" keeps names off. Unknown teams or seats say so rather than silently doing nothing. */
 async function apply(op) {
   const open = op?.open && typeof op.open === "object" ? op.open : {};
+  if (open.host !== undefined) {
+    if (typeof open.host !== "string" || !open.host)
+      throw new Error("open.host names a host by its id");
+    // "local" is always this page's own machine; anything else must be in the host list, which is read once more for a host the
+    // page doesn't have yet (newly registered), as for a team it doesn't know.
+    const known = () =>
+      open.host === "local" || !!(st.hosts?.ok && st.hosts.hosts.some((h) => h.id === open.host));
+    if (open.host !== st.host && !known()) await readHosts();
+    if (!known()) throw new Error(`no host "${open.host}" here`);
+    if (open.host !== st.host) {
+      await showHost(open.host);
+      // The person may have picked another host while the reads were out: the op is then out of date, not applied to that host.
+      if (st.host !== open.host)
+        throw new Error(`superseded: the page moved to ${st.host} meanwhile`);
+    }
+  }
   if (typeof open.team === "string" && open.team !== st.rig) {
     // The page's last list of teams answers it; the list is read again only for a team it doesn't have yet (just started).
     const known = () => st.teams?.ok && st.teams.teams.some((t) => t.name === open.team);
@@ -743,7 +903,13 @@ async function apply(op) {
   if (op.view !== undefined) {
     if (op.view !== null && typeof op.view !== "string")
       throw new Error("a view is opened by its id");
-    await openView(op.view, { rig: st.rig, fresh: true, startedAt: started(), toTeam });
+    await openView(op.view, {
+      rig: st.rig,
+      host: st.host,
+      fresh: true,
+      startedAt: started(),
+      toTeam,
+    });
     document.getElementById("views")?.scrollIntoView({ block: "nearest" });
   }
   if (open.panel === "method") openPanel("method");
@@ -763,12 +929,14 @@ async function apply(op) {
 let lastFocus = "";
 function reportFocus({ ifChanged = false } = {}) {
   const selection = [
+    st.host && { kind: "host", id: st.host },
     st.rig && { kind: "team", id: st.rig },
     st.seat && { kind: "seat", id: st.seat },
   ].filter(Boolean);
   const ov = st.overhead?.ok ? st.overhead : null;
   const view = {
     panel: $("method").open ? "method" : null,
+    host: st.host,
     team: st.rig,
     seat: st.seat,
     overhead: ov?.team.shares ? Math.round(ov.team.shares.overhead * 1000) / 1000 : null,
@@ -793,7 +961,12 @@ function reportFocus({ ifChanged = false } = {}) {
 }
 
 window.observatory = {
-  state: () => ({ team: st.rig, seat: st.seat, panel: $("method").open ? "method" : null }),
+  state: () => ({
+    host: st.host,
+    team: st.rig,
+    seat: st.seat,
+    panel: $("method").open ? "method" : null,
+  }),
   apply,
   refresh,
 };
