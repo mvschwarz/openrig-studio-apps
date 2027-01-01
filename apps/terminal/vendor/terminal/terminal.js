@@ -146,6 +146,12 @@ export function viewOf(hash) {
 }
 export const asksAgents = (hash) => /^#?agents(&|$)/.test(String(hash || ""));
 export const asksHerdr = (hash) => /^#?herdr(&|$)/.test(String(hash || ""));
+/** Whether Herdr's view holds its connection now: only while it's what's on screen. Herdr sizes its session to the smallest screen
+ *  attached, so a connection kept in the background (another view in front, the tab in the background, the page hidden, or Studio keeping
+ *  the app's frame hidden behind another app, which leaves the page no width) would keep a desktop Herdr small. Letting go gives the
+ *  desktop its size back; coming back attaches again. A width that can't be read isn't taken as hidden. */
+export const herdrHeld = ({ mode, hidden = false, pageHidden = false, width } = {}) =>
+  mode === "herdr" && !hidden && !pageHidden && !(typeof width === "number" && width <= 0);
 /** The view the page's address asks for: "agents", "herdr" or the shell. */
 export const askedOf = (hash) =>
   asksAgents(hash) ? "agents" : asksHerdr(hash) ? "herdr" : "shell";

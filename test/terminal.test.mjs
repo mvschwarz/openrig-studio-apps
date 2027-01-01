@@ -383,7 +383,7 @@ test("page, a Studio on this computer with Herdr: the shell opens as before and 
   assert.equal(h.nodes.screen.children[0].src, "/team/");
   assert.equal(h.nodes.screen.children[0].title, "Herdr");
   assert.match(h.nodes.status.innerHTML, /data-state="open" data-mode="herdr"/);
-  // The switch to the shell keeps Herdr's frame (and its session) and adds the shell beside it, hidden in turn.
+  // The switch to the shell keeps Herdr's frame, let go (blank, so a desktop Herdr gets its size back), and adds the shell beside it.
   await h.nodes.status.listeners.click({
     target: { closest: () => ({ dataset: { act: "mode", mode: "shell" } }) },
   });
@@ -392,7 +392,7 @@ test("page, a Studio on this computer with Herdr: the shell opens as before and 
   assert.deepEqual(
     frames.map((f) => [f.src, f.hidden]),
     [
-      ["/team/", true],
+      ["about:blank", true],
       ["/terminal/", false],
     ],
   );
@@ -400,4 +400,48 @@ test("page, a Studio on this computer with Herdr: the shell opens as before and 
   const none = await runPage(answers([place()]), { hash: "#herdr" });
   assert.equal(none.nodes.screen.children[0].src, "/terminal/");
   assert.doesNotMatch(none.nodes.status.innerHTML, /data-act="mode"/);
+});
+
+test("Herdr is held only while its view is on screen: another view in front, a page in the background, a hidden page or a frame with no width lets it go", () => {
+  const on = { mode: "herdr", hidden: false, pageHidden: false, width: 1200 };
+  assert.equal(T.herdrHeld(on), true);
+  assert.equal(
+    T.herdrHeld({ ...on, width: undefined }),
+    true,
+    "a width that can't be read isn't taken as hidden",
+  );
+  assert.equal(T.herdrHeld({ ...on, mode: "shell" }), false, "your terminal in front");
+  assert.equal(T.herdrHeld({ ...on, hidden: true }), false, "the deployment hid the page");
+  assert.equal(T.herdrHeld({ ...on, pageHidden: true }), false, "the tab is in the background");
+  assert.equal(
+    T.herdrHeld({ ...on, width: 0 }),
+    false,
+    "Studio keeps the app's frame, hidden, behind another app",
+  );
+});
+
+test("page: Herdr lets go when it isn't on screen, so a desktop Herdr gets its size back, and attaches again on return", async () => {
+  const h = await runPage(answers([place({ team: "/team/" })]), { hash: "#herdr" });
+  const herdr = () => h.nodes.screen.children.find((c) => c.dataset?.mode === "herdr");
+  assert.equal(herdr().src, "/team/");
+  // Your terminal in front: Herdr's connection ends (its frame goes blank), the frame stays for the way back.
+  await h.nodes.status.listeners.click({
+    target: { closest: () => ({ dataset: { act: "mode", mode: "shell" } }) },
+  });
+  await h.settle();
+  assert.equal(herdr().src, "about:blank");
+  await h.nodes.status.listeners.click({
+    target: { closest: () => ({ dataset: { act: "mode", mode: "herdr" } }) },
+  });
+  await h.settle();
+  assert.equal(herdr().src, "/team/", "back to Herdr: attached again");
+  // The tab goes to the background, and comes back.
+  h.ctx.document.hidden = true;
+  await h.listeners["document:visibilitychange"]();
+  await h.settle();
+  assert.equal(herdr().src, "about:blank");
+  h.ctx.document.hidden = false;
+  await h.listeners["document:visibilitychange"]();
+  await h.settle();
+  assert.equal(herdr().src, "/team/");
 });

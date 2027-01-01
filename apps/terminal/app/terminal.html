@@ -76,7 +76,7 @@
 <div id="status"><p class="cover">Checking your terminal…</p></div>
 <div id="screen"></div>
 <script type="module">
-import * as T from "/vendor/terminal/terminal.js?v=4c1f39a08c1f7fdfc839ac37e3435af2b010d84d08bcf06a44f699f0d4909443";
+import * as T from "/vendor/terminal/terminal.js?v=708e493808bc0c16e5ef92e06698ff5ad0a3670bdeae810072f0cde9a1b0c691";
 import { coreStudioHere, mountCorePanes, unmountCorePanes } from "/vendor/terminal/core-panes.js?v=771b08a81aad6bef5eeb1367c8dbfcbe0f89945ba19dd1130e4b25919f7d6736";
 
 const status = document.getElementById("status"), screen = document.getElementById("screen");
@@ -94,6 +94,15 @@ let view = null, task = null;
 let shellFrame = null, agentsView = null, bar = null, grid = null, members = null;
 // Herdr on this computer (#herdr, the place's /team/), its own frame beside the shell, kept while open like the shell's.
 let herdrFrame = null;
+// Herdr's frame holds its connection only while it's on screen (T.herdrHeld): otherwise it's blank, so the attach ends and a desktop Herdr
+// gets its size back; back on screen it loads Herdr again (dataset.at). Studio keeping this app's frame hidden leaves the page no width.
+function holdHerdr() {
+  if (!herdrFrame) return;
+  const on = T.herdrHeld({ mode, hidden, pageHidden: document.hidden, width: document.documentElement?.clientWidth });
+  const to = on ? herdrFrame.dataset.at : "about:blank";
+  if (to && herdrFrame.src !== to) herdrFrame.src = to;
+}
+if (typeof ResizeObserver === "function" && document.documentElement) new ResizeObserver(() => holdHerdr()).observe(document.documentElement);
 // Full screen and keyboard lock work only on a page of its own (never inside Studio's frame), and keyboard lock only where the browser has it.
 const framed = (() => { try { return window.top !== window; } catch { return true; } })();
 const lockable = typeof navigator !== "undefined" && typeof navigator.keyboard?.lock === "function";
@@ -374,8 +383,8 @@ function openMode(m, g, body) {
   if (m === "herdr" && !herdrFrame) {
     herdrFrame = document.createElement("iframe"); herdrFrame.dataset.mode = "herdr";
     herdrFrame.title = T.MODE_NAMES.herdr;
-    herdrFrame.src = T.herdrOf(body);
-    herdrFrame.addEventListener("load", () => reload(g));
+    herdrFrame.src = herdrFrame.dataset.at = T.herdrOf(body);
+    herdrFrame.addEventListener("load", () => { if (herdrFrame?.src !== "about:blank") reload(g); });
     screen.append(herdrFrame);
   }
   if (m === "agents" && !agentsView && core) {
@@ -395,6 +404,7 @@ function openMode(m, g, body) {
   }
   if (shellFrame) shellFrame.hidden = m !== "shell";
   if (herdrFrame) herdrFrame.hidden = m !== "herdr";
+  holdHerdr();
   if (agentsView) agentsView.hidden = m !== "agents";
   // Hidden (it can come on while a read is out, or a check falls back to the other view): made and kept connected, never shown.
   if (hidden) { screen.hidden = true; return show("hidden"); }
@@ -465,7 +475,7 @@ addEventListener("hashchange", async () => {
   if (g !== gen || r.status !== 200 || !(core || T.availOf(r.body, location.hash).agents)) return recheck(g);
   openMode("agents", g, r.body);
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && views()) recheck(gen); });
+document.addEventListener("visibilitychange", () => { holdHerdr(); if (!document.hidden && views()) recheck(gen); });
 status.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
@@ -487,6 +497,7 @@ status.addEventListener("click", async (e) => {
 });
 // Hidden on: hide the open views (they stay connected) or open none. Off again: show the same ones, or start.
 function hiddenChanged() {
+  holdHerdr();
   if (hidden) { if (state !== "hidden") { screen.hidden = true; show("hidden"); } }
   else if (state === "hidden") { if (views()) { screen.hidden = false; show("open"); for (const x of tiles.values()) drawHead(x); drawBar(); } else start(); }
 }

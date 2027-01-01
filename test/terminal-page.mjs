@@ -160,6 +160,8 @@ export async function runPage(fetchFor, { hash = "" } = {}) {
   return {
     nodes,
     listeners,
+    // The stand-in browser itself (a test can set document.hidden, as a tab going to the background does).
+    ctx,
     fetched,
     settle,
     // The place re-check timer (CHECK_MS), as the page registers it.
