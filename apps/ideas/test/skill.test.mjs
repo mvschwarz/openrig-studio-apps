@@ -16,3 +16,12 @@ test("a new card from a talk carries that talk's own `at` as its saidAt, never t
   assert.doesNotMatch(skill, /today's words and day/);
   assert.match(skill, /its `saidAt` is the talk's `at`/);
 });
+
+test("each time it wakes for talk, the keeper first writes a lesson for any link the person dismissed since notes.md last did", () => {
+  const talked = skill.slice(
+    skill.indexOf("## When they've talked"),
+    skill.indexOf("1. **Find the ideas in it.**"),
+  );
+  assert.match(talked, /dismissed/, "before the talk's ideas, the dismissed links");
+  assert.match(talked, /notes\.md/);
+});

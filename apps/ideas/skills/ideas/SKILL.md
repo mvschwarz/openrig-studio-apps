@@ -86,6 +86,9 @@ warning about another file: process the readable input and surface the warning; 
 
 Read each waiting talk (`GET /api/ideas/talk`), and the board (`GET /api/ideas/board`), then:
 
+0. **Lessons first.** A dismissal doesn't wake you, so look now: for each connection that reads `dismissed` and has no lesson in
+   `notes.md` yet, write the lesson in one line, then keep it while you handle this talk.
+
 1. **Find the ideas in it.** One stretch of talk often holds several. People start a new one with "the other thing is", "another one",
    "and then there's…", and close one with "anyway". A long story usually carries one idea: name the idea, not the story.
 2. **Title each in their words,** short, as they'd say it ("The menu should change with the season"). Keep the words it came from as the
