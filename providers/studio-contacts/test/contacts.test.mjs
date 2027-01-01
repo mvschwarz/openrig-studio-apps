@@ -321,3 +321,66 @@ test("HTTP validation identifies a whole rejected delivery and a correction can 
   assert.equal(corrected.status, 200);
   assert.equal((await corrected.json()).drive, "boot.8");
 });
+
+test("notes.md, the keeper's file, is kept private like the list: 0600, even after the keeper writes it with a looser mode", async () => {
+  const root = fresh(),
+    s = store(root);
+  await s.change([{ op: "add-person", name: "Tom Alder" }], "person");
+  const notes = path.join(root, "notes.md");
+  assert.equal(fs.statSync(notes).mode & 0o777, 0o600, "made private with the list's first write");
+  fs.rmSync(notes);
+  fs.writeFileSync(notes, "Leave Tom be until spring.\n", { mode: 0o644 });
+  await s.change([{ op: "add-person", name: "June Park" }], "person");
+  assert.equal(
+    fs.statSync(notes).mode & 0o777,
+    0o600,
+    "a keeper's looser file is made private again",
+  );
+  assert.equal(
+    fs.readFileSync(notes, "utf8"),
+    "Leave Tom be until spring.\n",
+    "its words are never touched",
+  );
+});
+
+// The one a day is Contacts bringing a suggestion by itself; a reword is the person asking for one, so it never uses up the day.
+test("a reword of an old suggestion, done today, doesn't use up today's one suggestion", async () => {
+  const s = store();
+  await s.change(
+    [
+      { op: "add-person", id: "june", name: "June Okafor" },
+      { op: "add-person", id: "tom", name: "Tom Alder" },
+    ],
+    "agent",
+  );
+  const say = {
+    op: "suggest",
+    person: "june",
+    ask: "Text her?",
+    draft: "Still on for the show?",
+    why: "Her show opens soon.",
+  };
+  await s.change([say], "agent");
+  const before = s.list().lastSuggestedAt;
+  clock += 20 * SUGGEST_EVERY_MS; // weeks later, the old suggestion still open
+  const sid = s.list().suggestion.id;
+  await s.change([{ op: "answer-suggestion", id: sid, outcome: "reworded" }], "person");
+  assert.equal(
+    (await s.change([{ ...say, draft: "Is the show still on?", rewordOf: sid }], "agent")).ok,
+    true,
+    "the reword lands",
+  );
+  assert.equal(s.list().lastSuggestedAt, before, "and doesn't count as today's suggestion");
+  const again = s.list().suggestion;
+  await s.change([{ op: "answer-suggestion", id: again.id, outcome: "dismissed" }], "person");
+  assert.equal(
+    (
+      await s.change(
+        [{ ...say, person: "tom", ask: "Call Tom?", draft: "Free for a walk?" }],
+        "agent",
+      )
+    ).ok,
+    true,
+    "today's one suggestion is still Contacts' to bring",
+  );
+});
