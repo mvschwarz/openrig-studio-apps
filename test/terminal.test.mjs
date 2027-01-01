@@ -569,9 +569,14 @@ test("what the open did is said under Herdr's view, and nowhere else", () => {
     T.stateHtml("open", { mode: "herdr", choices: ["shell", "herdr"] }),
     /data-herdr-said/,
   );
-  assert.doesNotMatch(
-    T.stateHtml("open", { mode: "shell", choices: ["shell", "herdr"], said: "x" }),
-    /data-herdr-said/,
+  // stateHtml says whatever it's given; the page passes it only for Herdr's view, the team's terminal, or while Herdr starts.
+  assert.match(
+    T.stateHtml("open", {
+      mode: "shell",
+      choices: ["shell", "herdr"],
+      said: T.HERDR_OPEN_WORDS.starting,
+    }),
+    /data-herdr-said>Starting Herdr on this computer\. It opens here in a moment\.<\/p>/,
   );
   // The team's terminal (no terminal of your own: it's Herdr's session) says it too.
   assert.match(
@@ -596,5 +601,16 @@ test("the page opens what #herdr asks once Herdr's view has loaded, and again fo
     /shellFrame\.addEventListener\("load", \(\) => \{ reload\(g\); if \(team\) void openAsked\(g\); \}\);/,
   );
   assert.match(HTML, /fetch\("\/api\/studio\/terminal\/open-all", \{ method: "POST"/);
-  assert.match(HTML, /said: mode === "herdr" \|\| team \? herdrSaid : ""/);
+  assert.match(HTML, /said: mode === "herdr" \|\| team \|\| herdrStarting \? herdrSaid : ""/);
+  // Herdr in Studio asked while Herdr isn't running: Studio starts it (the open, inStudio), the page says so and waits for Herdr's view.
+  assert.match(
+    HTML,
+    /if \(T\.asksHerdr\(location\.hash\) && !avail\.herdr && avail\.shell\) void startHerdr\(g\);/,
+  );
+  assert.match(HTML, /const HERDR_START_MS = 30000;/);
+  assert.match(HTML, /herdrSaid = T\.HERDR_OPEN_WORDS\.starting;/);
+  assert.match(
+    HTML,
+    /if \(p\.status === 200 && T\.availOf\(p\.body, location\.hash\)\.herdr\) \{[^]*?return openMode\("herdr", g, p\.body\);/,
+  );
 });

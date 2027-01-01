@@ -185,6 +185,8 @@ export const HERDR_OPEN_WORDS = Object.freeze({
   notRunning: (name) =>
     `${name} isn't running, so Herdr has nothing to show. Start it, then open it again.`,
   late: "Herdr didn't answer in time, so nothing was opened. Open it again from Studio in a moment.",
+  // Herdr in Studio asked while Herdr isn't running: Studio starts it, and the view opens when it's up.
+  starting: "Starting Herdr on this computer. It opens here in a moment.",
   failed: (why) => `Herdr couldn't open it${why ? `: ${why.replace(/\.$/, "")}` : ""}.`,
 });
 /** Asks Studio to show target in Herdr's session, and says what happened in one line. post: (body) => Studio's answer or null. */
@@ -383,7 +385,7 @@ export function stateHtml(
         return `<div id="tstate" data-state="open" data-mode="shell" data-view="team"><p class="say-line">${esc(TEAM_LINE)}</p><p class="meta">${esc(TEAM_ENDS)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
       if (H)
         return `<div id="tstate" data-state="open" data-mode="herdr">${switchHtml("herdr", ch)}<p class="say-line">${esc(HERDR_LINE)}</p><p class="meta">${esc(`${HERDR_ENDS} ${HERDR_SIZE}`)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
-      return `<div id="tstate" data-state="open" data-mode="${A ? "agents" : "shell"}">${switchHtml(A ? "agents" : "shell", ch)}<p class="say-line">${esc(A ? (inTask ? TASK_LINE : AGENTS_LINE) : LINE)}</p><p class="meta">${esc(A ? `${AGENTS_ENDS} ${AGENTS_SIZE}` : ENDS)}</p>${fs}</div>`;
+      return `<div id="tstate" data-state="open" data-mode="${A ? "agents" : "shell"}">${switchHtml(A ? "agents" : "shell", ch)}<p class="say-line">${esc(A ? (inTask ? TASK_LINE : AGENTS_LINE) : LINE)}</p><p class="meta">${esc(A ? `${AGENTS_ENDS} ${AGENTS_SIZE}` : ENDS)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
     default:
       return box(
         "warn",
