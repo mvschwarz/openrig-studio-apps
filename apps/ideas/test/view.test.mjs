@@ -365,3 +365,22 @@ test("a date-only old note keeps its calendar day west and east of UTC without i
     else process.env.TZ = previous;
   }
 });
+
+test("an idea with no day sorts after the dated ones and shows no day, never 1 Jan 1970", () => {
+  const b = {
+    ideas: [
+      { id: "undated", title: "Keep a jar of spare seeds", state: "kept" },
+      { id: "old", title: "Swap day in spring", saidAt: "2026-03-11", state: "kept" },
+      { id: "older", title: "Seed packets by hand", saidAt: "2025-05-02", state: "kept" },
+    ],
+    groups: [],
+    connections: [],
+    views: ["board"],
+  };
+  const loose = columnsOf(b, NOW).find((c) => c.title === "Not sorted");
+  assert.deepEqual(
+    loose.ideas.map((i) => i.id),
+    ["old", "older", "undated"],
+  );
+  assert.equal(saidWords(undefined, NOW), "");
+});

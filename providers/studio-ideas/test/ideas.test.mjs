@@ -45,9 +45,9 @@ test("ideas and groups: added, moved, retitled, merged into another; a bad op ch
   assert.equal(board.ideas[0].saidAt, "2026-12-27T15:00:00.000Z");
   assert.equal(board.ideas[1].state, "tentative");
   assert.equal(
-    board.ideas[1].saidAt,
-    new Date(clock).toISOString(),
-    "said now when no time is given",
+    "saidAt" in board.ideas[1],
+    false,
+    "no day when none is given: never the import day as the day it was said",
   );
   assert.equal((await s.change([{ op: "move", id: b, group: g }], "person")).ok, true);
   assert.equal(s.board().ideas[1].movedBy, "person");
@@ -427,4 +427,22 @@ test("an imported calendar day stays a day, while a spoken timestamp keeps its i
     "2026-03-11",
     "the day survives a fresh reader",
   );
+});
+
+test("an undated idea keeps no day: the board and index.md never give it the day it was imported", async () => {
+  const root = fresh(),
+    s = store(root);
+  const r = await s.change(
+    [
+      { op: "add-idea", id: "undated", title: "Keep a jar of spare seeds" },
+      { op: "add-idea", id: "dated", title: "Swap day in spring", saidAt: "2026-03-11" },
+    ],
+    "agent",
+  );
+  assert.equal(r.ok, true);
+  const undated = s.board().ideas.find((i) => i.id === "undated");
+  assert.equal("saidAt" in undated, false);
+  const idx = fs.readFileSync(path.join(root, "index.md"), "utf8");
+  assert.match(idx, /^- undated · no day · no group · Keep a jar of spare seeds$/m);
+  assert.match(idx, /^- dated · 2026-03-11 · no group · Swap day in spring$/m);
 });

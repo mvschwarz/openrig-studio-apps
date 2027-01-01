@@ -224,7 +224,7 @@ export function indexOf(b) {
     .filter((i) => i.state !== "merged" && i.state !== "dropped")
     .map(
       (i) =>
-        `- ${i.id} · ${String(i.saidAt ?? "").slice(0, 10)} · ${groupOf.get(i.group) ?? "no group"} · ${i.title}${i.state === "tentative" ? " (not settled)" : ""}`,
+        `- ${i.id} · ${i.saidAt ? String(i.saidAt).slice(0, 10) : "no day"} · ${groupOf.get(i.group) ?? "no group"} · ${i.title}${i.state === "tentative" ? " (not settled)" : ""}`,
     );
   return `# Ideas, one line each (written by the board; don't edit)\n\n${lines.join("\n")}${lines.length ? "\n" : ""}`;
 }
@@ -253,7 +253,10 @@ export function apply(b, op, { by, now, sessions }) {
         // short: the map's label, a few words the keeper picks ("Two cooks", "Swap day"); the card shows the title.
         ...(text(op.short, 40) ? { short: text(op.short, 40) } : {}),
         body: longText(op.body, MAX_TEXT),
-        saidAt: when(op.saidAt, now),
+        // The day it was said, only when the source gives one: an undated old note keeps no day, never the day it was imported.
+        ...(op.saidAt === undefined || op.saidAt === null || op.saidAt === ""
+          ? {}
+          : { saidAt: when(op.saidAt, now) }),
         source:
           op.source && typeof op.source === "object"
             ? { talk: text(op.source.talk, 60), excerpt: longText(op.source.excerpt, 600) }

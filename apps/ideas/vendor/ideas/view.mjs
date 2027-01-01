@@ -45,7 +45,11 @@ export function drawn(board) {
  */
 export function columnsOf(board, now) {
   const ideas = shown(board);
-  const newest = (a, b) => String(b.saidAt).localeCompare(String(a.saidAt));
+  // Newest first; an idea with no day (an undated old note) after every dated one.
+  const newest = (a, b) =>
+    !a.saidAt || !b.saidAt
+      ? Number(!a.saidAt) - Number(!b.saidAt)
+      : String(b.saidAt).localeCompare(String(a.saidAt));
   const groups = (board?.groups ?? []).map((g) => ({
     id: g.id,
     title: g.title,
