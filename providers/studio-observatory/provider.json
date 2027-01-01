@@ -5,6 +5,7 @@
     "args": ["--port", "{{port}}"]
   },
   "verbs": [
+    "/api/observatory/hosts",
     "/api/observatory/teams",
     "/api/observatory/team",
     "/api/observatory/work",

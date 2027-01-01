@@ -1,6 +1,6 @@
 // A team's run signals, read from this machine's OpenRig through its own `rig` command, shared by the apps that watch or learn from how
-// a team runs (Observatory; Rig Architect). Which teams run here, each seat's state now, the team's coordination overhead, and what the
-// team finished.
+// a team runs (Observatory; Rig Architect). Which teams run here or on a registered host, each seat's state now, the team's
+// coordination overhead, and what the team finished.
 // Pure shaping lives here so tests can drive it with recorded answers; each app's provider only routes requests to it.
 // Copyright 2026 mvschwarz. Licensed under the Apache License, Version 2.0.
 //
@@ -18,38 +18,90 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 export const validIso = (v) =>
   typeof v === "string" && ISO.test(v) && Number.isFinite(Date.parse(v));
 
+/** A host id as OpenRig's host registry accepts it, bounded like a rig name, so a request can never put anything else on the
+ *  `rig` command line either. `local` is this machine: the registry can't register it, so it stays a safe alias here. */
+export const HOST_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const LOCAL_HOST = "local";
+
+/** The request's `host` as the scope a read runs in: null is this machine (an absent host and `local` are one read, so their
+ *  answers can be shared), a valid id is a registered host. Anything else is refused before the command line. */
+function hostScope(host) {
+  if (host === undefined || host === null || host === LOCAL_HOST) return { ok: true, host: null };
+  if (typeof host !== "string" || !HOST_ID.test(host))
+    return { ok: false, reason: "bad-request", detail: "host must be a host id" };
+  return { ok: true, host };
+}
+
+/** The flag that sends a read to a registered host, on every sub-read of that read: one sub-read without it would mix this
+ *  machine's nodes with the host's queue rows. Local reads get no flag, so their command lines stay exactly as they were. */
+const withHost = (host, args) => (host ? [...args, "--host", host] : args);
+
 const failed = (r) => ({ ok: false, reason: r.reason, detail: r.detail });
 
-/** The teams on this machine, the one Observatory opens first leading: running teams before stopped ones, the most recently
+/** An exit-zero run can still answer an error object instead of a list (an unknown `--host` does, for `rig ps` and
+ *  `rig queue list` alike): an observatory read says so as a reason, and never reads the error as an empty answer.
+ *  `rig ps` answers an array; `rig queue list` answers an array or its `{ items }` shape. */
+const answerRows = (r, what, { items = false } = {}) => {
+  if (!r.ok) return { ok: false, reason: r.reason, detail: r.detail };
+  const v = r.value;
+  const rows = Array.isArray(v)
+    ? v
+    : items && v && typeof v === "object" && Array.isArray(v.items)
+      ? v.items
+      : null;
+  if (rows) return { ok: true, rows };
+  const said =
+    v && typeof v === "object"
+      ? (typeof v.message === "string" && v.message) || (typeof v.error === "string" && v.error)
+      : null;
+  return {
+    ok: false,
+    reason: "rig-error",
+    detail: String(
+      said ?? `rig ${what} answered something other than ${items ? "rows" : "a list"}`,
+    ).slice(0, 300),
+  };
+};
+const listAnswer = (r, what) => answerRows(r, what);
+const itemsAnswer = (r, what) => answerRows(r, what, { items: true });
+
+/** The teams on a host, the one Observatory opens first leading: running teams before stopped ones, the most recently
  *  started first, so a team someone just started is the one they see. Core's own kernel team comes after the person's own. */
-export async function teams({ run = rigJson } = {}) {
+export async function teams({ host, run = rigJson } = {}) {
+  const scope = hostScope(host);
+  if (!scope.ok) return scope;
   // Both at once: the full node read (used only for when each team started) takes 2-5 s while a team is starting.
   const [r, nodes] = await Promise.all([
-    run(["ps", "--json"], { timeout: SLOW_READ_MS }),
+    run(withHost(scope.host, ["ps", "--json"]), { timeout: SLOW_READ_MS }),
     // Every team's nodes: on a large machine this read takes tens of seconds, so it gets the long read's time.
-    run(["ps", "--nodes", "-A", "--json", "--full"], { timeout: OVERHEAD_READ_MS }),
+    run(withHost(scope.host, ["ps", "--nodes", "-A", "--json", "--full"]), {
+      timeout: OVERHEAD_READ_MS,
+    }),
   ]);
   if (!r.ok) return failed(r);
   // The start times order the teams and pick the one the page follows: without them the order would be wrong, and the page would
   // jump to another team. A failed node read is a failed read (the page keeps its last good list).
   if (!nodes.ok) return failed(nodes);
-  const list = (Array.isArray(r.value) ? r.value : []).filter(
+  const ps = listAnswer(r, "ps");
+  if (!ps.ok) return { ok: false, reason: ps.reason, detail: ps.detail };
+  const nodeRows = listAnswer(nodes, "ps --nodes");
+  if (!nodeRows.ok) return { ok: false, reason: nodeRows.reason, detail: nodeRows.detail };
+  const list = ps.rows.filter(
     (x) => x && typeof x === "object" && !x.isArchived && RIG_NAME.test(String(x.name ?? "")),
   );
   const started = new Map(),
     members = new Map();
-  if (nodes.ok && Array.isArray(nodes.value))
-    for (const n of nodes.value) {
-      if (!n || typeof n !== "object") continue;
-      const at = typeof n.startupCompletedAt === "string" ? n.startupCompletedAt : null;
-      if (at && n.rigName && (!started.has(n.rigName) || at < started.get(n.rigName)))
-        started.set(n.rigName, at);
-      // Each team's seats, from the same read: a page that lists the teams can draw each one without reading it again.
-      if (typeof n.rigName === "string") {
-        if (!members.has(n.rigName)) members.set(n.rigName, []);
-        members.get(n.rigName).push(seatOf(n));
-      }
+  for (const n of nodeRows.rows) {
+    if (!n || typeof n !== "object") continue;
+    const at = typeof n.startupCompletedAt === "string" ? n.startupCompletedAt : null;
+    if (at && n.rigName && (!started.has(n.rigName) || at < started.get(n.rigName)))
+      started.set(n.rigName, at);
+    // Each team's seats, from the same read: a page that lists the teams can draw each one without reading it again.
+    if (typeof n.rigName === "string") {
+      if (!members.has(n.rigName)) members.set(n.rigName, []);
+      members.get(n.rigName).push(seatOf(n));
     }
+  }
   const out = list.map((x) => ({
     name: String(x.name),
     // Some of its seats up ("partial": 28 of 36, say) is a team running too; runningSeats says how many.
@@ -162,36 +214,50 @@ export function seatOf(n) {
   };
 }
 
-/** One team's seats now: who's working, from the same node read Studio's Agents use. */
-export async function team(rig, { run = rigJson } = {}) {
+/** One team's seats now, on a host: who's working, from the same node read Studio's Agents use. */
+export async function team(rig, { host, run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
-  const r = await run(["ps", "--nodes", "--rig", rig, "--json", "--full"], {
+  const scope = hostScope(host);
+  if (!scope.ok) return scope;
+  const r = await run(withHost(scope.host, ["ps", "--nodes", "--rig", rig, "--json", "--full"]), {
     timeout: SLOW_READ_MS,
   });
   if (!r.ok) return failed(r);
-  const nodes = (Array.isArray(r.value) ? r.value : []).filter((n) => n && typeof n === "object");
-  const seats = nodes.map(seatOf).sort((a, b) => a.logicalId.localeCompare(b.logicalId));
+  const nodes = listAnswer(r, "ps --nodes");
+  if (!nodes.ok) return { ok: false, reason: nodes.reason, detail: nodes.detail };
+  const seats = nodes.rows
+    .filter((n) => n && typeof n === "object")
+    .map(seatOf)
+    .sort((a, b) => a.logicalId.localeCompare(b.logicalId));
   return { ok: true, rig, seats, observedAt: new Date().toISOString() };
 }
 
-/** What each seat has in hand now: the newest queue row it has taken and not closed, by its title. */
-export async function work(rig, { run = rigJson } = {}) {
+/** What each seat has in hand now, on a host: the newest queue row it has taken and not closed, by its title. */
+export async function work(rig, { host, run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
+  const scope = hostScope(host);
+  if (!scope.ok) return scope;
   const LIMIT = 500;
   const r = await run(
-    ["queue", "list", "--all-rigs", "--state", "in-progress", "--limit", String(LIMIT), "--json"],
+    withHost(scope.host, [
+      "queue",
+      "list",
+      "--all-rigs",
+      "--state",
+      "in-progress",
+      "--limit",
+      String(LIMIT),
+      "--json",
+    ]),
     { timeout: SLOW_READ_MS },
   );
   if (!r.ok) return failed(r);
-  const rows = Array.isArray(r.value)
-    ? r.value
-    : Array.isArray(r.value?.items)
-      ? r.value.items
-      : [];
+  const rows = itemsAnswer(r, "queue list");
+  if (!rows.ok) return { ok: false, reason: rows.reason, detail: rows.detail };
   const items = new Map();
-  for (const x of [...rows].sort((a, b) =>
+  for (const x of [...rows.rows].sort((a, b) =>
     String(b?.tsUpdated ?? "").localeCompare(String(a?.tsUpdated ?? "")),
   )) {
     const seat = String(x?.destinationSession ?? "");
@@ -203,15 +269,19 @@ export async function work(rig, { run = rigJson } = {}) {
     ok: true,
     rig,
     items: [...items.values()],
-    capped: rows.length >= LIMIT,
+    capped: rows.rows.length >= LIMIT,
     observedAt: new Date().toISOString(),
   };
 }
 
-/** The team's coordination overhead, as Core reads it from its seats' transcripts (counts only). */
-export async function overhead(rig, { since, until, buckets } = {}, { run = rigJson } = {}) {
+/** The team's coordination overhead, as Core reads it from its seats' transcripts (counts only). A registered host's overhead
+ *  can't be read yet: the CLI measures from the transcripts on this machine and `rig telemetry overhead` has no --host, so the
+ *  read says so rather than answering this machine's number for another host's team. */
+export async function overhead(rig, { since, until, buckets } = {}, { host, run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
+  const scope = hostScope(host);
+  if (!scope.ok) return scope;
   const args = ["telemetry", "overhead", "--rig", rig, "--json"];
   if (since !== undefined) {
     if (!validIso(since))
@@ -229,6 +299,15 @@ export async function overhead(rig, { since, until, buckets } = {}, { run = rigJ
       return { ok: false, reason: "bad-request", detail: "buckets must be 1 to 96" };
     args.push("--buckets", String(b));
   }
+  // Refused after the inputs are checked (bad inputs stay bad-request), before the rig call: a remote reading is a capability
+  // this OpenRig doesn't have, never a zero and never this machine's number.
+  if (scope.host)
+    return {
+      ok: false,
+      reason: "cross-host-unavailable",
+      detail:
+        "coordination overhead isn't measurable on another host yet: rig telemetry overhead has no --host option",
+    };
   // A first read of a team with long transcripts takes seconds; `rig telemetry overhead` waits up to 30 s for it.
   const r = await run(args, { timeout: OVERHEAD_READ_MS });
   if (!r.ok) {
@@ -296,17 +375,19 @@ export function originOf(rows) {
  * What the team finished since it started: queue rows closed done with a terminal close, owned by one of its agent seats, and
  * not raised by OpenRig itself. Handoffs (a close that passes the work on) are steps, counted on their own.
  */
-export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
+export async function outcomes(rig, { since } = {}, { host, run = rigJson } = {}) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
+  const scope = hostScope(host);
+  if (!scope.ok) return scope;
   if (!validIso(since))
     return { ok: false, reason: "bad-request", detail: "since must be an ISO UTC time" };
   const LIMIT = 500;
   // Both at once, with the same room as the other node reads: this node read is the one that timed out while a team started (12-24).
   const [nodes, r] = await Promise.all([
-    run(["ps", "--nodes", "--rig", rig, "--json"], { timeout: SLOW_READ_MS }),
+    run(withHost(scope.host, ["ps", "--nodes", "--rig", rig, "--json"]), { timeout: SLOW_READ_MS }),
     run(
-      [
+      withHost(scope.host, [
         "queue",
         "list",
         // Without it, a Studio started from an agent's terminal reads only that agent's own rig, and a busy team looks like it finished nothing.
@@ -319,26 +400,26 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
         "--limit",
         String(LIMIT),
         "--json",
-      ],
+      ]),
       { timeout: SLOW_READ_MS },
     ),
   ]);
   if (!nodes.ok) return failed(nodes);
+  const nodeRows = listAnswer(nodes, "ps --nodes");
+  if (!nodeRows.ok) return { ok: false, reason: nodeRows.reason, detail: nodeRows.detail };
   const agents = new Set(
-    (Array.isArray(nodes.value) ? nodes.value : [])
+    nodeRows.rows
       .filter((n) => n && n.runtime !== "terminal" && typeof n.canonicalSessionName === "string")
       .map((n) => n.canonicalSessionName),
   );
   if (!r.ok) return failed(r);
-  const rows = Array.isArray(r.value)
-    ? r.value
-    : Array.isArray(r.value?.items)
-      ? r.value.items
-      : [];
-  const mine = rows.filter(
+  const rows = itemsAnswer(r, "queue list");
+  if (!rows.ok) return { ok: false, reason: rows.reason, detail: rows.detail };
+  const queueRows = rows.rows;
+  const mine = queueRows.filter(
     (x) => x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? "")),
   );
-  const origin = originOf(rows);
+  const origin = originOf(queueRows);
   const text = (v) => (typeof v === "string" ? v.slice(0, 200) : "");
   const named = new Set();
   const finished = mine
@@ -363,7 +444,7 @@ export async function outcomes(rig, { since } = {}, { run = rigJson } = {}) {
     since,
     finished,
     handoffs,
-    complete: rows.length < LIMIT,
+    complete: queueRows.length < LIMIT,
     observedAt: new Date().toISOString(),
   };
 }
@@ -387,10 +468,12 @@ const median = (xs) => {
 export async function history(
   rig,
   { since, until, buckets } = {},
-  { run = rigJson, now = Date.now() } = {},
+  { host, run = rigJson, now = Date.now() } = {},
 ) {
   if (!RIG_NAME.test(String(rig ?? "")))
     return { ok: false, reason: "bad-request", detail: "name a team" };
+  const scope = hostScope(host);
+  if (!scope.ok) return scope;
   if (!validIso(since))
     return { ok: false, reason: "bad-request", detail: "since must be an ISO UTC time" };
   if (until !== undefined && until !== null && !validIso(until))
@@ -405,9 +488,9 @@ export async function history(
   const CLOSED_LIMIT = 1000,
     OPEN_LIMIT = 500;
   const [nodes, closed, open] = await Promise.all([
-    run(["ps", "--nodes", "--rig", rig, "--json"], { timeout: SLOW_READ_MS }),
+    run(withHost(scope.host, ["ps", "--nodes", "--rig", rig, "--json"]), { timeout: SLOW_READ_MS }),
     run(
-      [
+      withHost(scope.host, [
         "queue",
         "list",
         "--all-rigs",
@@ -420,11 +503,11 @@ export async function history(
         "--limit",
         String(CLOSED_LIMIT),
         "--json",
-      ],
+      ]),
       { timeout: SLOW_READ_MS },
     ),
     run(
-      [
+      withHost(scope.host, [
         "queue",
         "list",
         "--all-rigs",
@@ -433,26 +516,30 @@ export async function history(
         "--limit",
         String(OPEN_LIMIT),
         "--json",
-      ],
+      ]),
       { timeout: SLOW_READ_MS },
     ),
   ]);
   if (!nodes.ok) return failed(nodes);
   if (!closed.ok) return failed(closed);
   if (!open.ok) return failed(open);
+  const nodeRows = listAnswer(nodes, "ps --nodes");
+  if (!nodeRows.ok) return { ok: false, reason: nodeRows.reason, detail: nodeRows.detail };
   const agents = new Set(
-    (Array.isArray(nodes.value) ? nodes.value : [])
+    nodeRows.rows
       .filter((x) => x && x.runtime !== "terminal" && typeof x.canonicalSessionName === "string")
       .map((x) => x.canonicalSessionName),
   );
-  const list = (r) =>
-    Array.isArray(r.value) ? r.value : Array.isArray(r.value?.items) ? r.value.items : [];
-  const closedRows = list(closed),
-    openRows = list(open);
+  const closedRows = itemsAnswer(closed, "queue list");
+  if (!closedRows.ok) return { ok: false, reason: closedRows.reason, detail: closedRows.detail };
+  const openRows = itemsAnswer(open, "queue list");
+  if (!openRows.ok) return { ok: false, reason: openRows.reason, detail: openRows.detail };
+  const closedList = closedRows.rows,
+    openList = openRows.rows;
   const ours = (x) =>
     x && agents.has(x.destinationSession) && !/^daemon@/.test(String(x.sourceSession ?? ""));
   const at = (v) => Date.parse(v ?? "");
-  const origin = originOf([...closedRows, ...openRows]);
+  const origin = originOf([...closedList, ...openList]);
   const width = (to - from) / n;
   const out = Array.from({ length: n }, (_, i) => ({
     from: new Date(from + i * width).toISOString(),
@@ -471,7 +558,7 @@ export async function history(
   const slot = (t) => (t >= from && t < to ? Math.min(n - 1, Math.floor((t - from) / width)) : -1);
   // Finished: one per task, at its latest finish (as the Finished list counts it).
   const seen = new Set();
-  const finished = closedRows
+  const finished = closedList
     .filter((x) => ours(x) && isFinished(x))
     .sort((a, b) => at(b.tsUpdated) - at(a.tsUpdated));
   for (const x of finished) {
@@ -484,7 +571,7 @@ export async function history(
     const took = (at(x.tsUpdated) - at(first.tsCreated)) / 3_600_000;
     if (Number.isFinite(took) && took >= 0) out[i].hours.push(took);
   }
-  for (const x of closedRows) {
+  for (const x of closedList) {
     if (!ours(x) || !(x.state === "done" || x.state === "handed-off") || !isHandoff(x)) continue;
     const i = slot(at(x.tsUpdated));
     if (i >= 0) out[i].handoffs++;
@@ -503,8 +590,8 @@ export async function history(
     const had = items.get(keyOf(x));
     if (!had || at(x.tsUpdated) >= at(had.x.tsUpdated)) items.set(keyOf(x), { x, closed });
   };
-  for (const x of openRows.filter(ours)) keep(x, false);
-  for (const x of closedRows.filter(ours)) keep(x, true);
+  for (const x of openList.filter(ours)) keep(x, false);
+  for (const x of closedList.filter(ours)) keep(x, true);
   for (const b of out) {
     if (b.future) {
       Object.assign(b, { finished: null, handoffs: null, open: null });
@@ -522,7 +609,7 @@ export async function history(
     since: new Date(from).toISOString(),
     until: new Date(to).toISOString(),
     buckets: out.map(({ hours, ...b }) => ({ ...b, timeToDoneHours: median(hours) })),
-    complete: closedRows.length < CLOSED_LIMIT && openRows.length < OPEN_LIMIT,
+    complete: closedList.length < CLOSED_LIMIT && openList.length < OPEN_LIMIT,
     observedAt: new Date(now).toISOString(),
   };
 }
@@ -923,11 +1010,13 @@ export function shapeTalk(rows, now) {
     .map((p) => ({ ...p, at: new Date(p.at).toISOString() }));
 }
 
-/** Who is talking to whom now, across every team on this machine, read with its own `rig queue list`. */
-export async function talkNow({ run = rigJson, now = () => Date.now() } = {}) {
+/** Who is talking to whom now, across every team on a host, read with its own `rig queue list`. */
+export async function talkNow({ host, run = rigJson, now = () => Date.now() } = {}) {
+  const scope = hostScope(host);
+  if (!scope.ok) return scope;
   const t = now();
   const r = await run(
-    [
+    withHost(scope.host, [
       "queue",
       "list",
       "--all-rigs",
@@ -938,19 +1027,68 @@ export async function talkNow({ run = rigJson, now = () => Date.now() } = {}) {
       "--limit",
       String(TALK_LIMIT),
       "--json",
-    ],
+    ]),
     { timeout: SLOW_READ_MS },
   );
   if (!r.ok) return failed(r);
-  const rows = Array.isArray(r.value)
-    ? r.value
-    : Array.isArray(r.value?.items)
-      ? r.value.items
-      : [];
+  const rows = itemsAnswer(r, "queue list");
+  if (!rows.ok) return { ok: false, reason: rows.reason, detail: rows.detail };
   return {
     ok: true,
-    pairs: shapeTalk(rows, t),
-    capped: rows.length >= TALK_LIMIT,
+    pairs: shapeTalk(rows.rows, t),
+    capped: rows.rows.length >= TALK_LIMIT,
     observedAt: new Date(t).toISOString(),
+  };
+}
+
+/** The registered hosts, for Observatory's picker: this machine first, then each registry row as the picker may show it. Only
+ *  the display fields go out: a row's URL, credential pointers, registry identity details and notes stay on this machine. An
+ *  empty registry (`[]`, no hosts registered) is the true answer, not a failure. */
+export async function hosts({ run = rigJson } = {}) {
+  // The CLI probes every registered host in parallel (about a second each), so it gets the slow read's room.
+  const r = await run(["host", "list", "--json"], { timeout: SLOW_READ_MS });
+  if (!r.ok) {
+    // An OpenRig from before host registries: said plainly, so the page can keep this machine and name what an update adds.
+    if (r.unknownCommand)
+      return {
+        ok: false,
+        reason: "not-supported",
+        detail: "this OpenRig has no host list command; update OpenRig to read other hosts",
+      };
+    return failed(r);
+  }
+  if (!Array.isArray(r.value))
+    return {
+      ok: false,
+      reason: "rig-error",
+      detail: "rig host list answered something other than a list",
+    };
+  const word = (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 24) : null);
+  const remotes = [];
+  for (const row of r.value) {
+    if (!row || typeof row !== "object" || typeof row.id !== "string" || !HOST_ID.test(row.id))
+      return {
+        ok: false,
+        reason: "rig-error",
+        detail: "rig host list answered a row without a usable host id",
+      };
+    // The registry can't hold the reserved local id; one that does is an answer this read won't hand to a page.
+    if (row.id === LOCAL_HOST)
+      return {
+        ok: false,
+        reason: "rig-error",
+        detail: "rig host list answered with the reserved local host id",
+      };
+    remotes.push({
+      id: row.id,
+      kind: "remote",
+      transport: word(row.transport),
+      status: word(row.status),
+    });
+  }
+  return {
+    ok: true,
+    hosts: [{ id: LOCAL_HOST, kind: "local", transport: "local", status: "local" }, ...remotes],
+    observedAt: new Date().toISOString(),
   };
 }

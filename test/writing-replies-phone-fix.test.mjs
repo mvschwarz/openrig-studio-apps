@@ -78,17 +78,40 @@ test("possible blanks are advice: the person can approve; no target or empty wor
   const { c } = run(REPLY("ok"), "ok");
   const r = (reply) => ({ piece: Piece.parsePiece(REPLY(reply)), owner: "writer@team" });
   for (const blank of ["[X hours]", "[time]", "[about 30%]", "[TBD]", "[link]"]) {
-    assert.equal(c.holdOf(r(`See ${blank} soon.`)), null, "a possible blank does not refuse the person's approval");
+    assert.equal(
+      c.holdOf(r(`See ${blank} soon.`)),
+      null,
+      "a possible blank does not refuse the person's approval",
+    );
     assert.equal(c.blankOf(`See ${blank} soon.`), blank, "detection stays available as advice");
   }
-  for (const ok of ["See [the plans page](https://example.com/plans).", "As noted [1], it is.", 'It was "teh" [sic] in the post.'])
+  for (const ok of [
+    "See [the plans page](https://example.com/plans).",
+    "As noted [1], it is.",
+    'It was "teh" [sic] in the post.',
+  ])
     assert.equal(c.blankOf(ok), null, ok);
-  assert.match(c.holdOf({ piece: Piece.parsePiece(REPLY("Yes.").replace(/target-url:.*\n/, "")) }), /No link to what it answers/);
+  assert.match(
+    c.holdOf({ piece: Piece.parsePiece(REPLY("Yes.").replace(/target-url:.*\n/, "")) }),
+    /No link to what it answers/,
+  );
   assert.match(c.holdOf(r("Yes."), "   "), /empty/);
-  assert.deepEqual(run(REPLY("about [X hours]"), "about [X hours]").calls, [["approved", null, null]]);
-  assert.deepEqual(run(REPLY("about 5 hours"), "about [X hours]").calls, [["edited", "about [X hours]", null]]);
-  Object.assign(c, { esc: (v) => String(v ?? ""), fmt: () => "", sitting: { noting: null, last: null }, replyDiffHtml: () => "" });
-  vm.runInContext(between("function replyCard(r, under = null) {", "function replyDiffHtml(r, words) {"), c);
+  assert.deepEqual(run(REPLY("about [X hours]"), "about [X hours]").calls, [
+    ["approved", null, null],
+  ]);
+  assert.deepEqual(run(REPLY("about 5 hours"), "about [X hours]").calls, [
+    ["edited", "about [X hours]", null],
+  ]);
+  Object.assign(c, {
+    esc: (v) => String(v ?? ""),
+    fmt: () => "",
+    sitting: { noting: null, last: null },
+    replyDiffHtml: () => "",
+  });
+  vm.runInContext(
+    between("function replyCard(r, under = null) {", "function replyDiffHtml(r, words) {"),
+    c,
+  );
   const card = c.replyCard(r("about [X hours]"));
   assert.match(card, /id="rqadvice"[^>]*>[^<]*\[X hours\]/, "the possible blank is visible advice");
   assert.match(card, /data-rq="y">Approve/, "Approve remains enabled");

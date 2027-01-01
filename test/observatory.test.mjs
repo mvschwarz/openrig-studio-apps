@@ -1103,8 +1103,8 @@ test("after the work moves, a finished read that may predate it is followed by o
   );
   assert.match(
     page,
-    /if \(st\.rig !== rig \|\| st\.visit !== visit\) return false;/,
-    "an answer for an earlier showing of the team is dropped",
+    /if \(st\.host !== host \|\| st\.rig !== rig \|\| st\.visit !== visit\) return false;/,
+    "an answer for an earlier showing of the team, or another host, is dropped",
   );
   assert.equal(
     page.match(/st\.hadWork = false;\n\s+newVisit\(\);/g)?.length,
@@ -1586,6 +1586,7 @@ async function pageReads() {
       "outcomesAgainIn",
       "OUTCOMES_SHARE_MS",
       "moveClock",
+      "hostQuery",
       `${src}\nreturn { readTeam, readWork, readOverhead, readOutcomes };`,
     )(
       env.st,
@@ -1603,6 +1604,7 @@ async function pageReads() {
       model.outcomesAgainIn,
       model.OUTCOMES_SHARE_MS,
       model.moveClock,
+      (host) => (host && host !== "local" ? { host } : {}),
     );
 }
 function readEnv() {
@@ -1611,6 +1613,7 @@ function readEnv() {
   const pending = [];
   const env = {
     st: {
+      host: "local",
       rig: "r",
       visit: 1,
       team: null,
