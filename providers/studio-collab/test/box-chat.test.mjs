@@ -129,7 +129,7 @@ function fixture(onAccepted, options = {}) {
     } else if (p === "/api/transport/send") {
       sent.push({ body: JSON.parse(init.body), headers: init.headers });
       if (sendUnknown) throw new Error("lost answer");
-      body = { ok: true, outcome: "dispatched" };
+      body = options.sendAnswer ?? { ok: true, outcome: "dispatched" };
     } else if (options.extraApi) {
       const x = options.extraApi(p, u, nodes);
       if (x instanceof Response) return x;
@@ -2426,4 +2426,107 @@ test("earlier: the newest 256 KiB first, widened to 1 MiB only when it holds too
   const k2 = (await s.api.handle(s.req, "roster"))[1].defaults["*"];
   assert.equal((await s.api.handle(s.req, k2 + "/earlier/01SESSIONOLD"))[0], 200);
   assert.deepEqual(sinces, [0]);
+});
+
+
+test("replayed held sends keep the real sender and pending identity; non-replayed holds do not", async () => {
+  for (const code of ["draft_input_busy", "draft_input_changed", "draft_input_unknown", "draft_held_behind_earlier", "typing_guard_enabled"]) {
+    const log = createSendLog();
+    const f = fixture(null, { sendAnswer: { ok: true, outcome: "retained", reason: code, outboxIds: ["guard-send-delayed0000"] }, boxChat: { sendLog: log } });
+    const roster = (await f.api.handle(f.req, "roster"))[1], a = roster.groups[0].agents[0];
+    await f.api.handle(f.post, a.key, { text: "Later", request_id: "fixture-delayed-0001", conversation: a.conversation });
+    const entries = log.list(a.seat);
+    assert.equal(entries.length, code === "typing_guard_enabled" ? 0 : 1, code);
+    if (entries.length) {
+      assert.equal(entries[0].heldId, "guard-send-delayed0000");
+      assert.equal(entries[0].by, "reviewer@example.invalid", "an unlinked signed-in person is not the shared caller");
+    }
+  }
+});
+
+test("held sender information stays pending without a delivery-to-native-turn link", () => {
+  const at = (minutes) => new Date(Date.parse("2026-12-31T12:00:00Z") + minutes * 60000).toISOString();
+  const log = createSendLog(null, { now: () => Date.parse(at(70)) });
+  log.record("s@r", { by: "ann@team", conv: "c1", text: "Yes", at: at(0), heldId: "guard-send-delayed0000" });
+  let entries = log.list("s@r");
+  const messages = () => [
+    { id: "before", native: { messageId: "before" }, from: "user", text: "Yes", at: at(-1) },
+    { id: "while-held", native: { messageId: "while-held" }, from: "user", text: "Yes", at: at(10) },
+    { id: "delivered", native: { messageId: "delivered" }, from: "user", text: "Yes", at: at(61) },
+    { id: "later", native: { messageId: "later" }, from: "user", text: "Yes", at: at(62) },
+  ];
+  assert.ok(markOwnSends(messages(), entries, "c1").every(m => !m.by), "pending input owns no native turn");
+  entries[0].deliveredAt = at(60);
+  let marked = markOwnSends(messages(), entries, "c1");
+  assert.deepEqual(marked.map(m => m.by), [undefined, undefined, undefined, undefined], "a delivery timestamp does not establish which native turn belongs to this sender");
+  assert.equal(entries[0].messageId, undefined);
+  assert.equal(markOwnSends(messages().slice(-1), entries, "c1")[0].by, undefined, "a window that loses the bound turn cannot reassign a later identical turn");
+  assert.ok(markOwnSends(messages(), entries, "c2").every(m => !m.by), "not another conversation");
+  entries[0].cancelled = true;
+  assert.ok(markOwnSends(messages(), entries, "c1").every(m => !m.by), "Cancel invalidates attribution");
+});
+
+
+test("conversation reads retain held delivery metadata without guessing native attribution", async () => {
+  for (const state of ["retained", "retired", "delivered", "unreadable", "another-node", "no-native-id"]) {
+    const log = createSendLog(), now = Date.now(), heldId = "guard-send-delayed0000";
+    const f = fixture(null, { boxChat: { sendLog: log }, extraApi: (p, u, nodes) => {
+      if (!p.startsWith("/api/seat/held-messages/")) return undefined;
+      if (state === "unreadable") return new Response("{}", { status: 503 });
+      const n = nodes[1];
+      return { entry: { outboxId: heldId, destinationSession: n.canonicalSessionName, guardBinding: { nodeId: state === "another-node" ? "someone-else" : n.nodeId }, body: "Later", deliveryState: state === "no-native-id" ? "delivered" : state, deliveredAt: new Date(now - 2000).toISOString() } };
+    } });
+    const n = f.nodes[1], roster = (await f.api.handle(f.req, "roster"))[1], a = roster.groups[0].agents.find(a => a.seat === n.canonicalSessionName);
+    log.record(a.seat, { by: "ann@team", conv: a.conversation, text: "Later", at: new Date(now - 61 * 60000).toISOString(), heldId });
+    const row = (uuid, at) => ({ type: "user", uuid, ...(state === "no-native-id" ? {} : { sessionId: n.resumeToken }), timestamp: new Date(at).toISOString(), message: { role: "user", content: "Later" } });
+    f.records[a.seat] = JSON.stringify(row("delayed-turn", now - 1000)) + "\n";
+    const [status, out] = await f.read(a);
+    assert.equal(status, 200);
+    const turn = out.messages.find(m => m.text === "Later"); assert.ok(turn, state);
+    assert.equal(turn.by, undefined, state);
+    if (state === "delivered") {
+      assert.equal(log.list(a.seat)[0].messageId, undefined);
+      assert.equal(log.list(a.seat)[0].by, "ann@team");
+      assert.equal(log.list(a.seat)[0].deliveredAt, new Date(now - 2000).toISOString());
+      f.records[a.seat] += JSON.stringify(row("later-identical", now)) + "\n";
+      const next = (await f.read(a))[1].messages;
+      assert.equal(next.length, 2); assert.notEqual(next.at(-1).id, turn.id);
+      assert.equal(next.at(-1).by, undefined, "a later identical input cannot inherit the old sender");
+    }
+    if (state === "retired") assert.equal(log.list(a.seat)[0].cancelled, true);
+  }
+});
+
+test("pending and settled held metadata survives a send-log reload without storing the message text", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-sends-"));
+  try {
+    const log = createSendLog(dir), at = new Date().toISOString();
+    log.record("s@r", { by: "ann@team", conv: "c", text: "Private message", at, heldId: "guard-send-delayed0000" });
+    const entries = createSendLog(dir).list("s@r"); assert.equal(entries[0].heldId, "guard-send-delayed0000");
+    entries[0].deliveredAt = at; entries[0].messageId = "native-turn"; log.record("s@r", { by: "bo@team", conv: "c", text: "New message during receipt read", at });
+    log.settle("s@r", entries);
+    const again = createSendLog(dir).list("s@r"); assert.equal(again.length, 2, "settling an older snapshot preserves concurrent new sends"); assert.equal(again[0].messageId, undefined, "an unverified native ID is not persisted as a binding");
+    assert.equal(again[0].deliveredAt, at);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), "utf8"), /Private message/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test("a pre-confirmation held turn cannot give its sender to a later identical turn, including after reload and partial history", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-correlation-"));
+  try {
+    const at = (m) => new Date(Date.parse("2026-12-31T12:00:00Z") + m * 60000).toISOString();
+    const log = createSendLog(dir, { now: () => Date.parse(at(65)) });
+    log.record("s@r", { by: "ann@team", conv: "c1", text: "Yes", at: at(0), heldId: "guard-send-correlation0000" });
+    const entries = log.list("s@r"); entries[0].deliveredAt = at(60); log.settle("s@r", entries);
+    const own = { id: "own-turn", native: { messageId: "own-native" }, from: "user", text: "Yes", at: at(59) };
+    const other = { id: "other-turn", native: { messageId: "other-native" }, from: "user", text: "Yes", at: at(61) };
+    const reloaded = createSendLog(dir, { now: () => Date.parse(at(65)) });
+    assert.deepEqual(markOwnSends([structuredClone(own), structuredClone(other)], reloaded.list("s@r"), "c1").map(m => m.by), [undefined, undefined], "delivery time does not establish the native turn");
+    assert.equal(markOwnSends([structuredClone(other)], reloaded.list("s@r"), "c1")[0].by, undefined, "partial history cannot claim the later person's turn");
+    const file = path.join(dir, fs.readdirSync(dir)[0]);
+    const legacy = JSON.parse(fs.readFileSync(file, "utf8")); legacy[0].messageId = "other-native"; fs.writeFileSync(file, JSON.stringify(legacy));
+    assert.equal(markOwnSends([structuredClone(other)], reloaded.list("s@r"), "c1")[0].by, undefined, "a legacy text/time binding is not proof after reload either");
+    assert.equal(reloaded.list("s@r")[0].by, "ann@team", "keep the actor for future positive correlation");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

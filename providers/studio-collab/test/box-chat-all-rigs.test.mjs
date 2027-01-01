@@ -758,7 +758,10 @@ test("all-rigs: a send to a seat that is gone while its rig is stale is refused 
 test("a send Core holds (outcome retained) is not delivered: 409 held, plain reason, text kept; any reason code maps", async () => {
   for (const [code, words] of [
     ["draft_input_unknown", "couldn't confirm its input is free"],
-    ["draft_input_busy", "unsent text in its input"],
+    ["draft_input_busy", "terminal input is busy, so this is waiting"],
+    ["draft_input_changed", "half-typed message in its terminal, so this is waiting"],
+    ["draft_held_behind_earlier", "An earlier message to it is still waiting"],
+    ["unrecognized_reason", "couldn't confirm its input is free"],
     ["target_needs_input", "waiting on a question"],
     [undefined, "couldn't confirm its input is free"],
   ]) {
@@ -780,9 +783,45 @@ test("a send Core holds (outcome retained) is not delivered: 409 held, plain rea
     });
     assert.equal(status, 409);
     assert.equal(out.result, "held");
+    assert.equal(out.code, code === "unrecognized_reason" ? null : code ?? null);
+    assert.equal(out.code, out.sendResponse.reasonCode, "one catalog for both response shapes");
     assert.match(out.reason, new RegExp(words));
     assert.match(out.reason, /Nothing was typed/);
-    assert.match(out.reason, /your text is kept/);
+    // A draft: Core types it once the input clears (no "send again", which would deliver it twice). Anything else: send again.
+    if (code?.startsWith("draft_")) {
+      assert.equal(out.waits, true);
+      assert.match(out.reason, /it goes (once|after)/);
+    } else {
+      assert.equal(out.waits, false);
+      assert.match(out.reason, /your text is kept/);
+    }
+  }
+  // The held message's id comes back for the Studio to act on (Core's outboxIds), never anything else it might hold.
+  {
+    const f = fixture({ agentRigs: "all" }),
+      lab = (await f.roster()).groups
+        .find((g) => g.rig === "lab")
+        .agents.find((a) => a.seat === "lead@lab");
+    for (const [outboxIds, heldId] of [
+      [["guard-send-0b1c2d3e"], "guard-send-0b1c2d3e"],
+      [['has spaces; or quotes"'], null],
+      [undefined, null],
+    ]) {
+      f.setSendBody({
+        ok: true,
+        sent: false,
+        outcome: "retained",
+        reason: "draft_held_behind_earlier",
+        ...(outboxIds ? { outboxIds } : {}),
+      });
+      const [, out] = await f.api.handle({ method: "POST", headers: {} }, lab.key, {
+        text: "hi",
+        request_id: "request-held-0002",
+        conversation: lab.conversation,
+      });
+      assert.equal(out.heldId, heldId);
+      assert.match(out.reason, /An earlier message to it is still waiting, so this one waits too/);
+    }
   }
   const f = fixture(),
     a = (await f.roster()).groups[0].agents[0];
