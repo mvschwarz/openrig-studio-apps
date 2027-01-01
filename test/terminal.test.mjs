@@ -553,6 +553,11 @@ test("what the open did is said under Herdr's view, and nowhere else", () => {
     T.stateHtml("open", { mode: "shell", choices: ["shell", "herdr"], said: "x" }),
     /data-herdr-said/,
   );
+  // The team's terminal (no terminal of your own: it's Herdr's session) says it too.
+  assert.match(
+    T.stateHtml("open", { mode: "shell", team: true, said: "Opened research in Herdr." }),
+    /data-herdr-said>Opened research in Herdr\.<\/p>/,
+  );
 });
 
 test("the page opens what #herdr asks once Herdr's view has loaded, and again for a new address while it's open", async () => {
@@ -563,8 +568,13 @@ test("the page opens what #herdr asks once Herdr's view has loaded, and again fo
   );
   assert.match(
     HTML,
-    /if \(T\.asksHerdr\(location\.hash\) && state === "open" && mode === "herdr" && herdrFrame\) return void openAsked\(gen\);/,
+    /if \(T\.asksHerdr\(location\.hash\) && state === "open" && \(\(mode === "herdr" && herdrFrame\) \|\| \(team && shellFrame\)\)\) return void openAsked\(gen\);/,
+  );
+  // The team's terminal is Herdr's session too (no terminal of your own beside it).
+  assert.match(
+    HTML,
+    /shellFrame\.addEventListener\("load", \(\) => \{ reload\(g\); if \(team\) void openAsked\(g\); \}\);/,
   );
   assert.match(HTML, /fetch\("\/api\/studio\/terminal\/open-all", \{ method: "POST"/);
-  assert.match(HTML, /said: mode === "herdr" \? herdrSaid : ""/);
+  assert.match(HTML, /said: mode === "herdr" \|\| team \? herdrSaid : ""/);
 });

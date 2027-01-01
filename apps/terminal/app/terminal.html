@@ -110,7 +110,7 @@ const openAsked = async (g) => {
   const said = await T.openInHerdr(target, postOpen);
   if (g !== gen) return;
   herdrSaid = said;
-  if (state === "open" && mode === "herdr") show("open");
+  if (state === "open" && (mode === "herdr" || team)) show("open");
 };
 // Herdr's frame holds its connection only while it's on screen (T.herdrHeld): otherwise it's blank, so the attach ends and a desktop Herdr
 // gets its size back; back on screen it loads Herdr again (dataset.at). Studio keeping this app's frame hidden leaves the page no width.
@@ -131,7 +131,7 @@ const views = () => (shellFrame ? 1 : 0) + (agentsView ? 1 : 0) + (herdrFrame ? 
 const show = (s, place) => {
   state = s;
   status.innerHTML = T.stateHtml(s, { reason: T.reasonOf(place), account, mode, choices: T.MODES.filter((m) => avail[m]), inTask: !!view && !unsupported, team, local: place?.profile === "local", filesOnly: place?.workspace === "files",
-    full: { framed, lockable, href: `${location.pathname ?? ""}#${mode}` }, said: mode === "herdr" ? herdrSaid : "" });
+    full: { framed, lockable, href: `${location.pathname ?? ""}#${mode}` }, said: mode === "herdr" || team ? herdrSaid : "" });
 };
 const forgetAgents = () => { if (core && agentsView) unmountCorePanes(); agentsView = bar = grid = members = null; tiles.clear(); list = before = listView = capNow = task = null; override = unread = unsupported = false; notes = []; };
 // Remove every view: the frames go, which closes their connections (a shell ends; the agents keep running).
@@ -395,7 +395,8 @@ function openMode(m, g, body) {
     shellFrame = document.createElement("iframe"); shellFrame.dataset.mode = "shell";
     shellFrame.title = team ? "All terminals" : T.MODE_NAMES.shell;
     shellFrame.src = T.terminalOf(body) || T.teamOf(body);
-    shellFrame.addEventListener("load", () => reload(g));
+    // The team's terminal is this computer's Herdr session too (no terminal of your own beside it): what #herdr asks opens in it.
+    shellFrame.addEventListener("load", () => { reload(g); if (team) void openAsked(g); });
     screen.append(shellFrame);
   }
   if (m === "herdr" && !herdrFrame) {
@@ -476,7 +477,7 @@ addEventListener("focus", () => { if (views()) recheck(gen); });
 addEventListener("hashchange", async () => {
   // #herdr: Herdr's view beside what's open (the shell keeps its session), made from a fresh read of the place.
   // Already on Herdr's view (a new rig or agent from Studio's Open in): open that one in it.
-  if (T.asksHerdr(location.hash) && state === "open" && mode === "herdr" && herdrFrame) return void openAsked(gen);
+  if (T.asksHerdr(location.hash) && state === "open" && ((mode === "herdr" && herdrFrame) || (team && shellFrame))) return void openAsked(gen);
   if (T.asksHerdr(location.hash) && ["open", "hidden"].includes(state) && mode !== "herdr") {
     const g = gen;
     if (herdrFrame) { openMode("herdr", g); return void openAsked(g); }

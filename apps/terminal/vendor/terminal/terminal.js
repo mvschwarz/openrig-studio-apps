@@ -372,7 +372,7 @@ export function stateHtml(
     case "open":
       // The team terminal is shared and outlives this page, unlike a terminal of your own.
       if (team && !A && !H)
-        return `<div id="tstate" data-state="open" data-mode="shell" data-view="team"><p class="say-line">${esc(TEAM_LINE)}</p><p class="meta">${esc(TEAM_ENDS)}</p>${fs}</div>`;
+        return `<div id="tstate" data-state="open" data-mode="shell" data-view="team"><p class="say-line">${esc(TEAM_LINE)}</p><p class="meta">${esc(TEAM_ENDS)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
       if (H)
         return `<div id="tstate" data-state="open" data-mode="herdr">${switchHtml("herdr", ch)}<p class="say-line">${esc(HERDR_LINE)}</p><p class="meta">${esc(`${HERDR_ENDS} ${HERDR_SIZE}`)}</p>${said ? `<p class="meta" role="status" data-herdr-said>${esc(said)}</p>` : ""}${fs}</div>`;
       return `<div id="tstate" data-state="open" data-mode="${A ? "agents" : "shell"}">${switchHtml(A ? "agents" : "shell", ch)}<p class="say-line">${esc(A ? (inTask ? TASK_LINE : AGENTS_LINE) : LINE)}</p><p class="meta">${esc(A ? `${AGENTS_ENDS} ${AGENTS_SIZE}` : ENDS)}</p>${fs}</div>`;
