@@ -70,7 +70,7 @@ test("the agents view is offered only when the place advertises it: a Studio wit
   // A loopback-only Studio answers agents { watch: null, type: null }.
   const local = { terminal: "/terminal/", team: null, agents: { watch: null, type: null } };
   assert.equal(T.agentsOf(local), null);
-  assert.deepEqual(T.availOf(local), { shell: true, agents: false });
+  assert.deepEqual(T.availOf(local), { shell: true, agents: false, herdr: false });
   assert.equal(T.modeFor("agents", T.availOf(local)), "shell", "#agents falls back to the shell");
   for (const bad of [
     { watch: "https://x.invalid/agents/" },
@@ -85,10 +85,14 @@ test("the agents view is offered only when the place advertises it: a Studio wit
     watch: "/agents/watch/",
     type: null,
   });
-  assert.deepEqual(T.availOf(hosted), { shell: true, agents: true });
+  assert.deepEqual(T.availOf(hosted), { shell: true, agents: true, herdr: false });
   assert.equal(T.modeFor("agents", T.availOf(hosted)), "agents");
   assert.match(T.stateHtml("open", { mode: "shell", both: true }), /data-act="mode"/);
-  assert.deepEqual(T.availOf(hosted, "#agents&only=agents"), { shell: false, agents: true });
+  assert.deepEqual(T.availOf(hosted, "#agents&only=agents"), {
+    shell: false,
+    agents: true,
+    herdr: false,
+  });
 });
 
 test("the team's terminal opens only when there is neither a terminal of your own nor the agents view", () => {
@@ -158,6 +162,90 @@ test("a tile that closed: typing goes back to Watch saying why; a changed termin
   assert.equal(T.afterClose(null, "watch").next, "stay");
   assert.equal(T.capFor(1300, 900), 4);
   assert.equal(T.capFor(0, 900), null);
+});
+
+test("Herdr is its own view wherever the Studio serves /team/ beside a terminal of your own: #herdr opens it, and the switch offers it", () => {
+  // A Studio on this computer with Herdr and ttyd installed: its own shell, and /team/ attached to this computer's Herdr session.
+  const here = {
+    profile: "local",
+    terminal: "/terminal/",
+    team: "/team/",
+    agents: { watch: null, type: null },
+  };
+  assert.equal(T.herdrOf(here), "/team/");
+  assert.equal(T.herdrOf({ team: "/elsewhere/" }), null);
+  assert.equal(T.herdrOf({ team: "https://x.invalid/team/" }), null);
+  assert.deepEqual(T.availOf(here), { shell: true, agents: false, herdr: true });
+  // No terminal of your own: /team/ is already the page's shell view (teamOf), so it isn't offered twice.
+  assert.deepEqual(T.availOf({ terminal: null, team: "/team/", agents: null }), {
+    shell: true,
+    agents: false,
+    herdr: false,
+  });
+  assert.equal(T.askedOf("#herdr"), "herdr");
+  assert.equal(T.askedOf("#agents&view=qitem:q1"), "agents");
+  assert.equal(T.askedOf(""), "shell");
+  assert.equal(T.modeFor("herdr", T.availOf(here)), "herdr");
+  assert.equal(
+    T.modeFor("herdr", { shell: true, agents: false, herdr: false }),
+    "shell",
+    "#herdr without Herdr falls back to the shell",
+  );
+  const open = T.stateHtml("open", { mode: "herdr", choices: ["shell", "herdr"] });
+  assert.match(open, /data-state="open" data-mode="herdr"/);
+  assert.ok(open.includes(T.HERDR_LINE.replace(/'/g, "&#39;")));
+  assert.match(open, /data-act="mode"[^>]*data-mode="shell"[^>]*>Your terminal</);
+  assert.match(open, /aria-pressed="true" data-mode="herdr">Herdr</);
+  assert.match(
+    T.stateHtml("open", { mode: "shell", choices: ["shell", "herdr"] }),
+    /data-mode="herdr">Herdr</,
+    "and from the shell",
+  );
+  assert.doesNotMatch(
+    T.stateHtml("open", { mode: "shell", choices: ["shell"] }),
+    /data-act="mode"/,
+    "one view: no switch",
+  );
+});
+
+test("Full screen: on its own page it asks the browser for full screen with the keyboard, inside Studio it opens the page on its own first", () => {
+  // Keys like Ctrl+W, T and N reach a terminal only through the Keyboard Lock API, in full screen, on a top-level page.
+  const top = T.fullscreenHtml({ framed: false, lockable: true });
+  assert.match(top, /data-act="fullscreen"/);
+  assert.ok(top.includes(T.FULL_KEYS.replace(/'/g, "&#39;")));
+  const framed = T.fullscreenHtml({
+    framed: true,
+    lockable: true,
+    href: "/surfaces/terminal.html#herdr",
+  });
+  assert.match(framed, /<a [^>]*href="\/surfaces\/terminal\.html#herdr"[^>]*target="_blank"/);
+  assert.doesNotMatch(
+    framed,
+    /data-act="fullscreen"/,
+    "full screen and the keyboard need the page on its own",
+  );
+  // A browser without keyboard lock (Safari, Firefox): full screen still works, and the page says which keys stay the browser's.
+  const noLock = T.fullscreenHtml({ framed: false, lockable: false });
+  assert.match(noLock, /data-act="fullscreen"/);
+  assert.ok(noLock.includes(T.FULL_NO_LOCK.replace(/'/g, "&#39;")));
+  assert.match(
+    T.stateHtml("open", {
+      mode: "herdr",
+      choices: ["shell", "herdr"],
+      full: { framed: false, lockable: true },
+    }),
+    /data-act="fullscreen"/,
+  );
+  assert.match(
+    T.stateHtml("open", { mode: "shell", full: { framed: false, lockable: true } }),
+    /data-act="fullscreen"/,
+    "the shell too",
+  );
+  assert.doesNotMatch(
+    T.stateHtml("open", { mode: "agents", both: true, full: { framed: false, lockable: true } }),
+    /data-act="fullscreen"/,
+    "not the agents' tiles",
+  );
 });
 
 // ---- the page ----
@@ -281,4 +369,35 @@ test("page, agents advertised but no terminal: the agents view opens without #ag
   assert.match(p.nodes.status.innerHTML, /data-mode="agents"/);
   const grid = all(p.nodes.screen).find((e) => e.id === "tiles");
   assert.match(grid.innerHTML, /Couldn&#39;t read the agents&#39; terminals just now\./);
+});
+
+test("page, a Studio on this computer with Herdr: the shell opens as before and offers Herdr; #herdr opens /team/ full height", async () => {
+  const withHerdr = place({ team: "/team/" });
+  const p = await runPage(answers([withHerdr]));
+  assert.equal(p.nodes.screen.children.length, 1);
+  assert.equal(p.nodes.screen.children[0].src, "/terminal/");
+  assert.match(p.nodes.status.innerHTML, /data-mode="herdr">Herdr</, "the switch offers Herdr");
+  const h = await runPage(answers([withHerdr]), { hash: "#herdr" });
+  assert.equal(h.nodes.screen.children.length, 1);
+  assert.equal(h.nodes.screen.children[0].tagName, "IFRAME");
+  assert.equal(h.nodes.screen.children[0].src, "/team/");
+  assert.equal(h.nodes.screen.children[0].title, "Herdr");
+  assert.match(h.nodes.status.innerHTML, /data-state="open" data-mode="herdr"/);
+  // The switch to the shell keeps Herdr's frame (and its session) and adds the shell beside it, hidden in turn.
+  await h.nodes.status.listeners.click({
+    target: { closest: () => ({ dataset: { act: "mode", mode: "shell" } }) },
+  });
+  await h.settle();
+  const frames = h.nodes.screen.children.filter((c) => c.tagName === "IFRAME");
+  assert.deepEqual(
+    frames.map((f) => [f.src, f.hidden]),
+    [
+      ["/team/", true],
+      ["/terminal/", false],
+    ],
+  );
+  // No Herdr here: #herdr is the shell, with no switch.
+  const none = await runPage(answers([place()]), { hash: "#herdr" });
+  assert.equal(none.nodes.screen.children[0].src, "/terminal/");
+  assert.doesNotMatch(none.nodes.status.innerHTML, /data-act="mode"/);
 });

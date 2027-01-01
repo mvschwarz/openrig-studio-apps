@@ -76,7 +76,7 @@
 <div id="status"><p class="cover">Checking your terminal…</p></div>
 <div id="screen"></div>
 <script type="module">
-import * as T from "/vendor/terminal/terminal.js?v=830b714cac1b3ce48577821f58d65afc3ba4e8156f55fce87a3fa6acfeab46dd";
+import * as T from "/vendor/terminal/terminal.js?v=4c1f39a08c1f7fdfc839ac37e3435af2b010d84d08bcf06a44f699f0d4909443";
 import { coreStudioHere, mountCorePanes, unmountCorePanes } from "/vendor/terminal/core-panes.js?v=771b08a81aad6bef5eeb1367c8dbfcbe0f89945ba19dd1130e4b25919f7d6736";
 
 const status = document.getElementById("status"), screen = document.getElementById("screen");
@@ -92,17 +92,23 @@ let core = false;
 let view = null, task = null;
 // The shell's frame and the agents' view (its line, its grid of terminals, and the agents with nothing to show here), each kept while open.
 let shellFrame = null, agentsView = null, bar = null, grid = null, members = null;
+// Herdr on this computer (#herdr, the place's /team/), its own frame beside the shell, kept while open like the shell's.
+let herdrFrame = null;
+// Full screen and keyboard lock work only on a page of its own (never inside Studio's frame), and keyboard lock only where the browser has it.
+const framed = (() => { try { return window.top !== window; } catch { return true; } })();
+const lockable = typeof navigator !== "undefined" && typeof navigator.keyboard?.lock === "function";
 const tiles = new Map();   // tile key -> { el, head, frame, t, mode, pinned, gone, kept, note, url }
 // The last list read, what was in it before, whether the person asked to see more than fit, the last cap, and the line above the grid.
 let list = null, before = null, override = false, capNow = null, notes = [], listView = null, unread = false, unsupported = false;
-const views = () => (shellFrame ? 1 : 0) + (agentsView ? 1 : 0);
+const views = () => (shellFrame ? 1 : 0) + (agentsView ? 1 : 0) + (herdrFrame ? 1 : 0);
 const show = (s, place) => {
   state = s;
-  status.innerHTML = T.stateHtml(s, { reason: T.reasonOf(place), account, mode, both: avail.shell && avail.agents, inTask: !!view && !unsupported, team, local: place?.profile === "local", filesOnly: place?.workspace === "files" });
+  status.innerHTML = T.stateHtml(s, { reason: T.reasonOf(place), account, mode, choices: T.MODES.filter((m) => avail[m]), inTask: !!view && !unsupported, team, local: place?.profile === "local", filesOnly: place?.workspace === "files",
+    full: { framed, lockable, href: `${location.pathname ?? ""}#${mode}` } });
 };
 const forgetAgents = () => { if (core && agentsView) unmountCorePanes(); agentsView = bar = grid = members = null; tiles.clear(); list = before = listView = capNow = task = null; override = unread = unsupported = false; notes = []; };
 // Remove every view: the frames go, which closes their connections (a shell ends; the agents keep running).
-const close = () => { clearInterval(timer); timer = null; forgetAgents(); shellFrame = null; screen.replaceChildren(); screen.hidden = false; };
+const close = () => { clearInterval(timer); timer = null; forgetAgents(); shellFrame = herdrFrame = null; screen.replaceChildren(); screen.hidden = false; };
 // { status, body, signInEnded }, or { status: 0 } when it didn't answer in time. A 401, or a 403 a sign-in front end marks with its
 // x-openrig-front-door header, is the sign-in refused.
 async function readJson(url) {
@@ -365,6 +371,13 @@ function openMode(m, g, body) {
     shellFrame.addEventListener("load", () => reload(g));
     screen.append(shellFrame);
   }
+  if (m === "herdr" && !herdrFrame) {
+    herdrFrame = document.createElement("iframe"); herdrFrame.dataset.mode = "herdr";
+    herdrFrame.title = T.MODE_NAMES.herdr;
+    herdrFrame.src = T.herdrOf(body);
+    herdrFrame.addEventListener("load", () => reload(g));
+    screen.append(herdrFrame);
+  }
   if (m === "agents" && !agentsView && core) {
     agentsView = document.createElement("div"); agentsView.id = "agents"; agentsView.dataset.mode = "agents";
     screen.append(agentsView);
@@ -381,6 +394,7 @@ function openMode(m, g, body) {
     readTiles(g, true);
   }
   if (shellFrame) shellFrame.hidden = m !== "shell";
+  if (herdrFrame) herdrFrame.hidden = m !== "herdr";
   if (agentsView) agentsView.hidden = m !== "agents";
   // Hidden (it can come on while a read is out, or a check falls back to the other view): made and kept connected, never shown.
   if (hidden) { screen.hidden = true; return show("hidden"); }
@@ -393,7 +407,7 @@ async function start() {
   const g = ++gen;
   close();
   view = T.viewOf(location.hash);
-  mode = T.modeFor(T.asksAgents(location.hash) ? "agents" : "shell", avail);
+  mode = T.modeFor(T.askedOf(location.hash), avail);
   if (hidden) return show("hidden");
   show("checking");
   const r = await readPlace();
@@ -401,7 +415,7 @@ async function start() {
   if (r.status === 200) { account = T.accountOf(r.body) || account; avail = T.availOf(r.body, location.hash); teamUrl = r.body?.team ?? null; }
   // Set only by the newest start: a start that a newer one replaced never changes it.
   if (r.status === 200 && !avail.agents) { const here = await coreStudioHere(); if (g !== gen) return; core = here; avail.agents = here; }
-  mode = T.modeFor(T.asksAgents(location.hash) ? "agents" : "shell", avail);
+  mode = T.modeFor(T.askedOf(location.hash), avail);
   const s = T.stateOf({ ...r, set: r.status === 200 && avail[mode] });
   if (s !== "open") return show(s, r.body);
   if (hidden) return show("hidden");
@@ -420,8 +434,10 @@ async function recheck(g, list = "event") {
   avail = T.availOf(r.body, location.hash); teamUrl = r.body?.team ?? null;
   if (core) avail.agents = true;
   if (shellFrame && !avail.shell) { shellFrame.remove(); shellFrame = null; }
+  if (herdrFrame && !avail.herdr) { herdrFrame.remove(); herdrFrame = null; }
   if (agentsView && !avail.agents) { agentsView.remove(); forgetAgents(); }
   if (!views()) { gen++; close(); return show("notset", r.body); }
+  if (mode === "herdr" && !herdrFrame) return openMode(shellFrame ? "shell" : "agents", g, r.body);
   if (mode === "shell" && !shellFrame) return openMode("agents", g, r.body);
   if (mode === "agents" && !agentsView) return openMode("shell", g, r.body);
   if (agentsView && !core) { paths = T.agentsOf(r.body); if (list !== "none") readTiles(g, list === "timer"); }
@@ -430,6 +446,15 @@ async function recheck(g, list = "event") {
 addEventListener("focus", () => { if (views()) recheck(gen); });
 // A different task (or none) in the address: the agents' view starts again for it. An open shell is its own view and stays.
 addEventListener("hashchange", async () => {
+  // #herdr: Herdr's view beside what's open (the shell keeps its session), made from a fresh read of the place.
+  if (T.asksHerdr(location.hash) && ["open", "hidden"].includes(state) && mode !== "herdr") {
+    const g = gen;
+    if (herdrFrame) return openMode("herdr", g);
+    const r = await readPlace();
+    if (g !== gen || r.status !== 200 || !T.availOf(r.body, location.hash).herdr) return recheck(g);
+    avail = T.availOf(r.body, location.hash);
+    return openMode("herdr", g, r.body);
+  }
   const next = T.viewOf(location.hash), agents = T.asksAgents(location.hash);
   if (next === view && !(agents && mode !== "agents")) return;
   if (!shellFrame || !["open", "hidden"].includes(state) || !agents) return start();
@@ -445,11 +470,16 @@ status.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
   if (b.dataset.act === "retry") start();
+  else if (b.dataset.act === "fullscreen") {
+    // The person's click: full screen for the whole page, then the keyboard (where the browser has keyboard lock), so keys like Ctrl+W
+    // reach the terminal. A refusal leaves the page as it was.
+    try { await document.documentElement.requestFullscreen?.(); if (lockable) await navigator.keyboard.lock(); } catch { /* refused: as it was */ }
+  }
   else if (b.dataset.act === "signin") (window.top || window).location.reload();
   else if (b.dataset.act === "mode" && T.MODES.includes(b.dataset.mode) && avail[b.dataset.mode] && state === "open") {
     // The other mode's view is made the first time from a fresh read of the place (its paths come from there).
     const g = gen, m = b.dataset.mode;
-    if ((m === "shell" && shellFrame) || (m === "agents" && agentsView)) return openMode(m, g);
+    if ((m === "shell" && shellFrame) || (m === "agents" && agentsView) || (m === "herdr" && herdrFrame)) return openMode(m, g);
     const r = await readPlace();
     if (g !== gen || r.status !== 200 || !(T.availOf(r.body, location.hash)[m] || (m === "agents" && core))) return recheck(g);
     openMode(m, g, r.body);
